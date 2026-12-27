@@ -129,7 +129,7 @@ export function createClaudeAdapter(
       if (typeof loggedIn === "boolean") result.signedIn = loggedIn ? "yes" : "no";
       else result.warnings.push("Claude auth status did not report a login state.");
     } else result.warnings.push("Could not read Claude auth status.");
-    if (init.status === "fulfilled") result.models = init.value.models.map(({ info }) => info);
+    if (init.status === "fulfilled") result.models = init.value.models;
     else result.warnings.push("Could not read Claude models.");
     return result;
   }

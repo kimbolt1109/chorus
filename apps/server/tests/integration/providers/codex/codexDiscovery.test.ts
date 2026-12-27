@@ -262,6 +262,7 @@ describe("Codex discovery and startup", () => {
           usedPercent: 98,
           resetsAt: "2026-12-05T17:28:47.000Z",
           pool: null,
+          minutes: 300,
         },
         {
           id: "weekly",
@@ -269,6 +270,7 @@ describe("Codex discovery and startup", () => {
           usedPercent: 49,
           resetsAt: "2026-12-10T11:18:52.000Z",
           pool: null,
+          minutes: 10_080,
         },
       ],
     });

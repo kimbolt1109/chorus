@@ -1,11 +1,7 @@
 import type { ModelRef } from "../../provider/models.js";
-import {
-  pickAssignee,
-  profileHeadroom,
-  type RoutingContext,
-  withSessionReserved,
-} from "../routing.js";
+import { pickAssignee, type RoutingContext, withSessionReserved } from "../routing.js";
 import type { PlannedTask } from "../teamPlan.js";
+import { countPlaces } from "./depletion.js";
 
 /** The worker sessions a topology asks for. */
 export function workerCount(planned: PlannedTask): number {
@@ -27,27 +23,24 @@ export function minimumWorkers(planned: PlannedTask): number {
 }
 
 /**
- * Most sessions the preferences could ever run at once: the sum of the session limits of their
- * distinct profiles that are not out of quota or disabled, capped by the run's parallelism.
+ * Most sessions the preferences could ever run at once: those that the accounts which are not out of
+ * quota or disabled have places for, capped by the run's parallelism.
  */
 export function staffingCeiling(
   prefs: ModelRef[],
   ctx: RoutingContext,
   maxParallel: number,
 ): number {
-  const profileIds = new Set(
-    prefs.flatMap((ref) => {
-      const headroom = profileHeadroom(ref.profileId, ctx, ref.model);
-      return headroom === "available" || headroom === "busy" ? [ref.profileId] : [];
-    }),
-  );
-  let capacity = 0;
-  for (const profileId of profileIds) {
-    capacity +=
-      ctx.profiles.find((entry) => entry.profile.id === profileId)?.profile.maxConcurrentSessions ??
-      0;
-  }
-  return Math.min(maxParallel, capacity);
+  return Math.min(maxParallel, countPlaces(prefs, ctx));
+}
+
+/** The same if every enabled account had quota: what waiting for resets can lead to at best. */
+export function ceilingWithQuota(
+  prefs: ModelRef[],
+  ctx: RoutingContext,
+  maxParallel: number,
+): number {
+  return staffingCeiling(prefs, { ...ctx, quota: {}, limits: [] }, maxParallel);
 }
 
 /** Picks up to `count` workers, putting each on a profile the earlier ones are not on when it can. */

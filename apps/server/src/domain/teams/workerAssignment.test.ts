@@ -4,8 +4,12 @@ import { describe, expect, it } from "vitest";
 import { aProviderEntry, aTeamRun, aTeamTask } from "@tests/support/entities.js";
 
 import { buildRoutingContext } from "./teamPersistence.js";
-import { resolveStageAssignee } from "./teamPipelineRunner.js";
-import { leftOutNotice, resolveSoloAssignee, resolveVariantActions } from "./workerAssignment.js";
+import {
+  leftOutNotice,
+  resolveSoloAssignee,
+  resolveStageAssignee,
+  resolveVariantActions,
+} from "./workerAssignment.js";
 
 const HERMES: ModelRef = { profileId: "hermes", model: "h" };
 const CLAUDE: ModelRef = { profileId: "claude", model: "c" };
@@ -48,7 +52,14 @@ function runWith(
 
 describe("choosing another agent at the last moment", () => {
   // Codex was scheduled and has no free session any more.
-  const inMode = (mode: PermissionMode) => buildRoutingContext(ENTRIES, { codex: 1 }, 90, mode);
+  const inMode = (mode: PermissionMode) =>
+    buildRoutingContext({
+      entries: ENTRIES,
+      now: 0,
+      options: { usageCutoffPercent: 90 },
+      activeSessions: { codex: 1 },
+      workerMode: mode,
+    });
   const run = runWith([HERMES, CODEX, CLAUDE]);
   const task = aTeamTask({ assignee: null });
 

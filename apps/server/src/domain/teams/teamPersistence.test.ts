@@ -1,3 +1,4 @@
+import { DEFAULT_PREFERENCES, type TeamOptions } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { aProject, aProviderEntry, aTeamRun, aTeamTask } from "@tests/support/entities.js";
@@ -107,6 +108,40 @@ describe("deriveDefaultOptions", () => {
     expect(options).not.toBeNull();
     expect(options!.conductor).toEqual({ profileId: "replay", model: "replay-fast" });
     expect(options!.routing.easy).toEqual([{ profileId: "replay", model: "replay-fast" }]);
+  });
+});
+
+describe("the usage limit of a new run", () => {
+  const entries = [aProviderEntry("claude"), aProviderEntry("codex")];
+  function withDefaults(teamDefaults?: TeamOptions) {
+    const rig = createStreamRig();
+    if (teamDefaults !== undefined) {
+      rig.unitOfWork.run((tx) => {
+        tx.setValue("preferences", { ...DEFAULT_PREFERENCES, teamDefaults });
+      });
+    }
+    return new TeamPersistence(rig.store, rig.unitOfWork);
+  }
+
+  it("leaves a reserve when nobody has set anything", () => {
+    expect(withDefaults().resolveTeamOptions(undefined, entries)).toMatchObject({
+      usageCutoffPercent: 90,
+      usageReserve: "auto",
+    });
+  });
+
+  it("is exactly the number that the owner has saved or that the request names", () => {
+    const { usageReserve, ...own } = withDefaults().resolveTeamOptions(undefined, entries);
+    expect(usageReserve).toBe("auto");
+    const saved = withDefaults({ ...own, usageCutoffPercent: 85 });
+    const ofSaved = saved.resolveTeamOptions({ maxParallel: 2 }, entries);
+    expect(ofSaved).toMatchObject({ usageCutoffPercent: 85, maxParallel: 2 });
+    expect(ofSaved.usageReserve).toBeUndefined();
+
+    const named = withDefaults().resolveTeamOptions({ usageCutoffPercent: 90 }, entries);
+    expect(named.usageReserve).toBeUndefined();
+    const both = { usageCutoffPercent: 90, usageReserve: "auto" as const };
+    expect(withDefaults().resolveTeamOptions(both, entries)).toMatchObject(both);
   });
 });
 
@@ -273,6 +308,38 @@ describe("TeamPersistence.applyPlan", () => {
       expect(applied?.tasks[0]?.planned.topology).toBe("pipeline");
     } finally {
       rig.store.close();
+    }
+  });
+});
+
+describe("a task that is cancelled while it waits", () => {
+  const until = "2026-07-15T00:00:00.000Z";
+  const waiting = {
+    parked: { until, opensAt: until, profileId: "claude-main", canStartAnyway: false },
+    parkCount: 2,
+    outage: { profileId: "claude-main", nextTryAt: until },
+  };
+
+  function withWaitingTask() {
+    const rig = createStreamRig();
+    const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
+    rig.store.transaction((tx) => {
+      tx.putProject(aProject());
+      tx.putTeamRun(aTeamRun());
+      tx.putTeamTask(aTeamTask({ status: "ready", ...waiting }));
+    });
+    return { persistence, task: () => rig.store.listTeamTasks("team-1")[0]! };
+  }
+
+  it("waits for nothing any more, whether its run ends or a new plan has no use for it", () => {
+    const ended = withWaitingTask();
+    ended.persistence.cancelRunAndTasks("team-1");
+    const replaced = withWaitingTask();
+    const plan = { summary: "", risks: [], tasks: [] };
+    replaced.persistence.applyPlan("team-1", plan, (run) => run);
+    for (const { task } of [ended, replaced]) {
+      const { status, parked, parkCount, outage } = task();
+      expect({ status, parked, parkCount, outage }).toEqual({ status: "cancelled" });
     }
   });
 });

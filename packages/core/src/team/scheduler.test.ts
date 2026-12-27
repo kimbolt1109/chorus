@@ -475,6 +475,7 @@ describe("nextTeamActions: pipeline stages", () => {
         taskId: "staged",
         status: "escalated",
         reason: "no provider with quota for hardest pipeline stage final",
+        code: "no_quota",
       },
     ]);
   });

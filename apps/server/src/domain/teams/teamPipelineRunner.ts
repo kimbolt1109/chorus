@@ -1,12 +1,11 @@
 import {
-  agentsWithMode,
   briefAfterFailure,
   buildWorkerPrompt,
   clampPermissionMode,
-  pickAssignee,
-  profileHeadroom,
+  isSameModelRef,
+  priorAttemptOf,
+  routingFor,
   TaskResultSchema,
-  workerPreferences,
   type ModelRef,
   type PipelineStage,
   type PipelineProgress,
@@ -20,11 +19,14 @@ import {
 } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
+import type { Store } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 
 import { noteBranchAuthor } from "./branchAuthorship.js";
+import { lastWordsOf } from "./lastWords.js";
+import { GO_ON, OUT_OF_QUOTA, putDownForQuota } from "./quotaStops.js";
 import { keepLeftFiles, lostGitNotice, moveAside } from "./taskFolders.js";
 import type { TeamBridge } from "./teamBridge.js";
 import {
@@ -33,13 +35,20 @@ import {
   workerHandoff,
   type ChangeScope,
 } from "./teamHandoffs.js";
-import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
+import {
+  buildRoutingContext,
+  type AccountStates,
+  type TeamPersistence,
+} from "./teamPersistence.js";
 import { NOOP_LESSON_GUIDE, scoreUnusableReply, withExposure } from "./teamLessons.js";
 import type { HandoffRecorderPort, LessonGuidePort } from "./teamPorts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
-import { runStructuredTurn } from "./teamStructuredTurn.js";
+import { isOutOfQuota, runStructuredTurn } from "./teamStructuredTurn.js";
+import { resolveStageAssignee } from "./workerAssignment.js";
+import { reopenCutOff } from "./workerPlace.js";
 
 export interface TeamPipelineRunnerDeps {
+  store: Store;
   persistence: TeamPersistence;
   threads: ThreadServicePort;
   providers: ProviderRegistryPort;
@@ -47,6 +56,7 @@ export interface TeamPipelineRunnerDeps {
   bridge: TeamBridge;
   pool: TeamSessionPool;
   getGlobalActiveSessions: () => Record<string, number>;
+  accounts?: AccountStates;
   /** Records each stage as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
   /** The playbook; omitted means stages get no lessons. */
@@ -94,14 +104,9 @@ export class TeamPipelineRunner {
       task,
       stage,
       action.assignee,
-      this.routingCtx(run, project),
+      routingFor(task, this.routingCtx(run, project)),
     );
     if (choice.kind === "defer") return;
-    if (choice.kind === "escalate") {
-      this.deps.pool.escalateTask(run.id, task.id, choice.reason);
-      onSettled();
-      return;
-    }
 
     const assignee = choice.assignee;
     // Marked before the worktree is resolved so a scheduler pass cannot start this stage twice.
@@ -111,6 +116,7 @@ export class TeamPipelineRunner {
       attempts: current.attempts + 1,
       assignee,
       escalation: null,
+      cutOffThreadId: undefined,
       pipeline: pipelineProgress(current, action.stageIndex),
     }));
     this.deps.pool.increment("workers", assignee.profileId);
@@ -143,7 +149,12 @@ export class TeamPipelineRunner {
     let scope: ChangeScope | null = null;
     let openedThreadId: string | null = null;
     try {
-      const { worktree, created } = await this.resolveWorktree(run, project, task);
+      const isOwn = task.assignee !== null && isSameModelRef(task.assignee, assignee);
+      const cutOff = isOwn ? reopenCutOff(this.deps, run, task) : null;
+      const { worktree, created } =
+        cutOff === null
+          ? await this.resolveWorktree(run, project, task)
+          : { worktree: cutOff.worktree, created: false };
       if (signal.aborted) {
         if (created) await this.deps.pool.removeWorktreeSafely(project.path, worktree.path);
         return;
@@ -164,22 +175,24 @@ export class TeamPipelineRunner {
         summary: record.result.summary,
         filesChanged: record.result.filesChanged,
       }));
-      const opened = this.deps.pool.openAgentThread({
-        runId: run.id,
-        projectId: project.id,
-        taskId: task.id,
-        role: "worker",
-        title: `Stage ${action.stageIndex + 1}/${stages.length} (${stage.title}): ${task.planned.title}`,
-        modelRef: assignee,
-        mode: clampPermissionMode("full", project.defaultMode),
-        worktree,
-      });
+      const open = () =>
+        this.deps.pool.openAgentThread({
+          runId: run.id,
+          projectId: project.id,
+          taskId: task.id,
+          role: "worker",
+          title: `Stage ${action.stageIndex + 1}/${stages.length} (${stage.title}): ${task.planned.title}`,
+          modelRef: assignee,
+          mode: clampPermissionMode("full", project.defaultMode),
+          worktree,
+        });
+      const opened = cutOff?.opened ?? open();
       openedThreadId = opened.thread.id;
       const lessons = this.lessons.forWorker({ run, task, attempt: null });
       this.deps.persistence.updateTask(run.id, task.id, (current) => ({
         ...current,
         activeThreadId: opened.thread.id,
-        workerThreadIds: [...current.workerThreadIds, opened.thread.id],
+        workerThreadIds: [...new Set([...current.workerThreadIds, opened.thread.id])],
         lessons: withExposure(current.lessons, opened.thread.id, lessons),
       }));
 
@@ -193,36 +206,58 @@ export class TeamPipelineRunner {
         measure: "commit",
       });
       const merged = await this.deps.pool.mergedWork(run.id, task, worktree.path);
+      // The folder was reset above, so nothing of a failed stage's own work is in it. What a stage
+      // had done when its account ran out of quota is committed, and still there.
+      const isUnfinished = task.priorAttempt?.stageId === stage.id;
+      const { brief } = task.planned;
+      const prompt = buildWorkerPrompt({
+        task: {
+          ...task.planned,
+          brief: cutOff ? brief : briefAfterFailure(brief, task.priorAttempt, isUnfinished),
+        },
+        goal: run.goal,
+        planSummary: run.plan?.summary ?? run.goal,
+        ...merged,
+        checkCommand: run.options.checkCommand ?? project.checkCommand,
+        variant: null,
+        pipelineStage: {
+          index: action.stageIndex,
+          total: stages.length,
+          stage,
+          previousStages,
+        },
+        lessons: lessons.rules,
+      });
       const outcome = await runStructuredTurn({
         threads: this.deps.threads,
         threadId: opened.thread.id,
-        prompt: buildWorkerPrompt({
-          task: {
-            ...task.planned,
-            // The folder was reset above, so nothing of the failed stage's own work is in it.
-            brief: briefAfterFailure(task.planned.brief, task.priorAttempt, false),
-          },
-          goal: run.goal,
-          planSummary: run.plan?.summary ?? run.goal,
-          ...merged,
-          checkCommand: run.options.checkCommand ?? project.checkCommand,
-          variant: null,
-          pipelineStage: {
-            index: action.stageIndex,
-            total: stages.length,
-            stage,
-            previousStages,
-          },
-          lessons: lessons.rules,
-        }),
+        prompt: cutOff ? `${GO_ON}\n\n${prompt}` : prompt,
         tag: "chorus-result",
         schema: TaskResultSchema,
         mcpServers: opened.mcpServers,
         signal,
+        seat: this.deps.pool.seats.of("workers", assignee.profileId),
         acceptBridgeResult: () => this.deps.bridge.getSubmittedResult(opened.token),
         clearBridgeResult: () => this.deps.bridge.clearSubmittedResult(opened.token),
       });
 
+      if (isOutOfQuota(outcome) && !signal.aborted) {
+        const { thread } = opened;
+        const left = { ...task, activeThreadId: thread.id, escalation: OUT_OF_QUOTA };
+        const prior = priorAttemptOf(left, lastWordsOf(this.deps.store, left));
+        await putDownForQuota(
+          this.deps,
+          { run, task, thread, reason: outcome.reason },
+          {
+            status: "ready",
+            cutOffThreadId: thread.id,
+            priorAttempt: { ...prior, stageId: stage.id },
+          },
+        );
+        await authored();
+        openedThreadId = null;
+        return;
+      }
       if (!outcome.ok) {
         await authored();
         await this.deps.pool.closeThread(opened.thread.id);
@@ -270,6 +305,7 @@ export class TeamPipelineRunner {
         assignee: final ? assignee : null,
         activeThreadId: opened.thread.id,
         escalation: null,
+        priorAttempt: isUnfinished ? undefined : current.priorAttempt,
         ...(final ? { result: combineStageResults(completedStages) } : {}),
         pipeline: pipelineProgress(
           current,
@@ -391,49 +427,15 @@ export class TeamPipelineRunner {
   }
 
   private routingCtx(run: TeamRun, project: Project): RoutingContext {
-    return buildRoutingContext(
-      this.deps.providers.listEntries(),
-      this.deps.getGlobalActiveSessions(),
-      run.options.usageCutoffPercent,
-      project.defaultMode,
-    );
+    return buildRoutingContext({
+      entries: this.deps.providers.listEntries(),
+      now: this.deps.persistence.now(),
+      options: run.options,
+      activeSessions: this.deps.getGlobalActiveSessions(),
+      workerMode: project.defaultMode,
+      accounts: this.deps.accounts,
+    });
   }
-}
-
-/**
- * Re-verifies the stage's own kind and difficulty against live headroom, mirroring the solo
- * assignment rule: a busy provider defers the stage, a depleted one hands it to the user.
- */
-export function resolveStageAssignee(
-  run: TeamRun,
-  task: TeamTask,
-  stage: PipelineStage,
-  scheduled: ModelRef,
-  ctx: RoutingContext,
-):
-  { kind: "ready"; assignee: ModelRef } | { kind: "defer" } | { kind: "escalate"; reason: string } {
-  const prefs = agentsWithMode(
-    workerPreferences(run.options.routing, stage, task.assignee),
-    ctx.workerMode,
-    ctx,
-  );
-  const scheduledHeadroom = profileHeadroom(scheduled.profileId, ctx, scheduled.model);
-  if (scheduledHeadroom === "available") {
-    return { kind: "ready", assignee: scheduled };
-  }
-  const prevProfile = task.pipeline?.completedStages.at(-1)?.assignee.profileId;
-  const alternate = pickAssignee(prefs, ctx, prevProfile === undefined ? [] : [prevProfile]);
-  if (alternate !== null) return { kind: "ready", assignee: alternate };
-  if (
-    scheduledHeadroom === "busy" ||
-    prefs.some((ref) => profileHeadroom(ref.profileId, ctx, ref.model) === "busy")
-  ) {
-    return { kind: "defer" };
-  }
-  return {
-    kind: "escalate",
-    reason: `No provider with available quota for ${stage.difficulty} pipeline stage ${stage.id}`,
-  };
 }
 
 /** The task's progress with `currentStageIndex` moved, keeping every completed stage and worktree. */

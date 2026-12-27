@@ -143,6 +143,7 @@ describe("the scheduler", () => {
       claims,
       bridgeBaseUrl: () => null,
       getGlobalActiveSessions: () => ({}),
+      handOver: () => Promise.reject(new Error("nothing is handed over here")),
     });
     const merged = (id: string) =>
       harness.waitForTask("run-1", id, (task) => task.status === "merged", WAIT_MS);

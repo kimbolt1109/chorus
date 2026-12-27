@@ -32,16 +32,52 @@ describe("Claude quota and token reporting", () => {
         usedPercent: 8,
         resetsAt: "2026-12-06T01:00:00.000Z",
         pool: null,
+        minutes: 300,
       },
-      { id: "seven_day_opus", label: "7-day Opus", usedPercent: 4, resetsAt: null, pool: null },
-      { id: "seven_day", label: "7-day", usedPercent: 15, resetsAt: null, pool: null },
+      {
+        id: "seven_day_opus",
+        label: "7-day Opus",
+        usedPercent: 4,
+        resetsAt: null,
+        pool: "opus",
+        minutes: 10_080,
+      },
+      {
+        id: "seven_day",
+        label: "7-day",
+        usedPercent: 15,
+        resetsAt: null,
+        pool: null,
+        minutes: 10_080,
+      },
       {
         id: "seven_day_fable",
         label: "7-day Fable",
         usedPercent: 3,
         resetsAt: null,
         pool: "Fable",
+        minutes: 10_080,
       },
+    ]);
+  });
+
+  it("ties a week of one model family to that family, however it is reported", () => {
+    const week = { utilization: 0.95 };
+    const windows = [
+      ...liveQuota("profile", NOW, {
+        rateLimitType: "seven_day_sonnet",
+        ...week,
+        unifiedWindows: { seven_day_haiku: week, seven_day_oauth_apps: week, five_hour: week },
+      })!.windows,
+      ...cliQuota("profile", NOW, { rate_limits: { seven_day_fable: { utilization: 95 } } })!
+        .windows,
+    ];
+    expect(windows.map(({ id, pool, minutes }) => [id, pool, minutes])).toEqual([
+      ["seven_day_sonnet", "sonnet", 10_080],
+      ["seven_day_haiku", "haiku", 10_080],
+      ["seven_day_oauth_apps", null, 10_080],
+      ["five_hour", null, 300],
+      ["seven_day_fable", "fable", 10_080],
     ]);
   });
 

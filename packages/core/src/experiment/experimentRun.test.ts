@@ -92,6 +92,14 @@ describe("a provider, quota or network error", () => {
     expect(finishedOutcomes(log)).toEqual([{ team: false, one: true }]);
   });
 
+  it("never counts against a side that had no quota, nor against its next error", () => {
+    const spent = side({ ...hit, quotaSpent: true });
+    expect(settleAttempt({ team: spent, one: side() }, 2)).toBe("void");
+    expect(settleAttempt({ team: null, one: spent }, 7)).toBe("void");
+    const log = [spent, spent, hit].map((team) => attempt(1, { team, status: "void" }));
+    expect(nextPair(PAIRS, log)).toEqual({ pair: PAIRS[0], voids: 1 });
+  });
+
   it("does not matter when both sides delivered", () => {
     expect(settleAttempt({ team: side(), one: side({ solved: false }) }, 0)).toBe("finished");
   });
@@ -130,6 +138,13 @@ describe("the outside error a side ended with", () => {
   });
 });
 
+const PARKED = {
+  until: "2026-12-27T15:01:00.000Z",
+  opensAt: "2026-12-27T15:00:00.000Z",
+  profileId: CLAUDE,
+  canStartAnyway: false,
+};
+
 describe("a team task that no account has quota for", () => {
   const quota = { [CLAUDE]: usage(CLAUDE, 90), [CODEX]: usage(CODEX, 95) };
   const options = {
@@ -143,17 +158,17 @@ describe("a team task that no account has quota for", () => {
     teamTask("a", "ready", { planned: { topology: "pipeline", stages } }),
     teamTask("a", "awaiting_review", { assignee: OPUS }),
     teamTask("a", "awaiting_judge"),
-  ])("is known by the scheduler's reason, for each kind of agent (%#)", (waiting) => {
+  ])("is known by the scheduler's code, for each kind of agent (%#)", (waiting) => {
     const [action] = nextTeamActions(schedulerInput([waiting], { options, routing: { quota } }));
-    const reason = action?.type === "mark_task" ? (action.reason ?? null) : null;
-    expect(reason).toContain("quota");
-    expect(isOutOfQuota(teamTask("a", "escalated", { escalation: reason }))).toBe(true);
+    const escalationCode = action?.type === "mark_task" ? action.code : undefined;
+    expect(escalationCode).toBe("no_quota");
+    expect(isOutOfQuota(teamTask("a", "escalated", { escalationCode }))).toBe(true);
   });
 
-  it("is known by the server's reason as well, and not by an agent's words about quota", () => {
-    const escalated = (escalation: string) => teamTask("a", "escalated", { escalation });
-    expect(isOutOfQuota(escalated("No provider with available quota for hard tasks"))).toBe(true);
-    expect(isOutOfQuota(escalated("Review did not pass: the quota page is empty"))).toBe(false);
+  it("is known while it waits for a reset, and not by an agent's words about quota", () => {
+    expect(isOutOfQuota(teamTask("a", "ready", { parked: PARKED }))).toBe(true);
+    const escalation = "No provider with available quota for hard tasks, says the test";
+    expect(isOutOfQuota(teamTask("a", "escalated", { escalation }))).toBe(false);
     expect(isOutOfQuota(teamTask("a", "ready"))).toBe(false);
   });
 });
@@ -199,6 +214,14 @@ describe("a team run that can only wait for the owner", () => {
   it("has a task that needs the owner and none that can go on", () => {
     expect(isTeamStuck([task("a", "escalated"), task("b", "merged")])).toBe(true);
     expect(isTeamStuck([task("a", "escalated"), task("b", "pending", "a")])).toBe(true);
+  });
+
+  it("has a task that waits for quota or for its provider, and none that can go on", () => {
+    const parked = teamTask("a", "ready", { parked: PARKED });
+    expect(isTeamStuck([parked, task("b", "pending", "a")])).toBe(true);
+    expect(isTeamStuck([parked, task("b", "running")])).toBe(false);
+    const outage = { profileId: CLAUDE, nextTryAt: PARKED.until };
+    expect(isTeamStuck([teamTask("a", "running", { outage })])).toBe(true);
   });
 
   it("is not one with a task at work, or one about to start", () => {

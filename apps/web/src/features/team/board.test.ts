@@ -252,6 +252,23 @@ describe("progress, reviews and server preconditions", () => {
       canRetry: false,
       canSkip: false,
     });
+    const outage = { profileId: "claude", nextTryAt: "2026-12-27T05:05:00.000Z" };
+    expect(taskActionState(running, aTask("running", { outage }))).toMatchObject({
+      canAssign: true,
+      canRetry: true,
+      canSkip: true,
+    });
+    const parked = { profileId: "claude", until: "", opensAt: "", canStartAnyway: false };
+    expect(taskActionState(running, aTask("ready", { parked }))).toMatchObject({
+      canAssign: true,
+      canRetry: true,
+      canSkip: true,
+    });
+    expect(taskActionState(running, aTask("in_review", { parked }))).toMatchObject({
+      canAssign: false,
+      canRetry: true,
+      canSkip: true,
+    });
     expect(taskActionState(running, aTask("skipped"))).toMatchObject({
       canAssign: false,
       canRetry: false,

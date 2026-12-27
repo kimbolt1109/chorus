@@ -3,6 +3,7 @@ import {
   findWeakenedTests,
   pickReviewers,
   VerdictBlockSchema,
+  withoutReserve,
   type ModelRef,
   type Project,
   type TeamRun,
@@ -15,7 +16,7 @@ import type { Logger } from "@/lib/logger.js";
 
 import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
 import { renderDiff } from "./candidateEvidence.js";
-import { buildRoutingContext } from "./teamPersistence.js";
+import { buildRoutingContext, type AccountStates } from "./teamPersistence.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
 
 /** The second opinion reads at most this much of the helper's change; it can run git for the rest. */
@@ -26,6 +27,7 @@ export interface HeldTestChangeDeps {
   git: WorkspaceGit;
   threads: ThreadServicePort;
   providers: ProviderRegistryPort;
+  accounts?: AccountStates;
   logger: Logger;
   onNotice?: (runId: string, text: string) => void;
   /** Records why the run now waits for the owner. */
@@ -97,10 +99,13 @@ async function askSecondOpinion(
   const { run, project, helper, author, cwd, signal } = change;
   const say = (text: string): void => deps.onNotice?.(run.id, text);
   try {
-    const routing = buildRoutingContext(
-      deps.providers.listEntries(),
-      {},
-      run.options.usageCutoffPercent,
+    const routing = withoutReserve(
+      buildRoutingContext({
+        entries: deps.providers.listEntries(),
+        now: Date.now(),
+        options: run.options,
+        accounts: deps.accounts,
+      }),
     );
     const [reviewer] = pickReviewers(author, run.options.routing.reviewers, 1, routing);
     if (reviewer === undefined) {
@@ -132,6 +137,7 @@ async function askSecondOpinion(
         tag: "chorus-verdict",
         schema: VerdictBlockSchema,
         signal,
+        isAwaited: true,
       });
       if (!outcome.ok) {
         if (signal?.aborted !== true) {

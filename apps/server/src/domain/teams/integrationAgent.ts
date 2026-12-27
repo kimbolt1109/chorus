@@ -2,6 +2,7 @@ import {
   agentsWithMode,
   clampPermissionMode,
   pickAssignee,
+  withoutReserve,
   type McpServerSpec,
   type ModelRef,
   type Project,
@@ -12,12 +13,13 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamTurnOutcome, ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
-import { buildRoutingContext } from "./teamPersistence.js";
+import { buildRoutingContext, type AccountStates } from "./teamPersistence.js";
 
 export interface IntegrationAgentDeps {
   git: WorkspaceGit;
   threads: ThreadServicePort;
   providers: ProviderRegistryPort;
+  accounts?: AccountStates;
   prepareAgentMcp?: (binding: {
     runId: string;
     taskId: string | null;
@@ -48,7 +50,7 @@ export async function runIntegrationAgent(
   deps: IntegrationAgentDeps,
   input: IntegrationAgentTurn,
 ): Promise<{ outcome: TeamTurnOutcome; author: ModelRef }> {
-  const author = pickHelperModel(deps.providers, input);
+  const author = pickHelperModel(deps, input);
   const head = (await deps.git.headCommit(input.worktreePath)) ?? input.run.baseRef ?? "HEAD";
   const thread = deps.threads.createTeamThread({
     projectId: input.project.id,
@@ -84,14 +86,17 @@ export async function runIntegrationAgent(
 }
 
 function pickHelperModel(
-  providers: ProviderRegistryPort,
+  { providers, accounts }: Pick<IntegrationAgentDeps, "providers" | "accounts">,
   { run, project, prefs }: Pick<IntegrationAgentTurn, "run" | "project" | "prefs">,
 ): ModelRef {
-  const routing = buildRoutingContext(
-    providers.listEntries(),
-    {},
-    run.options.usageCutoffPercent,
-    project.defaultMode,
+  const routing = withoutReserve(
+    buildRoutingContext({
+      entries: providers.listEntries(),
+      now: Date.now(),
+      options: run.options,
+      workerMode: project.defaultMode,
+      accounts,
+    }),
   );
   const able = agentsWithMode([...prefs], routing.workerMode, routing);
   return pickAssignee(able, routing) ?? able[0] ?? prefs[0] ?? run.options.conductor;

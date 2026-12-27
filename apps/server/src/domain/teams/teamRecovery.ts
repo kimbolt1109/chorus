@@ -145,10 +145,17 @@ export class TeamRecovery {
     }
   }
 
-  private async recoverTask(run: TeamRun, task: TeamTask): Promise<void> {
+  private async recoverTask(run: TeamRun, stored: TeamTask): Promise<void> {
     const { persistence } = this.deps;
-    const { reviewersPerTask, usageCutoffPercent } = run.options;
-    const routing = buildRoutingContext(this.deps.providers.listEntries(), {}, usageCutoffPercent);
+    // Whoever waited for a provider is gone; the next agent finds out whether it answers.
+    const task = { ...stored, outage: undefined };
+    if (stored.outage !== undefined) persistence.updateTask(run.id, task.id, () => task);
+    const { reviewersPerTask } = run.options;
+    const routing = buildRoutingContext({
+      entries: this.deps.providers.listEntries(),
+      now: persistence.now(),
+      options: run.options,
+    });
     const next = afterRestart(task, {
       reviewersPerTask,
       routing,
@@ -157,6 +164,11 @@ export class TeamRecovery {
     if (next === null) return;
     if (next !== "start_over") {
       persistence.updateTask(run.id, task.id, () => next);
+      if (task.parked !== undefined && next.status === "awaiting_review") {
+        // Still true after the new status: its reviewers' accounts have no quota.
+        const { parked } = task;
+        persistence.updateTask(run.id, task.id, (current) => ({ ...current, parked }));
+      }
       return;
     }
     const restarts = (task.restarts ?? 0) + 1;

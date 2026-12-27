@@ -26,8 +26,8 @@ describe("Codex usage conversion", () => {
       readAt: now,
       source: "live-event",
       windows: [
-        { id: "five_hour", usedPercent: 100, resetsAt: "2026-12-05T17:28:47.000Z" },
-        { id: "weekly", usedPercent: 100, resetsAt: "2026-12-10T11:18:52.000Z" },
+        { id: "five_hour", usedPercent: 100, resetsAt: "2026-12-05T17:28:47.000Z", minutes: 300 },
+        { id: "weekly", usedPercent: 100, resetsAt: "2026-12-10T11:18:52.000Z", minutes: 10_080 },
       ],
     });
     expect(exhaustedReset(snapshot)).toBe("2026-12-10T11:18:52.000Z");
@@ -39,7 +39,14 @@ describe("Codex usage conversion", () => {
     });
     const snapshot = quotaSnapshot(limits!, "codex", now, "cli-call");
     expect(snapshot?.windows).toEqual([
-      { id: "five_hour", label: "120-minute", usedPercent: 20, resetsAt: null, pool: null },
+      {
+        id: "five_hour",
+        label: "120-minute",
+        usedPercent: 20,
+        resetsAt: null,
+        pool: null,
+        minutes: 120,
+      },
     ]);
     expect(exhaustedReset(snapshot)).toBeUndefined();
     expect(quotaSnapshot({ primary: null, secondary: null }, "codex", now, "cli-call")).toBeNull();

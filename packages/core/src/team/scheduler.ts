@@ -1,3 +1,4 @@
+import { spendTableEvenly } from "./accountOrder.js";
 import type { TeamRun, TeamTask, TeamTaskStatus } from "./teamModel.js";
 import { createSessionBudget } from "./scheduling/sessionBudget.js";
 import {
@@ -48,14 +49,23 @@ function completionActions(tasks: TeamTask[], active: SchedulerInput["active"]):
   return [{ type: "fail_run", reason: "no task completed" }];
 }
 
+/** The run with the accounts of its preferences in the order in which they are best used now. */
+function spendingEvenly({ run, routing }: SchedulerInput): TeamRun {
+  const { options } = run;
+  return {
+    ...run,
+    options: { ...options, routing: spendTableEvenly(options.routing, routing) },
+  };
+}
+
 /**
  * The whole team decision in one pure function: given the run, its tasks and what is open right
  * now, say what to do next. Work that finishes (review decisions, merges, reviews) is handled
  * before work that starts, so slots go to completing tasks first.
  */
 export function nextTeamActions(input: SchedulerInput): TeamAction[] {
-  const { run } = input;
-  if (run.status !== "running") return [];
+  if (input.run.status !== "running") return [];
+  const run = spendingEvenly(input);
 
   const tasks = inPlanOrder(run, input.tasks);
   const withStatus = (status: TeamTaskStatus): TeamTask[] =>
@@ -68,7 +78,7 @@ export function nextTeamActions(input: SchedulerInput): TeamAction[] {
   };
 
   for (const task of withStatus("reviewed")) {
-    add(admitSendBack(task, decideReviewedTask(task, run.options), budget));
+    add(admitSendBack(task, decideReviewedTask(task, run.options), budget, run.options));
   }
   add(pickMergeAction(tasks, input.active));
   for (const task of withStatus("in_review")) add(seatWaitingReviewers(task, run, budget));

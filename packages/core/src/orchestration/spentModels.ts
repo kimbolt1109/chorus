@@ -1,5 +1,6 @@
 import type { ModelInfo } from "../provider/models.js";
 import type { QuotaWindow } from "../provider/profiles.js";
+import { windowBinds } from "../provider/quotaWindows.js";
 import type { ProviderEntry } from "../sync/streams.js";
 
 /**
@@ -18,23 +19,12 @@ export interface WithoutSpent<T> {
   readonly droppedAny: boolean;
 }
 
-/**
- * A window spends a model when it belongs to no pool, when it belongs to the model's pool, or
- * when the model has no pool and the window is scoped to a model family the model's name carries
- * (Claude's "Weekly Opus" window and its Opus models).
- */
-function spends(window: QuotaWindow, info: ModelInfo): boolean {
-  if (window.pool === null) return true;
-  if (info.quotaPool !== null) return window.pool === info.quotaPool;
-  return `${info.id} ${info.label}`.toLowerCase().includes(window.pool.toLowerCase());
-}
-
 /** The fullest window at the cutoff that spends this model, or null when it has room. */
 function spentWindow(candidate: QuotaCandidate, cutoffPercent: number): QuotaWindow | null {
   let worst: QuotaWindow | null = null;
   for (const window of candidate.entry.quota?.windows ?? []) {
     if (window.usedPercent < cutoffPercent) continue;
-    if (!spends(window, candidate.info)) continue;
+    if (!windowBinds(window, candidate.info)) continue;
     if (worst === null || window.usedPercent > worst.usedPercent) worst = window;
   }
   return worst;

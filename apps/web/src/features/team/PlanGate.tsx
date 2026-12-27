@@ -1,5 +1,6 @@
 import {
   pickAssignee,
+  spendTableEvenly,
   validateTeamPlan,
   workerPreferences,
   type Difficulty,
@@ -150,8 +151,12 @@ export function PlanGate({
     })),
     quota: Object.fromEntries(providers.map(({ profile, quota }) => [profile.id, quota])),
     activeSessions: {},
+    now: Date.now(),
     cutoffPercent: options.usageCutoffPercent,
+    usageReserve: options.usageReserve,
   };
+
+  const table = spendTableEvenly(options.routing, routing);
 
   return (
     <section className="gate-stage" aria-label="Plan approval">
@@ -192,7 +197,7 @@ export function PlanGate({
                   const hasAssignee = modelChoices.some((opt) => opt.value === assigneeValue);
                   const suggested = pickAssignee(
                     workerPreferences(
-                      options.routing,
+                      table,
                       planned.topology === "pipeline" && planned.stages?.[0] !== undefined
                         ? planned.stages[0]
                         : planned,

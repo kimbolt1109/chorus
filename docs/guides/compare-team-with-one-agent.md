@@ -103,9 +103,10 @@ A run stops by itself in these cases, besides Ctrl+C:
 - An account's used quota cannot be read. If a tool never reports it, set `usageCutoffPercent` to 100
   before the first pair; then nothing is held back.
 - The setup of a task fails before a side has started.
-- A quota is used up, or an error of a provider or the network comes back after a pause of 15 minutes.
-  Such an error makes the pair run again, twice at most. The third one counts as not solved for the
-  side it hits, so start again only when the trouble is over.
+- A quota is used up, or a task of the team waits for one. The pair does not count and runs again.
+- An error of a provider or the network comes back after a pause of 15 minutes. Such an error makes
+  the pair run again, twice at most. The third one counts as not solved for the side it hits, so
+  start again only when the trouble is over.
 
 The agents run without asking, with the rights of your user account, as in a thread in Full mode. They
 work in temporary copies, but nothing stops one from leaving its folder. The script looks through what

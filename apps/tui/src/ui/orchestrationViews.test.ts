@@ -459,6 +459,15 @@ describe("orchestrationViews", () => {
     expect(teamOut).toContain("Runtime");
     expect(teamOut).toContain("Connector");
     expect(teamOut).toContain("Implement deterministic views");
+    const opensAt = "2026-12-09T04:30:00.000Z";
+    const waiting = { profileId: "codex", until: opensAt, opensAt, canStartAnyway: false };
+    const parked = {
+      ...teamSnap,
+      tasks: teamSnap.tasks.map((task) => ({ ...task, parked: waiting })),
+    };
+    expect(
+      stripAnsi(renderTeamView({ ...base, teamsById: { "team-1": parked } }, { width: 120 })),
+    ).toContain("Waits for codex, opens 9 Dec, ");
 
     const connOut = stripAnsi(renderConnectorsView(base, { width: 96, noColor: true }));
     expect(connOut).toContain("Claude Code");

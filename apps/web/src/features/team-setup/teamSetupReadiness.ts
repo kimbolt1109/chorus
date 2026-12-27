@@ -26,6 +26,7 @@ export function reviewContext(providers: readonly ProviderEntry[]): RoutingConte
     profiles: providers.map(({ profile, capabilities }) => ({ profile, capabilities })),
     quota: {},
     activeSessions: {},
+    now: 0,
     cutoffPercent: 100,
   };
 }

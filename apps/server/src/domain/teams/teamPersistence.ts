@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  NEW_USAGE_LIMIT,
   NotFoundError,
   PreferencesSchema,
   TeamOptionsSchema,
   ValidationError,
+  type LimitHit,
   type ModelRef,
   type PermissionMode,
   type PriorAttempt,
@@ -31,6 +33,21 @@ export interface ActiveRoleCounts {
   checkingReview?: boolean;
 }
 
+/** A task that moves on waits for no quota any more, and no longer has the reason it escalated for. */
+function withoutOldMarks(before: TeamTask, after: TeamTask): TeamTask {
+  if (after.status === before.status) return after;
+  const escalationCode = after.status === "escalated" ? after.escalationCode : undefined;
+  // Its owner wants it tried again, so its waits are counted anew.
+  const parkCount = before.status === "escalated" ? undefined : after.parkCount;
+  return { ...after, parked: undefined, parkCount, escalationCode };
+}
+
+/** A task nobody wants any more; it waits for nothing. */
+function cancelledTask(task: TeamTask, updatedAt: string): TeamTask {
+  const marks = { parked: undefined, parkCount: undefined, outage: undefined };
+  return { ...task, ...marks, status: "cancelled", updatedAt };
+}
+
 /** How far back in a run a message to deliver or to change is looked for. */
 export const MESSAGES_SEARCHED = 1_000;
 
@@ -41,12 +58,27 @@ const TERMINAL_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([
   "cancelled",
 ]);
 
-export function buildRoutingContext(
-  entries: readonly ProviderEntry[],
-  activeSessions: Record<string, number>,
-  cutoffPercent: number,
-  workerMode?: PermissionMode,
-): RoutingContext {
+export interface RoutingFacts {
+  entries: readonly ProviderEntry[];
+  /** Milliseconds since 1970. */
+  now: number;
+  /** What the run may use of each account. */
+  options: Pick<TeamOptions, "usageCutoffPercent" | "usageReserve">;
+  activeSessions?: Record<string, number>;
+  workerMode?: PermissionMode;
+  accounts?: AccountStates;
+}
+
+/** What turns have shown of the accounts, beyond the quota they report. */
+export interface AccountStates {
+  /** Accounts whose provider does not answer. */
+  unreachable: () => readonly string[];
+  /** Usage limits that turns ran into. */
+  limits: () => readonly LimitHit[];
+}
+
+export function buildRoutingContext(facts: RoutingFacts): RoutingContext {
+  const { entries, now, options, activeSessions = {}, workerMode, accounts } = facts;
   const quota: RoutingContext["quota"] = {};
   const profiles: RoutingContext["profiles"] = [];
   for (const entry of entries) {
@@ -57,7 +89,17 @@ export function buildRoutingContext(
     });
     quota[entry.profile.id] = entry.quota;
   }
-  return { profiles, quota, activeSessions: { ...activeSessions }, cutoffPercent, workerMode };
+  return {
+    profiles,
+    quota,
+    activeSessions: { ...activeSessions },
+    cutoffPercent: options.usageCutoffPercent,
+    usageReserve: options.usageReserve,
+    now,
+    limits: accounts?.limits(),
+    workerMode,
+    unreachable: accounts?.unreachable(),
+  };
 }
 
 /** Transactional persistence and stream emission helpers for team runs, tasks and messages. */
@@ -72,6 +114,11 @@ export class TeamPersistence {
   ) {
     this.clock = options.clock ?? (() => new Date().toISOString());
     this.idGenerator = options.idGenerator ?? (() => randomUUID());
+  }
+
+  /** The time in milliseconds since 1970. */
+  now(): number {
+    return Date.parse(this.clock());
   }
 
   saveRun(run: TeamRun): TeamRun {
@@ -105,7 +152,10 @@ export class TeamPersistence {
     return this.unitOfWork.run((tx) => {
       const current = tx.listTeamTasks(runId).find((entry) => entry.id === taskId);
       if (current === undefined) return null;
-      const next: TeamTask = { ...mutate(current), updatedAt: this.clock() };
+      const next: TeamTask = {
+        ...withoutOldMarks(current, mutate(current)),
+        updatedAt: this.clock(),
+      };
       tx.putTeamTask(next);
       emitTaskUpsert(tx, next);
       return next;
@@ -183,7 +233,7 @@ export class TeamPersistence {
 
       for (const oldTask of existing) {
         if (plannedIds.has(oldTask.id) || TERMINAL_TASK_STATUSES.has(oldTask.status)) continue;
-        const cancelled: TeamTask = { ...oldTask, status: "cancelled", updatedAt: now };
+        const cancelled = cancelledTask(oldTask, now);
         tx.putTeamTask(cancelled);
         emitTaskUpsert(tx, cancelled);
       }
@@ -275,6 +325,7 @@ export class TeamPersistence {
     const progress = task.pipeline;
     const totalStages = task.planned.stages?.length ?? 0;
     const keepStages = canKeepPipelineStages(task);
+    const keepsReview = priorAttempt?.keepsReview === true;
     const retryFinalStage =
       keepStages &&
       progress !== undefined &&
@@ -301,6 +352,8 @@ export class TeamPersistence {
       unmergeable: undefined,
       reviewGap: undefined,
       priorAttempt,
+      cutOffThreadId: undefined,
+      approach: undefined,
       ...(keepStages && progress !== undefined
         ? {
             pipeline: {
@@ -322,8 +375,7 @@ export class TeamPersistence {
             activeThreadId: null,
             branch: null,
             result: null,
-            verdicts: [],
-            reviewRound: 0,
+            ...(keepsReview ? {} : { verdicts: [], reviewRound: 0 }),
             escalation: null,
             pipeline: undefined,
           }),
@@ -337,12 +389,7 @@ export class TeamPersistence {
     this.unitOfWork.run((tx) => {
       for (const task of this.store.listTeamTasks(runId)) {
         if (TERMINAL_TASK_STATUSES.has(task.status)) continue;
-        const cancelled: TeamTask = {
-          ...task,
-          status: "cancelled",
-          activeThreadId: null,
-          updatedAt: now,
-        };
+        const cancelled = { ...cancelledTask(task, now), activeThreadId: null };
         tx.putTeamTask(cancelled);
         emitTaskUpsert(tx, cancelled);
       }
@@ -369,6 +416,11 @@ export class TeamPersistence {
     if (partial !== undefined) {
       for (const [key, value] of Object.entries(partial)) {
         if (value !== undefined) merged[key] = value;
+      }
+      // A number that is asked for is used as it is.
+      const { usageCutoffPercent, usageReserve } = partial;
+      if (usageCutoffPercent !== undefined && usageReserve === undefined) {
+        delete merged.usageReserve;
       }
     }
     const parsed = TeamOptionsSchema.safeParse(merged);
@@ -416,7 +468,7 @@ export function deriveDefaultOptions(entries: readonly ProviderEntry[]): TeamOpt
     requirePlanApproval: true,
     requireFinalApproval: true,
     checkCommand: null,
-    usageCutoffPercent: 90,
+    ...NEW_USAGE_LIMIT,
   };
 }
 

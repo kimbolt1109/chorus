@@ -160,6 +160,11 @@ describe("recommendGroup", () => {
     expect(result.notes.some((note) => note.startsWith("Reviewer:"))).toBe(true);
   });
 
+  it("leaves some of each account to its owner in the new group", () => {
+    const { policy } = groupOf(recommendGroup({ providers: [claude(), codex()] }));
+    expect(policy).toMatchObject({ usageCutoffPercent: 90, usageReserve: "auto" });
+  });
+
   it("suggests no reviewer when only one provider is connected, and says what is missing", () => {
     const result = recommendGroup({ providers: [claude()] });
     const group = groupOf(result);

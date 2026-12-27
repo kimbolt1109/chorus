@@ -141,7 +141,8 @@ export class RunMemoryCap {
   }
 }
 
-function countAgents({ workers, reviewers, judges }: SchedulerInput["active"]): number {
+/** The agents a run has open; one that waits long for its provider is not counted. */
+export function countAgents({ workers, reviewers, judges }: SchedulerInput["active"]): number {
   return [workers, reviewers, judges]
     .flatMap((counts) => Object.values(counts))
     .reduce((sum, count) => sum + count, 0);

@@ -2,7 +2,7 @@
 
 Date: 2026-12-06
 Status: accepted
-Amended 2026-12-27 (see "Limits that pass" and "Reviewers that join late")
+Amended 2026-12-27 (see "Limits that pass", "Reviewers that join late" and "Quota that comes back")
 
 ## Context
 
@@ -25,7 +25,7 @@ a task asks for more workers than the team can ever field.
   reaches `dist`.
 - The scheduler never waits on something that cannot happen:
   - A ready task whose preferences are all out of quota or disabled is escalated, with or
-    without a free slot.
+    without a free slot. Since the amendment only when nobody can say when quota comes back.
   - A ready best_of_n task asks for `min(n, ceiling)` workers, where the ceiling is the
     smaller of `maxParallel` and the session limits of the usable preference profiles. The
     start action's `variant.of` reports the workers actually staffed.
@@ -97,3 +97,15 @@ slots stood empty, and a slot came free only when the last reviewer had answered
 - The test "waits for the whole round when work is open and fewer slots are free than reviewers"
   described the old rule. It is now "opens a round with one free slot, and the other reviewer
   waits for its own".
+
+## Quota that comes back
+
+An account without quota used to end the task, although its provider had named the reset.
+
+- The scheduler is given `now`. A task whose accounts open again at a known time is parked with
+  `park_task` instead of escalated, whatever step it is at. [ADR 042](042-tasks-wait-for-resets-and-outages.md)
+  has the rules.
+- The liveness property is now: every idle run with a ready task has an action or a stored wake
+  time. `schedulerProperties.test.ts` checks it for single states, and `schedulerRuns.test.ts` for
+  whole runs with quotas, resets and a clock. No run there starts on a closed account, gives a task up
+  before a known reset, or loses a review round or a verdict through a limit.

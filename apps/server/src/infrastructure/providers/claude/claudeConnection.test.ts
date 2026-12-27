@@ -26,8 +26,11 @@ describe("Claude initialization", () => {
       sessionId: undefined,
       models: [
         {
-          info: { id: "haiku", label: "Haiku", quotaPool: null, efforts: ["low"] },
-          resolved: "claude-haiku-test",
+          id: "haiku",
+          label: "Haiku",
+          quotaPool: null,
+          efforts: ["low"],
+          resolvedModel: "claude-haiku-test",
         },
       ],
     });

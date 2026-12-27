@@ -45,25 +45,45 @@ const errorFields = z.object({
   resetsAt: z.unknown().optional(),
 });
 const errorInfoFields = z.record(z.string(), z.unknown());
-const rateLimitedHttp = z.object({ httpStatusCode: z.literal(429) });
+const httpDetails = z.object({ httpStatusCode: z.number() });
+const CODE = /^[a-zA-Z][a-zA-Z0-9]{0,127}$/;
+
+/** Codex could not reach the model, or the server could not answer. */
+const OUTAGE_CODES: ReadonlySet<string> = new Set([
+  "serverOverloaded",
+  "internalServerError",
+  "httpConnectionFailed",
+  "responseStreamConnectionFailed",
+  "responseStreamDisconnected",
+  "responseTooManyFailedAttempts",
+]);
+
+/** What Codex 0.180 says when the connection is refused or cut; it names no kind for that. */
+const LOST_CONNECTION = /^stream disconnected before completion\b/;
+
+/** A kind of error is a plain name, or an object with the name as its only key. */
+function readErrorInfo(info: unknown): { code?: string; httpStatus?: number } {
+  if (typeof info === "string") return CODE.test(info) ? { code: info } : {};
+  const entries = Object.entries(errorInfoFields.safeParse(info).data ?? {});
+  const [name, details] = entries[0] ?? [];
+  return {
+    ...(entries.length === 1 && name !== undefined && CODE.test(name) ? { code: name } : {}),
+    httpStatus: httpDetails.safeParse(details).data?.httpStatusCode,
+  };
+}
 
 export function codexFailure(error: unknown, quotaReset?: string): Failure {
   if (error instanceof ProviderError) {
     return { ...error.failure, message: redactText(error.failure.message).slice(0, 4096) };
   }
   const details = errorFields.safeParse(error instanceof JsonRpcError ? error.data : error);
-  const info = details.data?.codexErrorInfo;
-  const code =
-    typeof info === "string" && /^[a-zA-Z][a-zA-Z0-9]{0,127}$/.test(info) ? info : undefined;
+  const { code, httpStatus } = readErrorInfo(details.data?.codexErrorInfo);
   const rawMessage = error instanceof Error ? error.message : details.data?.message;
   const message = redactText(rawMessage ?? "Codex reported a failure").slice(0, 4096);
-  const http429 = Object.values(errorInfoFields.safeParse(info).data ?? {}).some(
-    (value) => rateLimitedHttp.safeParse(value).success,
-  );
   if (
     code === "usageLimitExceeded" ||
     code === "rateLimitExceeded" ||
-    http429 ||
+    httpStatus === 429 ||
     /usage limit|rate limit|\b429\b/i.test(message) ||
     (error instanceof JsonRpcError && error.code === 429)
   ) {
@@ -87,7 +107,16 @@ export function codexFailure(error: unknown, quotaReset?: string): Failure {
   if (code === "sandboxError" || code === "tooManyDenials") {
     return { class: "permission_error", message, code, retryable: false };
   }
-  return { class: "provider_error", message, code, retryable: code === "serverOverloaded" };
+  const refused = httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500;
+  const lost = code === "other" && LOST_CONNECTION.test(message);
+  const outage = lost || (OUTAGE_CODES.has(code ?? "") && !refused);
+  return {
+    class: "provider_error",
+    message,
+    code,
+    retryable: outage,
+    ...(outage ? { outage } : {}),
+  };
 }
 
 export function resetTime(value: unknown): string | undefined {

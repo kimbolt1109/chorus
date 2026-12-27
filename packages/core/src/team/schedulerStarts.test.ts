@@ -454,6 +454,7 @@ describe("nextTeamActions: starting ready tasks (rule h)", () => {
           taskId: "a",
           status: "escalated",
           reason: "no provider with quota for hardest tasks",
+          code: "no_quota",
         },
       ]);
     });

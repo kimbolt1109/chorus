@@ -1,7 +1,18 @@
+import type { ModelRef } from "../../provider/models.js";
 import { reviewersStillNeeded } from "../retryContext.js";
 import { decideReview } from "../review.js";
-import { atSessionLimit, isReviewCandidate } from "../routing.js";
+import {
+  agentsWithMode,
+  atSessionLimit,
+  isReviewCandidate,
+  type RoutingContext,
+  withoutCutoff,
+  workerPreferences,
+} from "../routing.js";
 import type { TeamOptions, TeamRun, TeamTask } from "../teamModel.js";
+import { allPrefsDepleted } from "./depletion.js";
+import { isSameModelRef } from "./modelRefs.js";
+import { hasItsFiles, isWorn, quotaStop, routingFor } from "./quotaStop.js";
 import { pickPanel, reviewerPrefs } from "./reviewPanel.js";
 import { isIdle, reserveSessions, type SessionBudget } from "./sessionBudget.js";
 import type { ReviewSeat, SchedulerInput, TeamAction } from "./teamActions.js";
@@ -24,17 +35,62 @@ export function decideReviewedTask(task: TeamTask, options: TeamOptions): TeamAc
   }
 }
 
-/** A fix turn reopens the worker's session, so it waits for a free slot like any other start. */
+/**
+ * A fix turn reopens the worker's session, so it waits for a free slot like any other start. While
+ * the worker's account has no quota, another one takes over the branch, or the task waits.
+ */
 export function admitSendBack(
   task: TeamTask,
   action: TeamAction,
   budget: SessionBudget,
+  options: TeamOptions,
 ): TeamAction | null {
   const worker = task.assignee;
   if (action.type !== "send_back" || !worker) return action;
+  // The number of a run without the reserve is for what starts, and a fix goes on with work.
+  const isReserved = budget.routing.usageReserve === "auto";
+  const allowed = routingFor(task, budget.routing);
+  const routing = isReserved ? allowed : withoutCutoff(allowed);
+  const reason = "the worker's account has no quota";
+  const stop = quotaStop(task, [worker], routing, reason);
+  // With no reset time to wait for, the turn is tried once: it finds out whether the account is
+  // closed.
+  const isUnknown = stop !== "go" && stop !== "asleep" && stop.type === "mark_task";
+  const isTried = isUnknown && !isWorn(task) && !wasCutOff(worker, routing);
+  if (stop !== "go" && !isTried) {
+    // Whoever takes over starts a session of its own, so the number holds for them.
+    const others = fixersFor(task, options, allowed);
+    if (!allPrefsDepleted(others, allowed)) {
+      return hasItsFiles(task, budget) ? { type: "hand_over", taskId: task.id } : null;
+    }
+    const next = isUnknown ? quotaStop(task, others, allowed, reason) : stop;
+    return next === "asleep" || next === "go" ? null : next;
+  }
+  if (!hasItsFiles(task, budget)) return null;
   if (budget.freeSlots < 1 || atSessionLimit(worker.profileId, budget.routing)) return null;
   reserveSessions(budget, [worker]);
   return action;
+}
+
+/** Whether a turn found out that the model has no quota, and nobody knows for how long. */
+function wasCutOff({ profileId, model }: ModelRef, { limits = [] }: RoutingContext): boolean {
+  return limits.some(
+    (hit) => hit.profileId === profileId && hit.model === model && hit.until === null,
+  );
+}
+
+/**
+ * Who else could go on with the branch of a task between two reviews. Only a plain task's branch can
+ * change hands; the others keep their worker.
+ */
+export function fixersFor(task: TeamTask, options: TeamOptions, ctx: RoutingContext): ModelRef[] {
+  if (task.planned.topology !== "solo") return [];
+  const prefs = agentsWithMode(
+    workerPreferences(options.routing, task.planned, null),
+    ctx.workerMode,
+    ctx,
+  );
+  return prefs.filter((ref) => task.assignee === null || !isSameModelRef(ref, task.assignee));
 }
 
 /** Merges are serialised: the earliest passed task goes first, and only when none is merging. */
@@ -76,7 +132,8 @@ export function startReviewRound(
   const worker = task.assignee;
   if (!worker) return escalate("no worker assignment recorded, so reviewers cannot be chosen");
 
-  const { prefs, wrote } = reviewerPrefs(worker, task, routing.reviewers, budget.routing);
+  const ctx = routingFor(task, budget.routing);
+  const { prefs, wrote } = reviewerPrefs(worker, task, routing.reviewers, ctx);
   const answered = task.verdicts.filter((verdict) => verdict.round === round).length;
   const others = reviewersStillNeeded(
     task,
@@ -85,15 +142,16 @@ export function startReviewRound(
     prefs.length + answered,
   ).map(({ ref }) => ref);
   const wanted = Math.max(0, reviewersPerTask - answered);
-  const { ready, waiting } = pickPanel(worker, others, wanted, budget.routing);
-  if (ready.length === 0 && waiting.length === 0 && answered === 0) {
-    const candidates = prefs.filter((ref) => isReviewCandidate(worker, ref, budget.routing));
-    return escalate(
-      candidates.length === 0
-        ? "no read-only reviewer on a different provider"
-        : "no reviewer with quota",
-    );
+  const { ready, waiting } = pickPanel(worker, others, wanted, ctx);
+  // Uriel may have stopped while the round waited for one more reviewer.
+  const isOwed = wanted > 0 && task.parked !== undefined;
+  if (ready.length === 0 && waiting.length === 0 && (answered === 0 || isOwed)) {
+    const candidates = others.filter((ref) => isReviewCandidate(worker, ref, ctx));
+    if (candidates.length === 0) return escalate("no read-only reviewer on a different provider");
+    const stop = quotaStop(task, candidates, ctx, "no reviewer with quota");
+    return stop === "go" || stop === "asleep" ? null : stop;
   }
+  if (!hasItsFiles(task, budget)) return null;
   if (budget.isCheckingReview || (ready.length === 0 && waiting.length > 0)) return null;
   if (ready.length === 0) return open([]);
 

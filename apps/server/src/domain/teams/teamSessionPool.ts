@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import {
   ConflictError,
   UnsupportedError,
+  type EscalationCode,
   type McpServerSpec,
   type ModelRef,
   type PermissionMode,
@@ -20,6 +21,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { AgentSeats, type SeatRole } from "./agentSeats.js";
 import { continueKeptBranch } from "./keptBranch.js";
 import { mergedWorkFor, type MergedWork } from "./mergedWork.js";
 import { cleanupThreadWorktrees, removeTaskFolders, removeWorktreeSafely } from "./taskFolders.js";
@@ -41,6 +43,10 @@ export interface TeamSessionPoolDeps {
   integration: TeamIntegration;
   worktreesDir: string;
   bridgeBaseUrl: () => string | null;
+  /** Whether one more agent may open a session on the account now; omitted means always. */
+  hasRoom?: (profileId: string) => boolean;
+  /** An agent that waits long gave up its place. */
+  onSeatLeft?: () => void;
   logger?: Logger;
 }
 
@@ -50,6 +56,7 @@ export interface TeamSessionPoolDeps {
  */
 export class TeamSessionPool {
   readonly active: ActiveRoleCounts = { workers: {}, reviewers: {}, judges: {}, merging: false };
+  readonly seats: AgentSeats;
   private readonly reserved: Record<string, number> = {};
   private readonly threadTokens = new Map<string, string>();
   private readonly inFlight = new Set<Promise<void>>();
@@ -57,6 +64,12 @@ export class TeamSessionPool {
 
   constructor(private readonly deps: TeamSessionPoolDeps) {
     this.logger = deps.logger ?? getLogger("teams.pool");
+    this.seats = new AgentSeats({
+      count: (role, profileId, by) =>
+        by === 1 ? this.increment(role, profileId) : this.decrement(role, profileId),
+      hasRoom: deps.hasRoom ?? (() => true),
+      onLeft: () => deps.onSeatLeft?.(),
+    });
   }
 
   conductorMode(profileId: string, ceiling: PermissionMode): PermissionMode {
@@ -99,11 +112,11 @@ export class TeamSessionPool {
     };
   }
 
-  increment(role: "workers" | "reviewers" | "judges", profileId: string): void {
+  increment(role: SeatRole, profileId: string): void {
     this.active[role][profileId] = (this.active[role][profileId] ?? 0) + 1;
   }
 
-  decrement(role: "workers" | "reviewers" | "judges", profileId: string): void {
+  decrement(role: SeatRole, profileId: string): void {
     const next = (this.active[role][profileId] ?? 0) - 1;
     if (next <= 0) delete this.active[role][profileId];
     else this.active[role][profileId] = next;
@@ -303,11 +316,12 @@ export class TeamSessionPool {
     return mergedWorkFor(this.deps.git, this.deps.persistence.listTasks(runId), task, cwd);
   }
 
-  escalateTask(runId: string, taskId: string, reason: string): void {
+  escalateTask(runId: string, taskId: string, reason: string, code?: EscalationCode): void {
     this.deps.persistence.updateTask(runId, taskId, (current) => ({
       ...current,
       status: "escalated",
       escalation: reason,
+      escalationCode: code,
     }));
   }
 }

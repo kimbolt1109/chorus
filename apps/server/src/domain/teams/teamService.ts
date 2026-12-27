@@ -7,6 +7,7 @@ import {
   type RpcParams,
   type RpcResult,
   type TeamRun,
+  type Thread,
 } from "@chorus/core";
 
 import { branchNameFor } from "@/domain/git/branchNames.js";
@@ -22,13 +23,16 @@ import { turnStartsOn } from "./helperTurns.js";
 import { mergeBlamesOn } from "./mergeBlames.js";
 import type { MemoryProbe } from "./memoryCap.js";
 import { cleanUpMergedRun } from "./mergedRunCleanup.js";
+import { OutageNotices } from "./outageNotices.js";
+import { waitOutOutages } from "./outageRetry.js";
 import { OwnerMessages } from "./ownerMessages.js";
+import { ProviderOutages } from "./providerOutages.js";
 import { TaskActions, TERMINAL_RUN_STATUSES } from "./taskActions.js";
 import { TaskClaims } from "./taskClaims.js";
 import { clearRunFolder } from "./taskFolders.js";
 import type { TeamBridge } from "./teamBridge.js";
 import { TeamIntegration } from "./teamIntegration.js";
-import { TeamPersistence } from "./teamPersistence.js";
+import { TeamPersistence, type AccountStates } from "./teamPersistence.js";
 import type {
   CheckCommandRunner,
   HandoffRecorderPort,
@@ -37,6 +41,7 @@ import type {
 } from "./teamPorts.js";
 import { TeamRecovery } from "./teamRecovery.js";
 import { TeamRunDriver } from "./teamRunDriver.js";
+import { noteUsageLimits, UsageLimits } from "./usageLimits.js";
 import { cleanupAllRunWorktrees } from "./teamSessionPool.js";
 import { RETRY_BACKOFF_MS, retryTransientTurns, type Sleep } from "./transientRetry.js";
 import { leftOutNotice } from "./workerAssignment.js";
@@ -79,7 +84,9 @@ export class TeamService implements TeamServicePort {
   private readonly cancelInFlight = new Map<string, Promise<{ ok: true }>>();
   private readonly bridgeBaseUrl: () => string | null;
   private readonly logger: Logger;
-  private readonly deps: TeamServiceDeps;
+  private readonly deps: TeamServiceDeps & { accounts: AccountStates };
+  private readonly outages: ProviderOutages;
+  private readonly limits: UsageLimits;
 
   constructor(given: TeamServiceDeps) {
     this.logger = given.logger ?? getLogger("teams.service");
@@ -93,9 +100,9 @@ export class TeamService implements TeamServicePort {
       logger: this.logger,
     });
     // Every team turn goes through this, so a passing provider error needs no user action.
-    // The second try reads the owner's messages again: what the first one was told may be lost.
+    // Each try reads the owner's messages again: what the one before was told may be lost.
     const told = this.ownerMessages.tellBeforeTurns(given.threads);
-    const threads = retryTransientTurns(told, {
+    const once = retryTransientTurns(told, {
       sleep: given.sleep,
       onRetry: (threadId, failure) => {
         const thread = given.store.getThread(threadId);
@@ -106,7 +113,25 @@ export class TeamService implements TeamServicePort {
         );
       },
     });
-    const deps = { ...given, threads };
+    const now = () => this.persistence.now();
+    this.outages = new ProviderOutages({
+      sleep: given.sleep,
+      now,
+      onEnd: () => this.kickAll(),
+    });
+    const notices = new OutageNotices({ ...given, persistence: this.persistence });
+    const patient = waitOutOutages(once, this.outages, notices);
+    this.limits = new UsageLimits({ providers: given.providers, now });
+    const threads = noteUsageLimits(patient, this.limits, {
+      threadOf: (threadId) => given.store.getThread(threadId),
+      now,
+      onWorked: (thread) => this.clearParkCount(thread),
+    });
+    const accounts: AccountStates = {
+      unreachable: () => this.outages.unreachable(),
+      limits: () => this.limits.known(),
+    };
+    const deps = { ...given, threads, accounts };
     this.deps = deps;
     this.bridgeBaseUrl = deps.bridgeBaseUrl ?? (() => null);
     this.integration = new TeamIntegration({
@@ -143,6 +168,8 @@ export class TeamService implements TeamServicePort {
       claims: this.claims,
       driverOf: (runId) => this.drivers.get(runId),
       startRunning: (runId) => this.ensureDriver(runId).startRunning(),
+      stopWaiting: (threadIds) => this.outages.giveUp(threadIds),
+      forgetLimits: (profileIds) => this.limits.forget(profileIds),
       assertRunUnlocked: (runId) => this.assertRunUnlocked(runId),
       logger: this.logger,
     });
@@ -386,6 +413,22 @@ export class TeamService implements TeamServicePort {
   }
 
   notifyQuotaUpdated(): void {
+    this.kickAll();
+  }
+
+  /** Its task waits for quota in vain only while no turn gets anywhere. */
+  private clearParkCount({ team }: Thread): void {
+    if (team == null || team.taskId === null) return;
+    const { runId, taskId } = team;
+    const task = this.persistence.listTasks(runId).find(({ id }) => id === taskId);
+    if (task?.parkCount === undefined) return;
+    this.persistence.updateTask(runId, taskId, (current) => ({
+      ...current,
+      parkCount: undefined,
+    }));
+  }
+
+  private kickAll(): void {
     for (const driver of this.drivers.values()) driver.kickScheduler();
   }
 
@@ -449,6 +492,7 @@ export class TeamService implements TeamServicePort {
       claims: this.claims,
       bridgeBaseUrl: this.bridgeBaseUrl,
       getGlobalActiveSessions: () => this.globalActiveSessions(),
+      handOver: (run, task) => this.taskActions.handOver(run, task),
       onSessionFreed: () => {
         for (const [id, other] of this.drivers) if (id !== runId) other.kickScheduler();
       },

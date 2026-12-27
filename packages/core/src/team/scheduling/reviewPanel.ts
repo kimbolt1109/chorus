@@ -10,6 +10,7 @@ import {
 import type { TeamRun, TeamTask } from "../teamModel.js";
 import { allPrefsDepleted } from "./depletion.js";
 import { isSameModelRef } from "./modelRefs.js";
+import { hasItsFiles, quotaStop, routingFor } from "./quotaStop.js";
 import { reserveSessions, type SessionBudget } from "./sessionBudget.js";
 import type { ReviewSeat, TeamAction } from "./teamActions.js";
 
@@ -58,6 +59,10 @@ export function pickPanel(
   return { ready, waiting };
 }
 
+function isEmpty(panel: ReturnType<typeof pickPanel>): boolean {
+  return panel.ready.length + panel.waiting.length === 0;
+}
+
 /**
  * Seats the reviewers an open round still waits for, as far as slots and accounts allow. One who can
  * no longer answer is replaced by somebody not on the panel, or given up. Null when nothing changes.
@@ -72,27 +77,31 @@ export function seatWaitingReviewers(
   const worker = task.assignee;
   if (waiting.length === 0 || worker === null) return null;
 
-  const { prefs, wrote } = reviewerPrefs(
-    worker,
-    task,
-    run.options.routing.reviewers,
-    budget.routing,
-  );
-  const staying = waiting.filter(({ ref }) => canServe(ref, budget.routing));
-  const asked = [
-    ...seats.map(({ ref }) => ref),
-    ...task.verdicts.filter((v) => v.round === task.reviewRound).map((v) => v.reviewer),
-  ];
+  const ctx = routingFor(task, budget.routing);
+  const { prefs, wrote } = reviewerPrefs(worker, task, run.options.routing.reviewers, ctx);
+  const staying = waiting.filter(({ ref }) => canServe(ref, ctx));
+  const answered = task.verdicts.filter((v) => v.round === task.reviewRound);
+  const asked = [...seats.map(({ ref }) => ref), ...answered.map((v) => v.reviewer)];
   const others = prefs.filter((ref) => !asked.some((taken) => isSameModelRef(taken, ref)));
   const lost = waiting.length - staying.length;
-  const replacements = pickPanel(worker, others, lost, budget.routing);
+  const replacements = pickPanel(worker, others, lost, ctx);
+  const isRoundEmpty = waiting.length === seats.length && answered.length === 0;
+  const isNeeded = isRoundEmpty || waiting.some((seat) => seat.isOwed === true);
+  if (isNeeded && lost === waiting.length && isEmpty(replacements)) {
+    const able = others.filter((ref) => isReviewCandidate(worker, ref, ctx));
+    const everybody = [...waiting.map(({ ref }) => ref), ...able];
+    const stop = quotaStop(task, everybody, ctx, "no reviewer with quota");
+    if (stop === "asleep") return null;
+    if (stop !== "go" && stop.type === "park_task") return stop;
+  }
 
   const seated: ReviewSeat[] = [];
   const later: ReviewSeat[] = [];
+  if (!hasItsFiles(task, budget)) return null;
   for (const { ref, independent } of [...staying, ...replacements.ready, ...replacements.waiting]) {
     const canStart =
       budget.freeSlots > 0 &&
-      profileHeadroom(ref.profileId, budget.routing, ref.model) === "available";
+      profileHeadroom(ref.profileId, routingFor(task, budget.routing), ref.model) === "available";
     if (canStart) reserveSessions(budget, [ref]);
     (canStart ? seated : later).push({ ref, independent });
   }

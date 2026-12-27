@@ -118,7 +118,7 @@ export class ClaudeSession implements ProviderSession {
         });
       }
       this.sessionId = init.sessionId ?? this.sessionId;
-      this.model = init.models.find(({ info }) => info.id === this.model)?.resolved ?? this.model;
+      this.model = init.models.find(({ id }) => id === this.model)?.resolvedModel ?? this.model;
       const effective = init.permissionMode;
       const detail =
         effective === undefined || effective === permissionMode(this.options.mode)

@@ -1,5 +1,6 @@
 import type { Effort, ModelInfo } from "../provider/models.js";
 import type { ProviderEntry } from "../sync/streams.js";
+import { NEW_USAGE_LIMIT } from "../team/usageReserve.js";
 import {
   GroupPolicySchema,
   type Group,
@@ -165,6 +166,7 @@ export function recommendGroup(input: RecommendInput): RecommendedGroup {
     members: [...members.values()],
     policy: {
       ...GroupPolicySchema.parse({}),
+      ...NEW_USAGE_LIMIT,
       reviewersPerTask: reviewer === null ? 0 : 1,
       reviewIsolation,
     },

@@ -1,6 +1,6 @@
 import type { ProviderCapabilities } from "../provider/capabilities.js";
 import type { ModelRef } from "../provider/models.js";
-import type { ProviderProfile, UsageSnapshot } from "../provider/profiles.js";
+import type { ProviderProfile, QuotaWindow, UsageSnapshot } from "../provider/profiles.js";
 import type { RoutingContext } from "./routing.js";
 import type { SchedulerInput } from "./scheduling/teamActions.js";
 import type { RoutingTable, TeamOptions, TeamRun, TeamTask, TeamTaskStatus } from "./teamModel.js";
@@ -68,6 +68,29 @@ export function usage(profileId: string, ...usedPercents: number[]): UsageSnapsh
   };
 }
 
+/** When the fixtures take place. */
+export const NOW = Date.parse("2026-12-06T00:00:00.000Z");
+
+const HOUR = 3_600_000;
+
+/** One reading of an account: how full each window is, and in how many hours it starts again. */
+export function usageUntil(
+  profileId: string,
+  ...windows: Array<{ used: number; hours: number | null } & Partial<QuotaWindow>>
+): UsageSnapshot {
+  return {
+    ...usage(profileId),
+    windows: windows.map(({ used, hours, ...window }, index) => ({
+      id: `window-${index}`,
+      label: `window ${index}`,
+      usedPercent: used,
+      resetsAt: hours === null ? null : new Date(NOW + hours * HOUR).toISOString(),
+      pool: null,
+      ...window,
+    })),
+  };
+}
+
 /** Three enabled accounts of three provider kinds, two sessions each, no quota readings. */
 export function routingContext(overrides: Partial<RoutingContext> = {}): RoutingContext {
   return {
@@ -79,6 +102,7 @@ export function routingContext(overrides: Partial<RoutingContext> = {}): Routing
     quota: {},
     activeSessions: {},
     cutoffPercent: 90,
+    now: NOW,
     ...overrides,
   };
 }

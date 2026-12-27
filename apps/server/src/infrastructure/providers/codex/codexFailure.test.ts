@@ -30,6 +30,40 @@ describe("Codex failure and credential redaction", () => {
     expect(codexFailure({ message: "Other", codexErrorInfo: {} }).class).toBe("provider_error");
   });
 
+  it.each([
+    ["serverOverloaded"],
+    ["internalServerError"],
+    [{ httpConnectionFailed: { httpStatusCode: null } }],
+    [{ responseStreamConnectionFailed: { httpStatusCode: 502 } }],
+    [{ responseStreamDisconnected: { httpStatusCode: null } }],
+    [{ responseTooManyFailedAttempts: { httpStatusCode: 503 } }],
+  ])("marks an outage, %j, as worth trying again", (codexErrorInfo) => {
+    const failure = codexFailure({ message: "No answer", codexErrorInfo });
+    expect(failure).toMatchObject({ class: "provider_error", retryable: true, outage: true });
+    expect(JSON.stringify(codexErrorInfo)).toContain(failure.code);
+  });
+
+  it.each([
+    "stream disconnected before completion: error sending request",
+    "stream disconnected before completion: Transport error: network error: error decoding response body",
+  ])("reads a lost connection that Codex only names in words: %s", (message) => {
+    const failure = codexFailure({ message, codexErrorInfo: "other" });
+    expect(failure).toMatchObject({ class: "provider_error", retryable: true, outage: true });
+    const other = codexFailure({ message: "Something else", codexErrorInfo: "other" });
+    expect(other.retryable).toBe(false);
+  });
+
+  it("does not try again when the server refused the request itself", () => {
+    const refused = { responseStreamConnectionFailed: { httpStatusCode: 400 } };
+    expect(codexFailure({ message: "No", codexErrorInfo: refused })).toMatchObject({
+      class: "provider_error",
+      code: "responseStreamConnectionFailed",
+      retryable: false,
+    });
+    const unknown = { somethingNew: { httpStatusCode: 503 } };
+    expect(codexFailure({ message: "No", codexErrorInfo: unknown }).retryable).toBe(false);
+  });
+
   it("names a missing rollout as a lost session, so the thread can start a new one", () => {
     const gone = codexFailure(new JsonRpcError(-32600, "no rollout found for thread id abc"));
     expect(gone.code).toBe("resume_target_not_found");

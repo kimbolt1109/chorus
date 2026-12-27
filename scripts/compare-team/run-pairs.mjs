@@ -75,7 +75,7 @@ function stoppedBy(error, voids) {
   const stopped = `Stopped after an outside error: ${error.replace(/\.$/, "")}. Start it again when that is over.`;
   return voids < core.MAX_VOIDS
     ? stopped
-    : `${stopped} The next error of this kind counts as not solved for the side it hits.`;
+    : `${stopped} The next error of a provider or the network counts as not solved for the side it hits.`;
 }
 
 async function pause(ms, signal) {

@@ -11,7 +11,11 @@ const WORKER = { profileId: "worker", model: "model-a" };
 const REVIEWER = { profileId: "other-account", model: "model-b" };
 
 function context(over: Partial<RestartContext> = {}): RestartContext {
-  const routing = buildRoutingContext([aProviderEntry(WORKER.profileId)], {}, 90);
+  const routing = buildRoutingContext({
+    entries: [aProviderEntry(WORKER.profileId)],
+    now: 0,
+    options: { usageCutoffPercent: 90 },
+  });
   return { reviewersPerTask: 1, routing, reviewStands: false, ...over };
 }
 
@@ -74,7 +78,12 @@ describe("a task that no turn was running for", () => {
       verdicts: [verdict(1)],
     });
 
-    const next = afterRestart(task, context({ routing: buildRoutingContext(entries, {}, 90) }));
+    const next = afterRestart(
+      task,
+      context({
+        routing: buildRoutingContext({ entries, now: 0, options: { usageCutoffPercent: 90 } }),
+      }),
+    );
 
     expect(next).toMatchObject({ status: "awaiting_review", verdicts: task.verdicts });
   });
