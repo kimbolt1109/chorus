@@ -254,6 +254,29 @@ describe("the fix of a review that runs into a limit", { timeout: WAIT_MS }, () 
   });
 });
 
+describe("such a fix in a run with a number of its owner's own", { timeout: WAIT_MS }, () => {
+  it("waits for its own session when the number keeps the other account from it", async () => {
+    let calls = 0;
+    const run = await startQuotaRun({
+      options: { usageCutoffPercent: 85, routing: routedTo([CLAUDE, CODEX], { reviewers: [AGY] }) },
+      used: { "codex-main": [92, 4] },
+      reviewer: () => (calls === 1 ? rejected : passed),
+      worker: (turn, limit) => {
+        calls += 1;
+        write(turn, "alpha.txt", `${calls}\n`);
+        return calls === 2 ? limit(2) : result();
+      },
+    });
+    expect(await run.waits()).toMatchObject({
+      status: "reviewed",
+      parked: { profileId: "claude-main" },
+    });
+    run.pass(2.1);
+    await run.settle();
+    expect(new Set(run.turnsOf("worker").map(({ thread }) => thread.id)).size).toBe(1);
+  });
+});
+
 describe("a reviewer that runs into its limit", { timeout: WAIT_MS }, () => {
   it("is replaced by another one", async () => {
     const run = await startQuotaRun({

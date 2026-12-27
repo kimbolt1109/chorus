@@ -310,6 +310,18 @@ describe("the fix of a rejected task whose worker has no quota", () => {
     ]);
   });
 
+  it("does not go to an account that the run's own number keeps from starting it", () => {
+    const at92 = { [CODEX]: usageUntil(CODEX, { used: 92, hours: 4 }) };
+    const spent = { ...full(AGY, 4), ...at92 };
+    const waits = { routing: { quota: { ...spent, ...full(CLAUDE, 2) } } };
+    expect(act("reviewed", REJECTED, waits)).toEqual([CLAUDE_OPENS]);
+    // Nobody knows when its own account opens, but the other one's time is known.
+    const limits = [{ profileId: CLAUDE, model: OPUS.model, until: null }];
+    expect(act("reviewed", REJECTED, { routing: { limits, quota: spent } })).toMatchObject([
+      { type: "park_task", profileId: CODEX, opensAt: NOW + 4 * HOUR, canStartAnyway: true },
+    ]);
+  });
+
   it("is tried when no reset is known, and is not held back by the run's own cutoff", () => {
     const back = [{ type: "send_back", taskId: "a" }];
     const unknown = { routing: { quota: full(CLAUDE, null) } };

@@ -51,15 +51,20 @@ export function admitSendBack(
   const isReserved = budget.routing.usageReserve === "auto";
   const allowed = routingFor(task, budget.routing);
   const routing = isReserved ? allowed : withoutCutoff(allowed);
-  const stop = quotaStop(task, [worker], routing, "the worker's account has no quota");
+  const reason = "the worker's account has no quota";
+  const stop = quotaStop(task, [worker], routing, reason);
   // With no reset time to wait for, the turn is tried once: it finds out whether the account is
   // closed.
   const isUnknown = stop !== "go" && stop !== "asleep" && stop.type === "mark_task";
   const isTried = isUnknown && !isWorn(task) && !wasCutOff(worker, routing);
   if (stop !== "go" && !isTried) {
-    const isOpen = !allPrefsDepleted(fixersFor(task, options, routing), routing);
-    if (isOpen) return hasItsFiles(task, budget) ? { type: "hand_over", taskId: task.id } : null;
-    return stop === "asleep" ? null : stop;
+    // Whoever takes over starts a session of its own, so the number holds for them.
+    const others = fixersFor(task, options, allowed);
+    if (!allPrefsDepleted(others, allowed)) {
+      return hasItsFiles(task, budget) ? { type: "hand_over", taskId: task.id } : null;
+    }
+    const next = isUnknown ? quotaStop(task, others, allowed, reason) : stop;
+    return next === "asleep" || next === "go" ? null : next;
   }
   if (!hasItsFiles(task, budget)) return null;
   if (budget.freeSlots < 1 || atSessionLimit(worker.profileId, budget.routing)) return null;
