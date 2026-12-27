@@ -1,5 +1,9 @@
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
-import { readFilesBesideRules } from "@/infrastructure/providers/claudeMcp/claudeConfigFiles.js";
+import {
+  objectIn,
+  readFilesBesideRules,
+  type ClaudeConfigFiles,
+} from "@/infrastructure/providers/claudeMcp/claudeConfigFiles.js";
 import { userServerNames } from "@/infrastructure/providers/claudeMcp/claudeOwnedServers.js";
 
 import { hasUserHooks, readUserPlugins } from "./claudeUserSettings.js";
@@ -29,12 +33,20 @@ export async function readKeptSettings(
     hasUserHooks(env),
     keepsProjectServers ? readFilesBesideRules(cwd, env) : null,
   ]);
+  const theirs = files === null ? new Set() : projectPlugins(files);
   return {
-    plugins,
+    plugins: plugins.filter((name) => !theirs.has(name)),
     skills,
     hasHooks,
     ...(files === null ? {} : { servers: userServerNames(files) }),
   };
+}
+
+/** The plugins the project itself switches on, where its local settings count above the shared ones. */
+function projectPlugins({ projectSettings }: ClaudeConfigFiles): ReadonlySet<string> {
+  const switches = projectSettings.map((settings) => objectIn(settings, "enabledPlugins"));
+  const effective = Object.entries(Object.assign({}, ...switches) as Record<string, unknown>);
+  return new Set(effective.filter(([, isOn]) => isOn === true).map(([name]) => name));
 }
 
 /** Command-line settings win over the user's and the project's, so what they turn off stays off. */

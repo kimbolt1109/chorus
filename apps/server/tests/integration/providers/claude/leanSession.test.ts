@@ -154,6 +154,28 @@ describe("a lean Claude session that keeps the user's settings", () => {
       expect(settingsOf(await argsFor(LIGHT))).toEqual(LEFT_OUT);
     });
 
+    it("leaves on what the project switches on too, and only for a light thread", async () => {
+      const plugins = (...on: string[]) => ({
+        enabledPlugins: Object.fromEntries(on.map((name) => [name, true])),
+      });
+      const switches = (args: string[]) => settingsOf(args)?.["enabledPlugins"];
+      const inProject = (file: string, settings: object) => {
+        mkdirSync(join(cwd, ".claude"), { recursive: true });
+        writeFileSync(join(cwd, ".claude", file), JSON.stringify(settings));
+      };
+      writeUserFile("settings.json", JSON.stringify(plugins("mine", "shared", "local", "dropped")));
+      inProject("settings.json", plugins("shared", "dropped"));
+      inProject("settings.local.json", { enabledPlugins: { local: true, dropped: false } });
+
+      expect(switches(await argsFor(LIGHT))).toEqual({ mine: false, dropped: false });
+      expect(switches(await argsFor(SEAT))).toEqual({
+        mine: false,
+        shared: false,
+        local: false,
+        dropped: false,
+      });
+    });
+
     it("is offered, except by a profile whose sessions are all lean", () => {
       const offered = (lean: boolean) =>
         createClaudeAdapter(profile({ lean }), depsStub()).capabilities().lightThreads;

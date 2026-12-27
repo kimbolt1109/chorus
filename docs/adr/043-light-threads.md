@@ -24,6 +24,7 @@ session" ends with the old session.
 settings, so their permission rules and backend count, as for lean team agents. Turned off by name are
 their plugins, skills and commands. New for light threads:
 
+- A plugin that the project's own settings switch on stays on, also when the owner has it on too.
 - `--strict-mcp-config` is not used. It would drop the project's servers, and copying them into
   Uriel's MCP file would write the values of their entries to disk and start servers the owner
   rejected. Claude Code decides itself which of the project's servers run, in `.mcp.json` and in the
@@ -68,8 +69,7 @@ conversation went from full to light and back with its history and its native se
 - Claude Code can only turn off all hooks at once. When the owner's settings name any, the project's
   hooks do not run in a light thread either.
 - The owner's own agents (`~/.claude/agents`) and their `CLAUDE.md` are still loaded.
-- A plugin the owner switched on stays off, also when the project switches it on too. One that only the
-  project switches on is loaded.
+- The servers of a plugin that the project switches on start with the session, not at their first call.
 - If Codex cannot say which servers are configured, the session starts in full and the log says so.
 - Project `CLAUDE.md` files could not be tried: Claude Code loads none from the folder the probes had to
   run in. Nothing Uriel passes touches them.
