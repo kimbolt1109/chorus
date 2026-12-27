@@ -13,6 +13,7 @@ import { createDemoData } from "@/features/demo/demoData";
 import type { PanelTab } from "@/features/panel/Panel";
 import { RpcProvider } from "@/features/sync/RpcProvider";
 import { PreferencesContext } from "@/features/sync/usePreferences";
+import { makeTimer } from "@/features/timers/timers.fixtures";
 import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
 import { ToastProvider } from "@/ui/overlays/ToastProvider";
 
@@ -323,7 +324,7 @@ describe("Composer", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send later" }));
     await userEvent.click(screen.getByRole("button", { name: "Schedule" }));
     expect(rig.requests("timers.create")).toHaveLength(1);
-    await act(async () => rig.respondLast({}));
+    await act(async () => rig.respondLast(makeTimer({ id: "later" })));
 
     expect(document.activeElement).toBe(message());
     await userEvent.keyboard("yes, and then");
