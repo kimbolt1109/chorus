@@ -60,8 +60,8 @@ uses it. It counts a parked task as "no quota" too, stops and voids the pair, an
 ### Waiting for a provider
 
 **An outage is what the provider says is one**: Claude's 500, 502, 503, 504 and 529, Codex's own
-kinds for an overloaded or unreachable server, and a broken connection. A turn that went silent is
-none; it keeps its single retry.
+kinds for an overloaded or unreachable server, and the connection that Codex says it lost. Only such a
+failure closes the account for others. A turn that went silent is none; it keeps its single retry.
 
 **The turn is tried again** after 10 seconds, 1 minute, every 5 minutes for two hours and every 15
 minutes up to eight, each give or take 20%. Then the task goes to the owner. Any other error ends the
@@ -75,6 +75,15 @@ wait on a waiting turn gives its slot back. The owner is told at the first 5-min
 else each waiting turn tries once at once. One that fails again waits by itself, by its own count and
 its own eight hours, and holds up nobody. The owner is told once more, about that turn. If everybody
 has left the line, for example because the run was stopped, a turn that begins then tries at once.
+
+**An agent that stops by itself is no outage** (amended 2026-12-28). A command-line tool that dies, or
+that Uriel loses touch with, fails with a retryable `transport_error` that nobody marked as an outage.
+It used to count as one, so a tool that died at every start of one task closed the account for the
+whole run, for up to eight hours. Now that turn waits by itself: 10 seconds, 1, 5, 10 and 15 minutes,
+each give or take 20%. Then it is given up, after six tries in about half an hour, because waiting
+seldom mends a broken tool. It closes no account and ends no outage of others. Its slot goes back from
+the 1-minute wait on, and the owner is told once, at the 5-minute wait, that this agent stopped. A turn
+in which somebody waits for the answer keeps its single retry.
 
 ### Leaving some to the owner
 

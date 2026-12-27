@@ -23,13 +23,19 @@ afterEach(cleanupTeamHarnesses);
 const MINUTE = 60_000;
 const BETA = { ...ALPHA, id: "beta", title: "Beta", brief: "Write beta.txt", area: ["beta.txt"] };
 
-function out(): TeamTurnOutcome {
-  const failure: Failure = {
-    class: "provider_error",
-    message: "overloaded",
-    retryable: true,
-    outage: true,
-  };
+const OVERLOADED: Failure = {
+  class: "provider_error",
+  message: "overloaded",
+  retryable: true,
+  outage: true,
+};
+const CRASHED: Failure = {
+  class: "transport_error",
+  message: "Claude CLI exited (code 1)",
+  retryable: true,
+};
+
+function out(failure: Failure): TeamTurnOutcome {
   return { runId: "tr-out", status: "failed", finalText: "", failure, tokens: null };
 }
 
@@ -38,6 +44,7 @@ async function start(
   tasks: object[],
   isOut: (turn: RecordedTurn) => boolean | Promise<boolean>,
   options: Partial<TeamOptions> = {},
+  failure = OVERLOADED,
 ) {
   const waits: number[] = [];
   const held: Array<() => void> = [];
@@ -47,7 +54,7 @@ async function start(
       if (turn.prompt.includes("Write the summary")) return "Done.";
       return fencedBlock("chorus-plan", { summary: "Plan", risks: [], tasks });
     }
-    if (await isOut(turn)) return out();
+    if (await isOut(turn)) return out(failure);
     if (role === "reviewer") return fencedBlock("chorus-verdict", PASS);
     write(turn, `${turn.thread.title.replace(/^.*: /, "").toLowerCase()}.txt`);
     return result();
@@ -197,6 +204,31 @@ describe("a team run whose provider does not answer", () => {
     run.endWait();
     await run.settle();
     expect(run.task("alpha").status).toBe("merged");
+  });
+
+  it("goes on with other work on the only account when one agent stops at every start", async () => {
+    const run = await start(
+      [ALPHA, BETA],
+      (turn) => turn.thread.title === "Worker: Alpha",
+      { maxParallel: 1, routing: routedTo([CLAUDE_REF], { reviewers: [CODEX_REF] }) },
+      CRASHED,
+    );
+    await run.harness.waitForTask(run.run.id, "beta", (t) => t.status === "merged", WAIT_MS);
+    expect(run.task("alpha").status).toBe("running");
+    expect(run.turnsOf("Beta")[0]?.thread.profileId).toBe(run.task("alpha").assignee?.profileId);
+
+    await until(() => {
+      run.endWait();
+      return run.task("alpha").status === "escalated";
+    });
+    const planned = [10_000, MINUTE, 5 * MINUTE, 10 * MINUTE, 15 * MINUTE];
+    expect(run.waits.map((wait, index) => Math.round(wait / planned[index]!))).toEqual(
+      planned.map(() => 1),
+    );
+    expect(run.turnsOf("Alpha")).toHaveLength(planned.length + 1);
+    const told = run.messages().filter((text) => text.includes("half an hour"));
+    expect(told).toHaveLength(1);
+    expect(run.messages().some((text) => text.includes("is unavailable"))).toBe(false);
   });
 
   it("lets the owner have the waiting task done elsewhere at once", async () => {

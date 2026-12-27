@@ -67,6 +67,19 @@ describe("what the owner is told of a provider that does not answer", () => {
     expect(task().outage).toBeUndefined();
   });
 
+  it("names no outage when only the agent stopped, and says when that is given up", () => {
+    const { notices, posts, waits, task } = setup();
+    for (let tries = 2; tries < 5; tries += 1) waits("a", { tries, hasCrashed: true });
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatch(
+      /^"a" stopped with an error 3 times \(overloaded\)\. It is tried again at .*, and given up after about half an hour\. You can also retry the task on another account/,
+    );
+    expect(task().outage).toMatchObject({ profileId: "claude-main" });
+
+    notices.onOver("a", { status: "completed" });
+    expect(posts.slice(1)).toEqual(['"a" has an answer again and goes on.']);
+  });
+
   it("does not say that a turn goes on when it was given up", () => {
     const { notices, posts, waits } = setup();
     waits("a", { isAlone: true });
