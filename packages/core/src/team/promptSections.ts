@@ -1,11 +1,6 @@
+import { outputLabel, type CheckOutput } from "./checkExcerpt.js";
 import { fenced, safeUserText } from "./promptBlocks.js";
 import type { PlannedTask, ReviewIssue, TaskResult } from "./teamPlan.js";
-
-export interface CheckOutput {
-  command: string;
-  passed: boolean;
-  tail: string;
-}
 
 const SEVERITY_ORDER: ReviewIssue["severity"][] = ["blocker", "major", "minor", "nit"];
 
@@ -77,5 +72,5 @@ export function renderIssues(issues: readonly ReviewIssue[]): string {
 export function renderCheckOutput(check: CheckOutput): string {
   const outcome = check.passed ? "passed" : "FAILED";
   const tail = check.tail.trim() === "" ? "(no output)" : check.tail.trimEnd();
-  return `Check command \`${check.command}\` ${outcome}. Last output:\n${fenced(tail, "text")}`;
+  return `Check command \`${check.command}\` ${outcome}. ${outputLabel(check)}:\n${fenced(tail, "text")}`;
 }

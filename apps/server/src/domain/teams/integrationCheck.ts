@@ -1,14 +1,15 @@
-import { failsTheSameWay, type Project, type TeamRun } from "@chorus/core";
+import { failsTheSameWay, outputLabel, type Project, type TeamRun } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Logger } from "@/lib/logger.js";
 
+import { checkOutputOf } from "./checkOutputs.js";
 import { runAndRestore } from "./checkRestore.js";
 import type { TeamChecks } from "./teamChecks.js";
 import type { CheckCommandRunner, CheckRunResult } from "./teamPorts.js";
 
-/** A notice quotes this much of the end of a failing check. */
-const QUOTED_TAIL_CHARS = 1_000;
+/** A notice quotes this much of a failing check. */
+const QUOTED_CHECK_CHARS = 1_000;
 
 export interface IntegrationCheckDeps {
   git: WorkspaceGit;
@@ -129,9 +130,10 @@ export class IntegrationCheck {
     if (signal.aborted || after.passed || after.timedOut === true) return;
     const news = await whatIsNew(request, before.commit, earlier, after);
     if (news === null) return;
+    const quoted = checkOutputOf(after, QUOTED_CHECK_CHARS, [cwd]);
     this.deps.onNotice?.(
       run.id,
-      `Task "${request.taskId}": merging it made the check \`${command}\` fail: ${news}. Nothing was reverted. Last output:\n${after.tail.slice(-QUOTED_TAIL_CHARS)}`,
+      `Task "${request.taskId}": merging it made the check \`${command}\` fail: ${news}. Nothing was reverted. ${outputLabel(quoted)}:\n${quoted.tail}`,
     );
   }
 }

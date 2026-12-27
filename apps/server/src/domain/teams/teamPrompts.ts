@@ -1,15 +1,14 @@
 import {
+  outputLabel,
   renderGoal,
+  type CheckOutput,
   type ModelRef,
   type PlannedTask,
-  type SummaryPromptInput,
   type TeamRun,
   type TeamTask,
 } from "@chorus/core";
 
 import type { DiffStat } from "@/domain/git/workspaceGit.js";
-
-export type CheckOutput = NonNullable<SummaryPromptInput["checkOutput"]>;
 
 export function buildResolverPrompt(input: {
   goal: string;
@@ -66,7 +65,7 @@ export function buildFixerPrompt(input: {
     `Merged tasks:\n${merged === "" ? "- (none)" : merged}`,
     "",
     `Failing command: \`${input.checkOutput.command}\` (exit code: ${input.exitCode ?? "unknown"})`,
-    "Last output:",
+    `${outputLabel(input.checkOutput)}:`,
     `${fence}text`,
     tail,
     fence,

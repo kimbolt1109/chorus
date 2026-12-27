@@ -2,6 +2,7 @@ import { ConflictError, type Project, type TeamRun, type TeamTask } from "@choru
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 
+import { checkOutputOf, FULL_CHECK_CHARS } from "./checkOutputs.js";
 import type { HeldTestChange, HelperChange } from "./heldTestChanges.js";
 import type { HelperTurns } from "./helperTurns.js";
 import { runIntegrationAgent, type IntegrationAgentDeps } from "./integrationAgent.js";
@@ -54,7 +55,7 @@ export async function runFixerTurn(deps: FixerTurnDeps, input: FixerTurnInput): 
       prompt: buildFixerPrompt({
         goal: run.goal,
         tasks: input.tasks,
-        checkOutput: { command: failed.command, passed: false, tail: failed.tail },
+        checkOutput: checkOutputOf(failed, FULL_CHECK_CHARS, [cwd]),
         exitCode: failed.exitCode,
         attempt,
         maxAttempts: input.maxAttempts,

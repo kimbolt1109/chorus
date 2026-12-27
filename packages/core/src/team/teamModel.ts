@@ -83,6 +83,10 @@ export const TaskCheckSchema = z.object({
   round: z.number().int().positive(),
   /** It failed the way the commit the task branched from already does. */
   alreadyFailing: z.boolean().optional(),
+  /** `tail` is not all of the output; absent on older checks, whose length has to tell. */
+  cut: z.boolean().optional(),
+  /** Where stderr begins in `tail`. */
+  stderrStart: z.number().int().positive().optional(),
 });
 export type TaskCheck = z.infer<typeof TaskCheckSchema>;
 
@@ -91,6 +95,8 @@ export const BaseCheckSchema = TaskCheckSchema.pick({
   command: true,
   passed: true,
   tail: true,
+  cut: true,
+  stderrStart: true,
 }).extend({ commit: z.string() });
 export type BaseCheck = z.infer<typeof BaseCheckSchema>;
 

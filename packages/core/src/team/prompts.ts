@@ -1,4 +1,5 @@
 import type { ModelRef } from "../provider/models.js";
+import { shortenCheck, type CheckOutput } from "./checkExcerpt.js";
 import { renderGoal } from "./goalSection.js";
 import {
   fenced,
@@ -11,7 +12,6 @@ import {
   VERDICT_EXAMPLE,
 } from "./promptBlocks.js";
 import {
-  type CheckOutput,
   joinSections,
   renderCheckOutput,
   renderIssues,
@@ -245,7 +245,7 @@ function renderBaseCheck(input: ReviewerPromptInput): string | null {
     return "This check passed on the commit this task started from, so this failure is new.";
   }
   const tail = base.tail.trim() === "" ? "(no output)" : base.tail.trimEnd();
-  const output = `Output on that commit:\n${fenced(tail, "text")}`;
+  const output = `Output on that commit${base.cut === true ? ", shortened" : ""}:\n${fenced(tail, "text")}`;
   if (input.alreadyFailing === true) {
     return `This check was failing before this task: it fails the same way on the commit this task started from. That run was in a fresh folder with no installed dependencies or build output, which can be the whole reason, so compare the two outputs: excuse only a failure that shows in both, and report what this change broke. ${output}`;
   }
@@ -332,8 +332,8 @@ export interface JudgePromptInput {
   failedBefore?: readonly string[];
 }
 
-/** Each candidate's share of a check's output; the failure is at its end. */
-const JUDGE_TAIL_CHARS = 1_500;
+/** Each candidate's share of a check's output. */
+export const JUDGE_CHECK_CHARS = 1_500;
 
 function renderCandidate(
   candidate: JudgePromptInput["candidates"][number],
@@ -352,7 +352,7 @@ function renderCandidate(
       : `Change, as Uriel read it from git:\n${fenced(diff.trimEnd(), "diff")}`,
     check === undefined || check === null
       ? null
-      : renderCheckOutput({ ...check, tail: check.tail.slice(-JUDGE_TAIL_CHARS) }),
+      : renderCheckOutput(shortenCheck(check, JUDGE_CHECK_CHARS)),
   ]);
 }
 

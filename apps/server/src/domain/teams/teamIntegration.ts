@@ -1,6 +1,7 @@
 import {
   ConflictError,
   workerPreferences,
+  type CheckOutput,
   type Project,
   type RpcResult,
   type TeamRun,
@@ -9,6 +10,7 @@ import {
 
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { checkOutputOf, FULL_CHECK_CHARS } from "./checkOutputs.js";
 import { runFixerTurn } from "./fixerTurn.js";
 import { holdTestChanges, type HeldTestChange, type HelperChange } from "./heldTestChanges.js";
 import { HelperTurns, type TurnStarts } from "./helperTurns.js";
@@ -20,7 +22,7 @@ import { ProjectQueue } from "./projectQueue.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { findUnresolvedConflicts, snapshotConflictedFiles } from "./teamConflictCheck.js";
 import type { CheckCommandRunner } from "./teamPorts.js";
-import { buildResolverPrompt, type CheckOutput } from "./teamPrompts.js";
+import { buildResolverPrompt } from "./teamPrompts.js";
 import { commitIfDirty } from "./teamSessionPool.js";
 
 export interface TeamIntegrationDeps extends IntegrationAgentDeps {
@@ -197,7 +199,7 @@ export class TeamIntegration {
     // The last merge was just checked on these files.
     let result = await check(true);
     if (result.passed || isSignalAborted(signal)) {
-      return { command: result.command, passed: result.passed, tail: result.tail };
+      return checkOutputOf(result, FULL_CHECK_CHARS, [worktreePath]);
     }
 
     for (let attempt = 1; attempt <= this.maxFixerAttempts; attempt += 1) {
@@ -234,7 +236,7 @@ export class TeamIntegration {
       if (outcome === "unfinished" || result.passed) break;
     }
 
-    return { command: result.command, passed: result.passed, tail: result.tail };
+    return checkOutputOf(result, FULL_CHECK_CHARS, [worktreePath]);
   }
 
   /** Two runs of one project never finish at the same time: both would write in its checkout. */

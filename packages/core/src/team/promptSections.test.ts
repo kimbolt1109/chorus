@@ -130,6 +130,13 @@ describe("renderCheckOutput", () => {
     expect(text).toContain("(no output)");
   });
 
+  it("does not call an excerpt the last output", () => {
+    const failed = { command: "x", passed: false, tail: "(3 lines left out)\nend" };
+    expect(renderCheckOutput(failed)).toContain("Last output:");
+    expect(renderCheckOutput({ ...failed, cut: true })).toContain("Output, shortened:");
+    expect(renderCheckOutput({ ...failed, passed: true, cut: true })).toContain("Last output:");
+  });
+
   it("keeps backticks in the tail from closing the fence", () => {
     const text = renderCheckOutput({ command: "x", passed: true, tail: "a\n```\nb" });
     expect(text).toContain("````text");

@@ -1,3 +1,4 @@
+import { shortenCheck, type CheckOutput } from "../team/checkExcerpt.js";
 import { fenced, introduceBlockFormat, renderBlockFormat } from "../team/promptBlocks.js";
 import { joinSections, renderNumbered, sortIssues } from "../team/promptSections.js";
 import type { PlannedTask, ReviewIssue } from "../team/teamPlan.js";
@@ -17,11 +18,7 @@ export interface TaskEvidence {
   readonly firstIssues: readonly ReviewIssue[];
   readonly firstReviewPassed: boolean | null;
   /** Uriel's own run of the check command; null when it did not run. */
-  readonly check: {
-    readonly command: string;
-    readonly passed: boolean;
-    readonly tail: string;
-  } | null;
+  readonly check: Readonly<CheckOutput> | null;
   readonly escalation: string | null;
 }
 
@@ -43,7 +40,7 @@ export interface KnownLesson {
 const MAX_TASKS = 12;
 const MAX_ISSUES_PER_TASK = 6;
 const MAX_TEXT = 400;
-const MAX_CHECK_TAIL = 1_200;
+const MAX_CHECK_CHARS = 1_200;
 const MAX_KNOWN = 40;
 
 /** A task that a reviewer sent back, or whose check failed, on the first try. */
@@ -121,7 +118,7 @@ function renderTaskEvidence(task: TaskEvidence): string {
     lines.push(
       `Check \`${task.check.command}\` before review: ${task.check.passed ? "passed" : "FAILED"}`,
     );
-    if (!task.check.passed) lines.push(task.check.tail.slice(-MAX_CHECK_TAIL).trim());
+    if (!task.check.passed) lines.push(shortenCheck(task.check, MAX_CHECK_CHARS).tail.trim());
   }
   for (const issue of sortIssues(task.firstIssues).slice(0, MAX_ISSUES_PER_TASK)) {
     const file = issue.file === undefined ? "" : ` ${issue.file}`;

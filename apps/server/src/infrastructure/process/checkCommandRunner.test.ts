@@ -1,3 +1,4 @@
+import { checkExcerpt } from "@chorus/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
@@ -93,6 +94,48 @@ describe("ShellCheckCommandRunner", () => {
 
     expect(result.output).not.toContain("line-0-");
     expect(result.truncated).toBe(true);
+  });
+
+  describe("where stderr begins in the output", () => {
+    const print = (stdout: number, stderr: number): string =>
+      `${JSON.stringify(process.execPath)} -e "for (let i = 0; i < ${stdout}; i++) console.log('out ' + i + ' \u00e9'); for (let i = 0; i < ${stderr}; i++) console.error('err ' + i)"`;
+    const run = (command: string, maxOutputBytes = 512 * 1024) =>
+      createCheckCommandRunner({
+        env: { ...process.env },
+        maxTailBytes: 256,
+        maxOutputBytes,
+      }).run(createTempDir("chorus check "), command);
+
+    it("is told beside the output, which stays joined as it was", async () => {
+      const { output = "", stderrStart } = await run(print(3, 2));
+      expect(output).toBe("out 0 \u00e9\nout 1 \u00e9\nout 2 \u00e9\nerr 0\nerr 1");
+      expect(output.slice(stderrStart)).toBe("err 0\nerr 1");
+    });
+
+    it("moves back when the start of stdout had to go", async () => {
+      const { output = "", stderrStart, truncated } = await run(print(200, 3), 1_024);
+      expect(truncated).toBe(true);
+      expect(output.slice(stderrStart)).toBe("err 0\nerr 1\nerr 2");
+      expect(output.slice(0, stderrStart)).toContain("out 199");
+    });
+
+    it("is not told when one stream is all there is", async () => {
+      for (const command of [print(3, 0), print(0, 3)]) {
+        expect(await run(command)).not.toHaveProperty("stderrStart");
+      }
+      // Stderr alone fills what is kept.
+      expect(await run(print(3, 400), 1_024)).not.toHaveProperty("stderrStart");
+    });
+
+    it("lets an excerpt show the end of both streams", async () => {
+      const node = JSON.stringify(process.execPath);
+      const command = `${node} -e "console.log('src/a.ts: error unused'); for (let i = 0; i < 200; i++) console.error('(node:1) DeprecationWarning: option ' + i + ' goes away'); process.exit(1)"`;
+      const { output = "", stderrStart, tail } = await run(command);
+      const { text } = checkExcerpt(output, 4_000, stderrStart);
+      expect(tail).not.toContain("error unused");
+      expect(text).toContain("error unused");
+      expect(text).toContain("option 199 goes away");
+    });
   });
 
   it("terminates the command when it exceeds timeoutMs", async () => {

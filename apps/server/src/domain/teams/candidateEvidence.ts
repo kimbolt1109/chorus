@@ -1,9 +1,16 @@
-import { withoutFolders, type Diff, type Project, type TeamRun, type TeamTask } from "@chorus/core";
+import {
+  JUDGE_CHECK_CHARS,
+  type CheckOutput,
+  type Diff,
+  type Project,
+  type TeamRun,
+  type TeamTask,
+} from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 
+import { checkOutputOf } from "./checkOutputs.js";
 import type { FailedCheck, TeamChecks } from "./teamChecks.js";
-import type { CheckOutput } from "./teamPrompts.js";
 
 /** Shared between the candidates of one judge prompt, so more attempts do not mean a longer one. */
 const DIFF_BUDGET_BYTES = 48_000;
@@ -89,13 +96,7 @@ export async function gatherEvidence(
           );
     // A folder's name tells which attempt ran in it, and the judge is not meant to know that.
     const check =
-      result === null
-        ? null
-        : {
-            command: result.command,
-            passed: result.passed,
-            tail: withoutFolders(result.tail, [worktreePath]),
-          };
+      result === null ? null : checkOutputOf(result.result, JUDGE_CHECK_CHARS, [worktreePath]);
     byLabel.set(label, {
       changed: diff.files.length > 0,
       diff: renderDiff(diff),

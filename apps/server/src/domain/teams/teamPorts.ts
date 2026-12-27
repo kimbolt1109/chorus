@@ -35,6 +35,8 @@ export interface CheckRunResult {
   tail: string;
   /** Much more of the output, for comparing two runs; absent means `tail` is all there is. */
   output?: string;
+  /** Where stderr begins in `output`; absent when only one of the two streams is in it. */
+  stderrStart?: number;
   /** Set when even `output` lost its start, so two runs cannot be matched line by line. */
   truncated?: boolean;
   /** Set when the run was stopped for taking too long, so it says nothing about the code. */

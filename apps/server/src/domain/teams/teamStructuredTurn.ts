@@ -8,6 +8,7 @@ import {
   teamPlanProblems,
   TeamPlanSchema,
   validateTeamPlan,
+  type CheckOutput,
   type McpServerSpec,
   type Project,
   type TeamBlockTag,
@@ -26,12 +27,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
 import type { AskAgentRequest } from "./teamBridge.js";
 import type { TeamPersistence } from "./teamPersistence.js";
-import {
-  buildAskAgentPrompt,
-  buildRosterSummary,
-  fallbackSummary,
-  type CheckOutput,
-} from "./teamPrompts.js";
+import { buildAskAgentPrompt, buildRosterSummary, fallbackSummary } from "./teamPrompts.js";
 import type { TeamSessionPool } from "./teamSessionPool.js";
 
 const BUSY_THREAD_STATUSES: ReadonlySet<ThreadStatus> = new Set(["starting", "running", "waiting"]);

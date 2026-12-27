@@ -489,8 +489,8 @@ export class TeamReviewMergeRunner {
       signal,
     );
     if (result === null) return nothing;
-    const { passed, tail, output } = result;
-    const check: TaskCheck = { command, passed, tail, round };
+    const { passed, tail, cut, stderrStart, output } = result;
+    const check: TaskCheck = { command, passed, tail, cut, stderrStart, round };
     this.keepCheck(run.id, task.id, check);
     const compared = passed
       ? null

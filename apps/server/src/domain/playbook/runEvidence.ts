@@ -73,10 +73,7 @@ function toTaskEvidence(run: TeamRun, task: TeamTask): TaskEvidence {
     reviewRounds: task.reviewRound,
     firstIssues: first.flatMap((verdict) => verdict.issues),
     firstReviewPassed: firstRoundPassed(run, task),
-    check:
-      check === null || check.alreadyFailing === true
-        ? null
-        : { command: check.command, passed: check.passed, tail: check.tail },
+    check: check === null || check.alreadyFailing === true ? null : check,
     escalation: task.escalation,
   };
 }
