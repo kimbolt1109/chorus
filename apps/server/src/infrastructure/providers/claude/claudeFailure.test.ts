@@ -46,6 +46,19 @@ describe("Claude diagnostics", () => {
     );
   });
 
+  it.each([500, 502, 503, 504, 529])(
+    "marks an outage, status %i, as worth trying again",
+    (status) => {
+      const failure = resultFailure({ subtype: "success", api_error_status: status });
+      expect(failure).toMatchObject({ class: "provider_error", retryable: true, outage: true });
+    },
+  );
+
+  it.each([400, 402, 413, 501])("does not try again after status %i", (status) => {
+    const failure = resultFailure({ subtype: "success", api_error_status: status });
+    expect(failure).toMatchObject({ class: "provider_error", retryable: false });
+  });
+
   it("classifies control errors and uses the API status in successful result envelopes", () => {
     expect(
       controlFailure({ error_code: "bypass_not_launched", error: "Mode unavailable" }),

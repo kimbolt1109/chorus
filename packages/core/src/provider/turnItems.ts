@@ -28,6 +28,8 @@ export const FailureSchema = z.object({
   retryable: z.boolean(),
   /** ISO-8601 time a usage limit resets, when known. */
   resetsAt: z.string().optional(),
+  /** The provider did not answer, or said it cannot now: the same turn can succeed later. */
+  outage: z.literal(true).optional(),
 });
 export type Failure = z.infer<typeof FailureSchema>;
 

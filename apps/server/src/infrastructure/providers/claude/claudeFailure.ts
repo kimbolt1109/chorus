@@ -57,7 +57,7 @@ export function redactDiagnostic(text: string): string {
 export function claudeFailure(
   kind: Failure["class"],
   message: string,
-  options: { code?: string; retryable?: boolean; resetsAt?: string } = {},
+  options: { code?: string; retryable?: boolean; resetsAt?: string; outage?: boolean } = {},
 ): Failure {
   return {
     class: kind,
@@ -65,8 +65,12 @@ export function claudeFailure(
     retryable: options.retryable ?? false,
     ...(options.code === undefined ? {} : { code: options.code.slice(0, 128) }),
     ...(options.resetsAt === undefined ? {} : { resetsAt: options.resetsAt }),
+    ...(options.outage === true ? { outage: true } : {}),
   };
 }
+
+/** The API's own errors and its "overloaded". */
+const OUTAGE_STATUSES: ReadonlySet<unknown> = new Set([500, 502, 503, 504, 529]);
 
 const FAILURE_REASONS = new Set([
   "api_error",
@@ -156,5 +160,6 @@ function classifiedFailure(
     return claudeFailure("permission_error", message, { code });
   }
   if (code === "invalid_mode") return claudeFailure("validation_error", message, { code });
-  return claudeFailure("provider_error", message, { code, retryable: status === 529 });
+  const outage = OUTAGE_STATUSES.has(status);
+  return claudeFailure("provider_error", message, { code, retryable: outage, outage });
 }
