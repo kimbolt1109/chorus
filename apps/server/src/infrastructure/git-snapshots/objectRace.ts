@@ -1,7 +1,10 @@
 import { GitError } from "@/infrastructure/git-core/gitError.js";
 import type { RunOptions, RunResult, ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
-/** Three were enough for eight snapshots of 150 new files at once; one was not for five of 60. */
+/**
+ * With one, 2 of 295 snapshots failed when five at once stored 60 new files, and 50 of 152 when eight
+ * stored 150. With four, none did.
+ */
 const RETRIES = 4;
 
 /**
