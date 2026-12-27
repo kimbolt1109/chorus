@@ -1,4 +1,4 @@
-import type { TurnItem } from "@chorus/core";
+import type { Run, TurnItem } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
@@ -43,6 +43,22 @@ describe.each(BACKENDS)("sqlite store thread data (%s)", (_name, createBackend) 
       expect(store.findRunOfMessage("a", "m-3")).toBeNull();
       expect(store.findRunOfMessage("a", "m")).toBeNull();
       expect(store.findRunOfMessage("b", "m-3")).toBe("b-1");
+    });
+
+    it("is not one that was cancelled before it began", () => {
+      const at = "2026-12-27T00:00:00.000Z";
+      const run = (id: string, ordinal: number, times: Partial<Run>) =>
+        aRun({ id, threadId: "a", ordinal, clientMessageId: id.slice(0, 3), ...times });
+      write((tx) => {
+        tx.putThread(aThread({ id: "a" }));
+        tx.putRun(run("m-1 cancelled", 1, { startedAt: null, endedAt: at }));
+        tx.putRun(run("m-2 cancelled", 2, { startedAt: null, endedAt: at }));
+        tx.putRun(run("m-2 waiting", 3, { startedAt: null, endedAt: null }));
+        tx.putRun(run("m-3 stopped", 4, { startedAt: at, endedAt: at }));
+      });
+      expect(store.findRunOfMessage("a", "m-1")).toBeNull();
+      expect(store.findRunOfMessage("a", "m-2")).toBe("m-2 waiting");
+      expect(store.findRunOfMessage("a", "m-3")).toBe("m-3 stopped");
     });
 
     it("is not one whose words only quote such an id", () => {

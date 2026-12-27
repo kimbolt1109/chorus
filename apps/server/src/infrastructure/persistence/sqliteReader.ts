@@ -58,6 +58,10 @@ const RUNS_SEARCHED_FOR_JOINED = 5;
 
 type Param = string | number;
 
+/** SQLite fails on a row that is not JSON, and one such row must not hide the others. */
+const storedTime = (field: "startedAt" | "endedAt"): string =>
+  `CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.${field}') END`;
+
 /**
  * The projections. A read of one row throws when the row cannot be decoded; a list hands such a
  * row to `onUnreadable`, which leaves it out or throws.
@@ -127,6 +131,7 @@ export class SqliteReader {
     const mark = `"clientMessageId":${JSON.stringify(clientMessageId)}`;
     const row = this.statements.one(
       `SELECT id FROM runs WHERE thread_id = ? AND instr(payload_json, ?) > 0
+         AND NOT (${storedTime("startedAt")} IS NULL AND ${storedTime("endedAt")} IS NOT NULL)
        UNION ALL
        SELECT run_id AS id FROM items WHERE instr(payload_json, ?) > 0 AND run_id IN
          (SELECT id FROM runs WHERE thread_id = ? ORDER BY ordinal DESC LIMIT ?)

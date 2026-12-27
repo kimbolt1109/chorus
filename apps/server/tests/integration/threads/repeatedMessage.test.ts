@@ -91,6 +91,37 @@ describe("a message that a client sends", () => {
     await expect(send("and more", "queue", "m-2")).rejects.toThrow("archived");
   });
 
+  it("is a new one when the first was cancelled before it ran, and is taken once from then on", async () => {
+    const { rig, cli, threadId, send, until, runs } = await setUp();
+    await send("go");
+    await until(() => cli.sent.length === 1);
+    const cancelled = await send("deploy it", "queue", "m-1");
+    await rig.threads.interrupt({ threadId });
+    await until(() => rig.store.getThread(threadId)?.status === "stopped");
+
+    const taken = await send("deploy it", "queue", "m-1");
+    expect(taken).not.toEqual(cancelled);
+    expect(await send("deploy it", "queue", "m-1")).toEqual(taken);
+    await until(() => cli.sent.length === 2);
+    cli.emit(done);
+    await until(() => rig.store.getRun(taken.runId)?.status === "completed");
+    expect(await send("deploy it", "queue", "m-1")).toEqual(taken);
+
+    expect(cli.sent).toEqual(["go", "deploy it"]);
+    expect(runs()).toHaveLength(3);
+  });
+
+  it("is a new one after a restart that cancelled the first in the queue", async () => {
+    const { rig, cli, send, until } = await setUp();
+    await send("go");
+    await until(() => cli.sent.length === 1);
+    const waiting = await send("deploy it", "queue", "m-1");
+    rig.threads.recoverOnStartup();
+    expect(rig.store.getRun(waiting.runId)?.status).toBe("interrupted");
+
+    expect(await send("deploy it", "queue", "m-1")).not.toEqual(waiting);
+  });
+
   it("is a new one when its id is another, or when it has none", async () => {
     const { send, runs } = await setUp();
     await send("deploy it", "queue", "m-1");

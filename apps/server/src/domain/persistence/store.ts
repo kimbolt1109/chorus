@@ -89,7 +89,8 @@ export interface StoreReader {
   getRun(id: string): Run | null;
   /**
    * The run that has the message a client gave this id: it began the run, or it joined one of the
-   * thread's newest runs while that was at work.
+   * thread's newest runs while that was at work. One that was cancelled before it began is not it:
+   * nobody was given the message.
    */
   findRunOfMessage(threadId: string, clientMessageId: string): string | null;
   /** Newest first. */
