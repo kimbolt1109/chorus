@@ -21,11 +21,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { continueKeptBranch } from "./keptBranch.js";
-import {
-  cleanupThreadWorktrees,
-  removeTaskFolders,
-  removeWorktreeSafely,
-} from "./taskFolders.js";
+import { cleanupThreadWorktrees, removeTaskFolders, removeWorktreeSafely } from "./taskFolders.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import type { ActiveRoleCounts, TeamPersistence } from "./teamPersistence.js";
