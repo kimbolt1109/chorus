@@ -15,7 +15,7 @@ import type { ReplayScenario, ReplayStep } from "@/infrastructure/providers/repl
 
 import { createRepo, createTempDir, type TempRepo } from "./gitRepo.js";
 
-const SIDES = new URL("../../../../scripts/compare-team/sides.mjs", import.meta.url);
+const SCRIPTS = new URL("../../../../scripts/compare-team/", import.meta.url);
 const GOAL = "Write the right answer.";
 const BRIEF = "Put the right answer into the file.";
 
@@ -134,8 +134,13 @@ export function experimentGroup(policy: Partial<Group["policy"]> = {}): Group {
   };
 }
 
+interface WorkFolders {
+  create(): string;
+  remove(dir: string): void;
+  removeLeftovers(): void;
+}
 interface SideRun {
-  experiment: { hiddenDir: () => string };
+  experiment: { hiddenDir: () => string; workFolders: WorkFolders };
   plan: Pick<
     ExperimentPlan,
     "group" | "profiles" | "prices" | "minutesPerSide" | "minutesPerCheck"
@@ -148,6 +153,11 @@ interface SideRun {
   quietMs: number;
 }
 type RunSide = (run: SideRun, side: ExperimentSide, task: ExperimentTask) => Promise<SideRecord>;
+
+/** One of the modules behind `scripts/compare-team.mjs`, which have no types of their own. */
+export async function loadScript<T>(name: string): Promise<T> {
+  return (await import(new URL(name, SCRIPTS).href)) as T;
+}
 
 export interface SideRig {
   /** A folder of the test, outside the project. */
@@ -177,7 +187,10 @@ export function createSideRig(): SideRig {
     root,
     repo,
     play: async (side, scenarios, options = {}) => {
-      const { runSide } = (await import(SIDES.href)) as { runSide: RunSide };
+      const { runSide } = await loadScript<{ runSide: RunSide }>("sides.mjs");
+      const { createWorkFolders } = await loadScript<{
+        createWorkFolders: (file: string) => WorkFolders;
+      }>("work-folders.mjs");
       const { minutesPerSide = 1, minutesPerCheck = 1 } = options;
       const task: ExperimentTask = {
         id: "answer",
@@ -192,7 +205,10 @@ export function createSideRig(): SideRig {
         ...options.task,
       };
       const run: SideRun = {
-        experiment: { hiddenDir: () => join(root, "hidden") },
+        experiment: {
+          hiddenDir: () => join(root, "hidden"),
+          workFolders: createWorkFolders(join(root, "work-folders.json")),
+        },
         plan: {
           group: experimentGroup(),
           profiles: [],

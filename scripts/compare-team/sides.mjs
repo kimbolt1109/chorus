@@ -4,13 +4,7 @@ import { prepareAccounts } from "./accounts.mjs";
 import { core } from "./core.mjs";
 import { CompareError, StoppedError } from "./errors.mjs";
 import { createCopy, foldIntoFirstCommit, treeOf, treeOfCheckout } from "./git-trees.mjs";
-import {
-  createWorkFolder,
-  gradeDelivery,
-  removeWorkFolder,
-  runSetup,
-  describe,
-} from "./grading.mjs";
+import { describe, gradeDelivery, runSetup } from "./grading.mjs";
 import { runShellCommand } from "./shell-command.mjs";
 import { itemsOfThread, startUriel } from "./uriel-app.mjs";
 
@@ -34,7 +28,8 @@ const ALONE =
  */
 export async function runSide(run, side, task) {
   const { plan, env, signal } = run;
-  const dir = createWorkFolder();
+  const { hiddenDir, workFolders } = run.experiment;
+  const dir = workFolders.create();
   try {
     const copy = join(dir, "project");
     createCopy(task.repo, run.commits[task.id].base, copy);
@@ -65,14 +60,15 @@ export async function runSide(run, side, task) {
       tree,
       task,
       commits: run.commits[task.id],
-      hiddenDir: run.experiment.hiddenDir(task.id),
+      hiddenDir: hiddenDir(task.id),
+      workFolders,
       plan,
       env,
       signal,
     });
     return { ...record, ...graded };
   } finally {
-    removeWorkFolder(dir);
+    workFolders.remove(dir);
   }
 }
 

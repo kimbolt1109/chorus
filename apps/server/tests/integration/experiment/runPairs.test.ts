@@ -4,15 +4,13 @@ import { join } from "node:path";
 import type { ExperimentReport, ExperimentSide, ProviderEntry, SideRecord } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { experimentGroup } from "@tests/support/experimentSide.js";
+import { experimentGroup, loadScript } from "@tests/support/experimentSide.js";
 import {
   createRepo,
   createTempDir,
   removeTempDirs,
   type TempRepo,
 } from "@tests/support/gitRepo.js";
-
-const SCRIPTS = new URL("../../../../../scripts/compare-team/", import.meta.url);
 
 interface Work {
   checkAccounts: () => Promise<string | null>;
@@ -93,18 +91,16 @@ function writePlan(tasks: number, passes: number): void {
   writeFileSync(join(folder, "plan.json"), JSON.stringify(plan));
 }
 
-const load = (name: string) => import(new URL(name, SCRIPTS).href);
-
 /** The run as `compare-team.mjs run` does it, with made-up sides. */
 async function run(
   options: { keepGoing?: boolean; pauseMs?: number; signal?: AbortSignal } = {},
 ): Promise<string> {
-  const { openExperiment } = (await load("experiment-folder.mjs")) as {
+  const { openExperiment } = await loadScript<{
     openExperiment: (folder: string) => Experiment;
-  };
-  const { runPairs } = (await load("run-pairs.mjs")) as {
+  }>("experiment-folder.mjs");
+  const { runPairs } = await loadScript<{
     runPairs: (experiment: Experiment, commits: object, options: object) => Promise<string>;
-  };
+  }>("run-pairs.mjs");
   const work: Work = {
     checkAccounts: () => checkAccounts(),
     runSide: async (_run, which) => {
@@ -221,7 +217,7 @@ describe("the quota of the accounts", () => {
     }) as unknown as ProviderEntry;
 
   it("is asked for again when an account that reports it did not answer", async () => {
-    const { readQuotas } = (await load("accounts.mjs")) as { readQuotas: ReadQuotas };
+    const { readQuotas } = await loadScript<{ readQuotas: ReadQuotas }>("accounts.mjs");
     const answers = [entry("claude", true, null), new Error("offline"), entry("claude", true, 40)];
     const asked: string[] = [];
     const uriel: Uriel = {

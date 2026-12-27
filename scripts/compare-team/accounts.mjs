@@ -2,7 +2,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { core } from "./core.mjs";
 import { CompareError } from "./errors.mjs";
-import { createWorkFolder, removeWorkFolder } from "./grading.mjs";
 import { startUriel } from "./uriel-app.mjs";
 
 /** Registers the plan's accounts and reads which models each account the group uses can run. */
@@ -42,7 +41,8 @@ export async function readQuotas(uriel, entries, { pauseMs = QUOTA_PAUSE_MS } = 
  */
 export async function checkAccounts(run) {
   const { plan } = run;
-  const dir = createWorkFolder();
+  const { workFolders } = run.experiment;
+  const dir = workFolders.create();
   try {
     const uriel = await startUriel({
       dir,
@@ -64,6 +64,6 @@ export async function checkAccounts(run) {
       await uriel.close();
     }
   } finally {
-    removeWorkFolder(dir);
+    workFolders.remove(dir);
   }
 }

@@ -11,7 +11,7 @@ import {
   writeLock,
 } from "./experiment-folder.mjs";
 import { copyProblem, createCopy, fileInCommit, resolveCommit } from "./git-trees.mjs";
-import { createWorkFolder, describe, gradeTree, removeWorkFolder } from "./grading.mjs";
+import { describe, gradeTree } from "./grading.mjs";
 import { runShellCommand } from "./shell-command.mjs";
 
 /** A check that passes only now and then would count luck as skill. */
@@ -46,7 +46,7 @@ export async function prepareExperiment(experiment, { signal, say }) {
 
 /** What is wrong with a task, or null. */
 async function tryTask(experiment, task, { env, signal, commits }) {
-  const { plan } = experiment;
+  const { plan, workFolders } = experiment;
   const base = resolveCommit(task.repo, task.base);
   const reference = resolveCommit(task.repo, task.reference);
   commits[task.id] = { base, reference };
@@ -70,6 +70,7 @@ async function tryTask(experiment, task, { env, signal, commits }) {
       task,
       reference,
       hiddenDir,
+      workFolders,
       plan,
       env,
       signal,
@@ -82,16 +83,16 @@ async function tryTask(experiment, task, { env, signal, commits }) {
   }
   const after = await grade(reference, REFERENCE_TIMES);
   if (!after.solved) return `on the reference commit: ${after.detail}`;
-  return tryProjectCheck(plan, task, reference, { env, signal });
+  return tryProjectCheck(experiment, task, reference, { env, signal });
 }
 
 /**
  * A project check that fails even on the reference would fail every team run. It is tried without the
  * setup, because the agents of a team work in worktrees, which have only what Git keeps.
  */
-async function tryProjectCheck(plan, task, reference, { env, signal }) {
+async function tryProjectCheck({ plan, workFolders }, task, reference, { env, signal }) {
   if (task.projectCheck === null) return null;
-  const dir = createWorkFolder();
+  const dir = workFolders.create();
   try {
     const cwd = join(dir, "project");
     createCopy(task.repo, reference, cwd);
@@ -101,6 +102,6 @@ async function tryProjectCheck(plan, task, reference, { env, signal }) {
     const problem = describe("The project check failed", check);
     return `on a fresh checkout of the reference commit: ${problem}\nA team works in such checkouts, without the setup, so the check must install what it needs, as in "npm ci && npm test".`;
   } finally {
-    removeWorkFolder(dir);
+    workFolders.remove(dir);
   }
 }

@@ -1,31 +1,8 @@
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { createCopy, fileInCommit } from "./git-trees.mjs";
 import { runShellCommand } from "./shell-command.mjs";
-
-/** A folder whose name says nothing; it holds one copy of a project and is removed after use. */
-export function createWorkFolder() {
-  return realpathSync.native(mkdtempSync(join(tmpdir(), "ws-")));
-}
-
-/** Windows may hold a file for a moment after its program ended; a leftover folder stops nothing. */
-export function removeWorkFolder(dir) {
-  try {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  } catch {
-    process.stderr.write(`Could not remove the temporary folder ${dir}\n`);
-  }
-}
 
 /**
  * Tries the hidden check on a fresh copy of `tree` from `repo`, so nothing an agent left running or
@@ -34,8 +11,9 @@ export function removeWorkFolder(dir) {
  * @returns {Promise<{ solved: boolean, setupFailed: boolean, detail: string }>}
  */
 export async function gradeTree(input) {
-  const { repo, tree, task, reference, hiddenDir, plan, env, signal, times = 1 } = input;
-  const dir = createWorkFolder();
+  const { repo, tree, task, reference, hiddenDir, workFolders, plan, env, signal } = input;
+  const { times = 1 } = input;
+  const dir = workFolders.create();
   try {
     const project = join(dir, "project");
     createCopy(repo, tree, project);
@@ -56,7 +34,7 @@ export async function gradeTree(input) {
     }
     return { solved: true, setupFailed: false, detail: check.tail };
   } finally {
-    removeWorkFolder(dir);
+    workFolders.remove(dir);
   }
 }
 
@@ -78,15 +56,15 @@ export async function gradeDelivery({ repo, tree, commits, ...input }) {
 }
 
 /** Why the setup fails on a fresh copy of the base commit, or null when it works there. */
-async function setupProblem({ task, base, plan, env, signal }) {
-  const dir = createWorkFolder();
+async function setupProblem({ task, base, workFolders, plan, env, signal }) {
+  const dir = workFolders.create();
   try {
     const cwd = join(dir, "project");
     createCopy(task.repo, base, cwd);
     const setup = await runSetup(task, { cwd, env, signal, minutes: plan.minutesPerCheck });
     return setup.passed ? null : describe("The setup fails without the work as well", setup);
   } finally {
-    removeWorkFolder(dir);
+    workFolders.remove(dir);
   }
 }
 

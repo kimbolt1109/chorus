@@ -90,9 +90,9 @@ function readArguments() {
 
 async function prepare(experiment, signal) {
   const { describePlan } = (await import("./compare-team/core.mjs")).core;
-  const { holdExperiment } = await import("./compare-team/experiment-folder.mjs");
+  const { holdExperiment } = await import("./compare-team/hold.mjs");
   const { prepareExperiment } = await import("./compare-team/prepare.mjs");
-  const release = holdExperiment(experiment);
+  const release = await holdExperiment(experiment);
   try {
     await prepareExperiment(experiment, { signal, say });
   } finally {
@@ -105,8 +105,9 @@ async function prepare(experiment, signal) {
 
 async function run(experiment, options, signal) {
   const { core } = await import("./compare-team/core.mjs");
-  const { clearResults, holdExperiment, readLock, readLog, writeReport } =
+  const { clearResults, readLock, readLog, writeReport } =
     await import("./compare-team/experiment-folder.mjs");
+  const { holdExperiment } = await import("./compare-team/hold.mjs");
   const { decisionOf, runPairs } = await import("./compare-team/run-pairs.mjs");
   const limit = options.limit === undefined ? Infinity : readNumber("--limit", options.limit, 1);
   const rates = {
@@ -120,7 +121,7 @@ async function run(experiment, options, signal) {
     );
   }
   const commits = readLock(experiment);
-  const release = holdExperiment(experiment);
+  const release = await holdExperiment(experiment);
   try {
     if (experiment.dryRun) clearResults(experiment);
     else if (decisionOf(experiment, { keepGoing }) === null) {

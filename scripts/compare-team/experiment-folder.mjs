@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
-  mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -15,10 +14,12 @@ import { join, relative, resolve, isAbsolute } from "node:path";
 import { core } from "./core.mjs";
 import { CompareError } from "./errors.mjs";
 import { checkoutsOf, git, remotesOf, repositoryRoot } from "./git-trees.mjs";
+import { createWorkFolders } from "./work-folders.mjs";
 
 /**
  * One experiment on disk. The owner writes `plan.json` and, where wanted, `hidden/<task id>/`; the
- * rest is written here. A dry run keeps its results in `dry-run/`, away from real ones.
+ * rest is written here. A dry run keeps its results in `dry-run/`, away from real ones, but it holds
+ * the same experiment: its solved copies must not lie beside the folders of real agents.
  */
 export function openExperiment(folder, { dryRun = false } = {}) {
   const dir = resolve(folder);
@@ -34,7 +35,8 @@ export function openExperiment(folder, { dryRun = false } = {}) {
     lockFile: join(dir, "lock.json"),
     results,
     logFile: join(results, "results.jsonl"),
-    runningFile: join(results, "running.json"),
+    runningFile: join(dir, "running.json"),
+    workFolders: createWorkFolders(join(dir, "work-folders.json")),
   };
 }
 
@@ -174,31 +176,4 @@ export function writeReport(experiment) {
   writeFileSync(join(experiment.results, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
   writeFileSync(join(experiment.results, "report.md"), text);
   return { report, text };
-}
-
-/** Holds the experiment for this process, so that two runs never write the same results. */
-export function holdExperiment(experiment) {
-  mkdirSync(experiment.results, { recursive: true });
-  const claim = () =>
-    writeFileSync(experiment.runningFile, JSON.stringify({ pid: process.pid }), { flag: "wx" });
-  try {
-    claim();
-  } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-    if (isHeldByLiveProcess(experiment.runningFile)) {
-      throw new CompareError("This experiment is already running in another window.");
-    }
-    rmSync(experiment.runningFile, { force: true });
-    claim();
-  }
-  return () => rmSync(experiment.runningFile, { force: true });
-}
-
-function isHeldByLiveProcess(file) {
-  try {
-    process.kill(JSON.parse(readFileSync(file, "utf8")).pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
 }
