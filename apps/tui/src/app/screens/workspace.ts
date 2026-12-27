@@ -1,6 +1,7 @@
 import type { PullRequestDetail, PullRequestSummary } from "@chorus/core";
 
 import type { Notice } from "@/app/state.js";
+import { detailLines } from "@/views/panel.js";
 import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { timeAgo } from "./format.js";
@@ -23,6 +24,10 @@ export function createFilesScreen(host: ScreenHost): Screen {
   let query = "";
   const cache = new Map<string, FileContent>();
   const pending = new Set<string>();
+  /** Why a file could not be read. Drawing it again must not ask again. */
+  const failed = new Map<string, string>();
+  /** The file the last load read, which its first selection has no need to ask for again. */
+  let preloaded: string | null = null;
   let editing = false;
   const dialogs = createDialogs(host, "files");
   /** Where the text of a failed save is, until the owner has seen it. */
@@ -46,20 +51,23 @@ export function createFilesScreen(host: ScreenHost): Screen {
     };
   }
 
-  /** Fetches one file into the cache and asks for a repaint; failures leave it out. */
+  /** Reads one file into the cache, or notes why that failed. */
+  async function readContent(path: string): Promise<void> {
+    try {
+      const file = await host.client.request("files.read", { ...scope(), path });
+      cache.set(path, { path, ...file });
+    } catch (error) {
+      failed.set(path, error instanceof Error ? error.message : String(error));
+    }
+  }
+
   function fetchContent(path: string): void {
-    if (cache.has(path) || pending.has(path)) return;
+    if (cache.has(path) || pending.has(path) || failed.has(path)) return;
     pending.add(path);
-    void host.client
-      .request("files.read", { ...scope(), path })
-      .then((file) => {
-        cache.set(path, { path, ...file });
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        pending.delete(path);
-        host.repaint();
-      });
+    void readContent(path).finally(() => {
+      pending.delete(path);
+      host.repaint();
+    });
   }
 
   /** Edits a file as it is on disk now: the text on screen can be older than an agent's change. */
@@ -102,6 +110,7 @@ export function createFilesScreen(host: ScreenHost): Screen {
     help: "/ search · Enter open · e edit · j/k select · r refresh",
 
     async load() {
+      failed.clear();
       const workspace = host.workspace();
       if (workspace === null) return { query, results: [] };
       const results =
@@ -113,12 +122,8 @@ export function createFilesScreen(host: ScreenHost): Screen {
               limit: 200,
             })) as { path: string; kind: "file" | "dir" }[]);
       // Preload the first file so the detail pane is never empty after a search.
-      const first = results.find((entry) => entry.kind === "file");
-      if (first !== undefined)
-        await host.client
-          .request("files.read", { ...scope(), path: first.path })
-          .then((file) => cache.set(first.path, { path: first.path, ...file }))
-          .catch(() => undefined);
+      preloaded = results.find((entry) => entry.kind === "file")?.path ?? null;
+      if (preloaded !== null) await readContent(preloaded);
       return { query, results };
     },
 
@@ -139,7 +144,7 @@ export function createFilesScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail(_host, data, path) {
+    detail(_host, data, path, width) {
       if (data.query.trim() === "") {
         return [
           `Workspace: ${host.workspace() ?? "no project"}`,
@@ -152,6 +157,10 @@ export function createFilesScreen(host: ScreenHost): Screen {
         return ["Select a file with j/k to read it.", "", "e edits it in $EDITOR."];
       }
       const content = cache.get(path);
+      const reason = failed.get(path);
+      if (content === undefined && reason !== undefined) {
+        return [path, "", ...detailLines([`Not read: ${reason}`], width), "", "r try again"];
+      }
       if (content === undefined) {
         fetchContent(path);
         return [path, "", "Loading…"];
@@ -197,7 +206,10 @@ export function createFilesScreen(host: ScreenHost): Screen {
     ],
 
     onSelect(_screenHost, _data, path) {
-      if (path !== null) fetchContent(path);
+      if (path === null) return;
+      if (path !== preloaded) failed.delete(path);
+      preloaded = null;
+      fetchContent(path);
     },
   };
 
