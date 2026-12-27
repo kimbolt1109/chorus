@@ -18,6 +18,19 @@ export type ReopeningTimes = Omit<SessionReopening, "runId"> & {
 };
 
 /**
+ * What to follow for a session just opened, or null when it was not at rest. A session the tool had
+ * lost is opened twice for one message, which is still one reopening.
+ */
+export function reopeningOf(
+  before: { isAtRest: boolean; reopening: SessionReopening | null },
+  opened: Omit<SessionReopening, "startedMs">,
+): SessionReopening | null {
+  const earlier = before.reopening?.runId === opened.runId ? before.reopening : null;
+  if (!before.isAtRest && earlier === null) return null;
+  return { ...opened, startedMs: earlier?.startedMs ?? null };
+}
+
+/**
  * Follows a reopened session until the tool first answers, and returns the times then. Most tools
  * are said to have started a turn as soon as they are handed one, so both times are kept.
  */

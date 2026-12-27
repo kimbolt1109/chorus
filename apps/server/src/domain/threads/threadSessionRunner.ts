@@ -32,7 +32,7 @@ import { isTeamHelper, startsLean } from "./leanSession.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
 import { pastConversation } from "./pastConversation.js";
 import { instructionRefusal, unsentNotice } from "./restrictedTurn.js";
-import { followReopening, type SessionReopening } from "./sessionReopening.js";
+import { followReopening, reopeningOf, type SessionReopening } from "./sessionReopening.js";
 import { forkParentMissingNotice, lostSessionNotice } from "./sessionNotices.js";
 import {
   matchSettings,
@@ -557,16 +557,11 @@ export class ThreadSessionRunner {
       resume === undefined &&
       (thread.team === null || capabilities.forgetsBetweenTurns === true);
     runtime.pendingForkNativeSessionId = null;
-    // A session the tool had lost is opened twice for one message, which is still one reopening.
-    runtime.reopening =
-      runtime.isAtRest || runtime.reopening?.runId === run.id
-        ? {
-            runId: run.id,
-            tool: adapter.profile.kind,
-            resumed: resume !== undefined,
-            startedMs: runtime.reopening?.startedMs ?? null,
-          }
-        : null;
+    runtime.reopening = reopeningOf(runtime, {
+      runId: run.id,
+      tool: adapter.profile.kind,
+      resumed: resume !== undefined,
+    });
     runtime.isAtRest = false;
     active.session = session;
     active.resumed = resume !== undefined;

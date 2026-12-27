@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { LOST_SESSION_CODE } from "@/domain/providers/lostSession.js";
 
-import { followReopening, type SessionReopening } from "./sessionReopening.js";
+import { followReopening, reopeningOf, type SessionReopening } from "./sessionReopening.js";
 
 const reopening = (): SessionReopening => ({
   runId: "run-1",
@@ -22,6 +22,32 @@ const ended = (code: string): AdapterEvent => ({
   status: "failed",
   failure: { class: "validation_error", code, message: "No", retryable: false },
   sessionReusable: false,
+});
+
+describe("opening a session", () => {
+  const opened = { runId: "run-1", tool: "claude", resumed: false };
+  const running = { ...reopening(), startedMs: 100 };
+
+  it("is a reopening only after a rest", () => {
+    expect(reopeningOf({ isAtRest: false, reopening: null }, opened)).toBeNull();
+    expect(reopeningOf({ isAtRest: true, reopening: null }, opened)).toEqual({
+      ...opened,
+      startedMs: null,
+    });
+  });
+
+  it("goes on with the same reopening when the message is sent to a second session", () => {
+    expect(reopeningOf({ isAtRest: false, reopening: running }, opened)).toEqual({
+      ...opened,
+      startedMs: 100,
+    });
+  });
+
+  it("takes nothing over from another message that never got an answer", () => {
+    const other = { ...running, runId: "run-0" };
+    expect(reopeningOf({ isAtRest: false, reopening: other }, opened)).toBeNull();
+    expect(reopeningOf({ isAtRest: true, reopening: other }, opened)?.startedMs).toBeNull();
+  });
 });
 
 describe("timing a session that comes back from rest", () => {
