@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { emitKeypressEvents, type Key } from "node:readline";
@@ -7,8 +6,8 @@ import type { PermissionMode } from "@chorus/core";
 
 import type { StartedServer } from "@/bootstrap/serverProcess.js";
 import type { UrielClient } from "@/client/urielClient.js";
+import { openInBrowser } from "@/bootstrap/browser.js";
 import { readClipboard, type ClipboardContent } from "@/bootstrap/clipboard.js";
-import { systemProgram } from "@/bootstrap/systemPrograms.js";
 import type { TuiConfig } from "@/config.js";
 import type { attachTui } from "@/terminalAttach.js";
 import {
@@ -173,24 +172,6 @@ export function applyEdit(input: TextInput, op: EditOp): TextInput {
   }
 }
 
-/** Runs the OS handler for a URL. */
-export function openInBrowser(
-  url: string,
-  env: NodeJS.ProcessEnv,
-  spawnFn: typeof spawn = spawn,
-): void {
-  if (process.platform === "win32") {
-    spawnFn(systemProgram("cmd", env), ["/c", "start", "", url], {
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true,
-    }).unref();
-    return;
-  }
-  const command = process.platform === "darwin" ? "open" : "xdg-open";
-  spawnFn(command, [url], { detached: true, stdio: "ignore" }).unref();
-}
-
 /** The modal a fresh `/new` opens, with the launch project, last provider and mode preselected. */
 export function newThreadModal(state: AppState, actions: Actions): Modal {
   const defaults = actions.defaults();
@@ -332,7 +313,11 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     workspace: () => workspaceFor(state),
     theme: () => theme,
     editText: (title, initial) => editText(title, initial),
-    openUrl: (url) => openInBrowser(url, config.env),
+    openUrl: (url) => {
+      if (!openInBrowser(url, config.env)) {
+        host.toast("danger", "That is not a web address, so it was not opened.");
+      }
+    },
     repaint: () => paintSoon(),
   };
 
