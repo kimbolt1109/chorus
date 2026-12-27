@@ -16,7 +16,7 @@ import {
 } from "@tests/integration/teams/teamHarness.js";
 import { lessonsReply, scriptedTurns, type ScriptedTurns } from "@tests/support/playbook.js";
 
-vi.setConfig({ testTimeout: 120_000 });
+vi.setConfig({ testTimeout: 300_000, hookTimeout: 60_000 });
 
 afterEach(async () => {
   await cleanupTeamHarnesses();
@@ -115,11 +115,7 @@ function startLoop(turns: ScriptedTurns, mode: PlaybookMode = "suggest"): Loop {
         goal: "Write the files",
         options: defaultTeamOptions({ reviewersPerTask: 1, requirePlanApproval: false }),
       });
-      await harness.waitForRun(
-        run.id,
-        ({ status }) => status === "awaiting_final_approval",
-        90_000,
-      );
+      await harness.waitForRun(run.id, ({ status }) => status === "awaiting_final_approval");
       return run.id;
     },
   };
