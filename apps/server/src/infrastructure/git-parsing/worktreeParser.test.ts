@@ -44,6 +44,17 @@ describe("parseWorktreeList", () => {
     ]);
   });
 
+  it("tells a worktree that git never finished making from one that somebody locked", () => {
+    const output = [
+      `worktree /srv/half\0HEAD ${A}\0branch refs/heads/a\0locked initializing\0`,
+      `worktree /srv/kept\0HEAD ${B}\0branch refs/heads/b\0locked initializing it by hand\0`,
+    ].join("\0");
+    expect(parseWorktreeList(output)).toEqual([
+      { path: normalize("/srv/half"), branch: "a", head: A, halfMade: true },
+      { path: normalize("/srv/kept"), branch: "b", head: B, locked: true },
+    ]);
+  });
+
   it("marks a worktree whose folder is gone", () => {
     const reason = "prunable gitdir file points to non-existent location";
     const output = `worktree /srv/gone\0HEAD ${A}\0branch refs/heads/a\0${reason}\0\0`;

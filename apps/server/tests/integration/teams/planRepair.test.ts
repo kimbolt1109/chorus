@@ -10,7 +10,7 @@ import {
   fencedBlock,
 } from "./teamHarness.js";
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 300_000, hookTimeout: 60_000 });
 
 afterEach(async () => {
   await cleanupTeamHarnesses();

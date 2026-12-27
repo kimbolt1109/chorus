@@ -11,7 +11,8 @@ import {
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
-import { assertSafeToOpen, type RoundMaterial } from "./reviewRoundOpening.js";
+import { assertSafeToOpen } from "./folderGuard.js";
+import type { RoundMaterial } from "./reviewRoundOpening.js";
 import { pathsChangedSince, readOnlyHandoff } from "./teamHandoffs.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import type { HandoffRecorderPort } from "./teamPorts.js";

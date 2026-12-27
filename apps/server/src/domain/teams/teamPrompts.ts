@@ -53,6 +53,8 @@ export interface FixerAttempt {
   attempt: number;
   /** Whether its change was committed; if not, nothing of it is left. */
   isKept: boolean;
+  /** It was not kept because it changed agent settings. */
+  hasChangedSettings?: boolean;
   /** Its final words. */
   reply: string;
 }
@@ -105,10 +107,14 @@ function renderMerged(tasks: readonly TeamTask[], brokenBy: readonly MergeBlame[
   return `The check broke when these were merged, oldest first. Start there, but the fault itself can lie in earlier work that only shows since:\n${withSummaries(culprits)}${rest}`;
 }
 
-function renderPrevious({ attempt, isKept, reply }: FixerAttempt): string {
+function renderPrevious({ attempt, isKept, hasChangedSettings, reply }: FixerAttempt): string {
+  const lost =
+    hasChangedSettings === true
+      ? "It changed agent settings, such as files in .claude, which no agent of a run may do, so its change was taken out again."
+      : "It did not leave its change on this branch, so the change was taken out again.";
   const change = isKept
     ? "Its change is committed on this branch, and the check still fails."
-    : "It did not leave its change on this branch, so the change was taken out again.";
+    : lost;
   const words = endOfText(reply, LAST_WORDS_CHARS);
   const said =
     words === "" ? "It said nothing." : `Its last words, not checked:\n${safeUserText(words)}`;

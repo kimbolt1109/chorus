@@ -263,6 +263,26 @@ describe("isAncestor", () => {
   });
 });
 
+describe("isOnBranch", () => {
+  it("is false for a commit made on a detached HEAD until a branch or a tag holds it", async () => {
+    const repo = createRepo();
+    const git = createWorkspaceForTests();
+    repo.git("switch", "--quiet", "--detach");
+    expect(await git.isOnBranch(repo.dir)).toBe(true);
+
+    repo.write("tried.txt", "tried\n");
+    repo.commit("tried");
+    await git.createCheckpoint(repo.dir, "team/r/t", "a checkpoint is no branch");
+    expect(await git.isOnBranch(repo.dir)).toBe(false);
+
+    repo.git("tag", "kept");
+    expect(await git.isOnBranch(repo.dir)).toBe(true);
+    repo.git("tag", "--delete", "kept");
+    repo.git("branch", "kept");
+    expect(await git.isOnBranch(repo.dir)).toBe(true);
+  });
+});
+
 describe("commitsIn", () => {
   it("names those of the commits and branches that are in another, and none that is not there", async () => {
     const repo = divergedRepo();

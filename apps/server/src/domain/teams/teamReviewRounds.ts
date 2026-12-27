@@ -15,9 +15,11 @@ import type { Store } from "@/domain/persistence/store.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { FolderRefusedError } from "./folderGuard.js";
+import { restartsAtRound } from "./interruptedTasks.js";
 import { sayOutOfQuota } from "./quotaStops.js";
 import { askReviewer, ReviewerOutOfQuotaError } from "./reviewerTurn.js";
-import { FolderRefusedError, openReviewRound, type RoundMaterial } from "./reviewRoundOpening.js";
+import { openReviewRound, type RoundMaterial } from "./reviewRoundOpening.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { NOOP_HANDOFF_RECORDER } from "./teamHandoffs.js";
 import { NOOP_LESSON_GUIDE, scoreFirstReview } from "./teamLessons.js";
@@ -100,7 +102,7 @@ export class TeamReviewRounds {
       status: "in_review",
       reviewRound: action.round,
       reviewPanel: { round: action.round, seats: [] },
-      restarts: undefined,
+      ...restartsAtRound(current, action.round),
       escalation: null,
     }));
     const round: OpenRound = {
@@ -294,7 +296,10 @@ export class TeamReviewRounds {
           task,
           round: number,
           hasReviewers: panel.length > 0,
-          readsEnvFile: panel.some(({ ref }) => pool.readsProjectEnvFile(ref.profileId)),
+          readsEnvFile:
+            panel.length === 0
+              ? pool.runLoadsEnvFile(run, task)
+              : panel.some(({ ref }) => pool.readsProjectEnvFile(ref.profileId)),
           signal,
         },
       );
@@ -406,13 +411,8 @@ export class TeamReviewRounds {
 
   /** Agent settings changed in the folder: no agent opens there again, a fixing worker included. */
   private refuse(round: OpenRound, reason: string): void {
-    const { run, task } = round;
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-      ...current,
-      freshRetry: true,
-    }));
-    this.say(round, reason);
-    this.giveUp(round, reason);
+    this.end(round);
+    this.deps.pool.refuseFolder(round.run.id, round.task, reason);
   }
 
   private giveUp(round: OpenRound, reason: string): void {

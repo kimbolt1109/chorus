@@ -19,6 +19,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { needsNewPlan } from "./failedRuns.js";
+import { guardTaskFolders } from "./folderGuard.js";
 import { turnStartsOn } from "./helperTurns.js";
 import { mergeBlamesOn } from "./mergeBlames.js";
 import type { MemoryProbe } from "./memoryCap.js";
@@ -42,7 +43,7 @@ import type {
 import { TeamRecovery } from "./teamRecovery.js";
 import { TeamRunDriver } from "./teamRunDriver.js";
 import { noteUsageLimits, UsageLimits } from "./usageLimits.js";
-import { cleanupAllRunWorktrees } from "./teamSessionPool.js";
+import { cleanupAllRunWorktrees } from "./runFolders.js";
 import { RETRY_BACKOFF_MS, retryTransientTurns, type Sleep } from "./transientRetry.js";
 import { leftOutNotice } from "./workerAssignment.js";
 
@@ -101,7 +102,8 @@ export class TeamService implements TeamServicePort {
     });
     // Every team turn goes through this, so a passing provider error needs no user action.
     // Each try reads the owner's messages again: what the one before was told may be lost.
-    const told = this.ownerMessages.tellBeforeTurns(given.threads);
+    const guarded = guardTaskFolders(given.threads, given);
+    const told = this.ownerMessages.tellBeforeTurns(guarded);
     const once = retryTransientTurns(told, {
       sleep: given.sleep,
       onRetry: (threadId, failure) => {
@@ -177,7 +179,7 @@ export class TeamService implements TeamServicePort {
       ...deps,
       persistence: this.persistence,
       integration: this.integration,
-      startOver: (run, task, restarts) => this.taskActions.startOver(run, task, { restarts }),
+      startOver: (run, task, kept) => this.taskActions.startOver(run, task, { kept }),
       driverFor: (runId) => this.ensureDriver(runId),
       logger: this.logger,
     });

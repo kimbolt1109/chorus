@@ -12,6 +12,9 @@ const GIVE_UP_AFTER_MS = 8 * HOUR_MS;
 /** The part of a wait it may be longer or shorter by, so that not everybody comes back at once. */
 const JITTER = 0.2;
 
+/** Waiting seldom mends a program that stops, so it gets half an hour and not a night. */
+const CRASH_WAITS_MS = [...FIRST_WAITS_MS, 5 * MINUTE_MS, 10 * MINUTE_MS, 15 * MINUTE_MS];
+
 /** From this many failed tries on, the waits are long. */
 export const LONG_WAIT_TRIES = FIRST_WAITS_MS.length;
 
@@ -23,6 +26,16 @@ export function nextWaitMs(tries: number, sinceFirstMs: number, random: number):
   const wait =
     FIRST_WAITS_MS[tries] ?? (sinceFirstMs < STEADY_UNTIL_MS ? STEADY_WAIT_MS : SLOW_WAIT_MS);
   if (sinceFirstMs + wait > GIVE_UP_AFTER_MS) return null;
+  return jittered(wait, random);
+}
+
+/** The same for a turn whose agent has stopped by itself `crashes` times before. */
+export function nextCrashWaitMs(crashes: number, random: number): number | null {
+  const wait = CRASH_WAITS_MS[crashes];
+  return wait === undefined ? null : jittered(wait, random);
+}
+
+function jittered(wait: number, random: number): number {
   return wait * (1 + JITTER * (2 * random - 1));
 }
 
@@ -35,6 +48,8 @@ export interface OutageWait {
   nextTryAt: number;
   /** The account answers others, so only this turn waits, for as long as it alone has failed. */
   isAlone: boolean;
+  /** The agent stopped by itself. It waits alone, and nothing is known about the account. */
+  hasCrashed?: true;
 }
 
 export interface OutageWaiter {
@@ -80,11 +95,13 @@ export interface ProviderOutagesOptions {
 /**
  * The accounts whose provider does not answer. All turns that failed on one account wait in one
  * line, and at each try the first of them runs. When it gets through, the others go on too. One
- * that then fails again is no sign of an outage: it waits by itself and holds up nobody.
+ * that then fails again is no sign of an outage: it waits by itself and holds up nobody, as does one
+ * whose agent stops by itself.
  */
 export class ProviderOutages {
   private readonly series = new Map<string, Series>();
   private readonly counts = new WeakMap<OutageWaiter, TurnCount>();
+  private readonly crashes = new WeakMap<OutageWaiter, Count>();
   private readonly answers = new Map<string, number>();
   private readonly alone = new Map<OutageWaiter, (answer: OutageAnswer) => void>();
   private readonly sleep: Sleep;
@@ -111,7 +128,8 @@ export class ProviderOutages {
     if (waiter.signal?.aborted === true) return Promise.resolve("stop");
     const count = this.counts.get(waiter);
     if (count !== undefined && this.answersOf(profileId) > count.answersBefore) {
-      return this.waitAlone(profileId, waiter, count);
+      const ms = this.nextWait(count);
+      return this.waitAlone(waiter, ms, { ...waitOf(profileId, count), isAlone: true });
     }
     const existing = this.series.get(profileId);
     const isFirstTry = count === undefined;
@@ -143,9 +161,19 @@ export class ProviderOutages {
     });
   }
 
+  /** Lets a turn wait whose agent stopped by itself; resolves when it is to try, or to stop. */
+  waitAfterCrash(profileId: string, waiter: OutageWaiter): Promise<OutageAnswer> {
+    if (waiter.signal?.aborted === true) return Promise.resolve("stop");
+    const count = this.crashes.get(waiter) ?? { since: this.now(), waitedMs: 0, tries: 0 };
+    this.crashes.set(waiter, { ...count, tries: count.tries + 1 });
+    const ms = nextCrashWaitMs(count.tries, this.random());
+    return this.waitAlone(waiter, ms, { ...waitOf(profileId, count), hasCrashed: true });
+  }
+
   /**
    * What came of a try: `answered` when the provider did anything but fail to answer, `unknown` when
-   * the turn was stopped. Says whether the turn may wait for another one.
+   * the turn was stopped or its agent stopped by itself. Says whether the turn may wait for another
+   * one.
    */
   tried(profileId: string, waiter: OutageWaiter, came: "answered" | "out" | "unknown"): boolean {
     if (came === "out") this.countFailure(profileId, waiter);
@@ -189,13 +217,11 @@ export class ProviderOutages {
   }
 
   private waitAlone(
-    profileId: string,
     waiter: OutageWaiter,
-    count: TurnCount,
+    ms: number | null,
+    wait: OutageWait,
   ): Promise<OutageAnswer> {
-    const wait = this.nextWait(count);
-    if (wait === null) return Promise.resolve("stop");
-    const nextTryAt = this.now() + wait;
+    if (ms === null) return Promise.resolve("stop");
     return new Promise((resolve) => {
       const timer = new AbortController();
       const answer = answerOnce(waiter, resolve, () => {
@@ -203,8 +229,8 @@ export class ProviderOutages {
         timer.abort();
       });
       this.alone.set(waiter, answer);
-      waiter.onWait({ ...waitOf(profileId, { ...count, nextTryAt }), isAlone: true });
-      void this.sleep(wait, timer.signal).then(() => answer("try"));
+      waiter.onWait({ ...wait, nextTryAt: this.now() + ms });
+      void this.sleep(ms, timer.signal).then(() => answer("try"));
     });
   }
 
@@ -255,7 +281,7 @@ export class ProviderOutages {
 
 function waitOf(
   profileId: string,
-  { tries, since, nextTryAt }: Count & { nextTryAt: number },
+  { tries, since, nextTryAt = since }: Count & { nextTryAt?: number },
 ): OutageWait {
   return { profileId, tries, since, nextTryAt, isAlone: false };
 }

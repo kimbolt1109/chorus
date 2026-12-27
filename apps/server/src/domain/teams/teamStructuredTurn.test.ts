@@ -66,7 +66,9 @@ describe("a question to an agent in a task folder", () => {
   it("opens no agent there once its settings differ from the base commit", async () => {
     const { reply, threads, changedOnDisk } = ask([".claude/settings.local.json"]);
 
-    await expect(reply).rejects.toThrow(/\.claude\/settings\.local\.json/);
+    await expect(reply).rejects.toThrow(
+      /\.claude\/settings\.local\.json.*, so it cannot be asked$/,
+    );
     expect(changedOnDisk).toHaveBeenCalledWith(
       "/task",
       "base",

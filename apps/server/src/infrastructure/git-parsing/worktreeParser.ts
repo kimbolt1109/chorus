@@ -3,6 +3,8 @@ import { normalize } from "node:path";
 import type { WorktreeInfo } from "@/domain/git/workspaceGit.js";
 
 const BRANCH_PREFIX = "refs/heads/";
+/** Git locks a new worktree with this reason until its files are there. */
+const HALF_MADE = "locked initializing";
 
 /** Parses `git worktree list --porcelain -z`: NUL-ended `key value` fields, an extra NUL between worktrees. */
 export function parseWorktreeList(output: string): WorktreeInfo[] {
@@ -16,6 +18,8 @@ export function parseWorktreeList(output: string): WorktreeInfo[] {
       worktrees.push(current);
     } else if (current !== null && field.startsWith("HEAD ")) {
       current.head = field.slice("HEAD ".length);
+    } else if (current !== null && field === HALF_MADE) {
+      current.halfMade = true;
     } else if (current !== null && (field === "locked" || field.startsWith("locked "))) {
       current.locked = true;
     } else if (current !== null && (field === "prunable" || field.startsWith("prunable "))) {

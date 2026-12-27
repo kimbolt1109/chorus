@@ -1,4 +1,4 @@
-import { basename, dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 
 import {
   ConflictError,
@@ -22,15 +22,14 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { AgentSeats, type SeatRole } from "./agentSeats.js";
+import { runLoadsEnvFile } from "./agentSettings.js";
 import { continueKeptBranch } from "./keptBranch.js";
 import { mergedWorkFor, type MergedWork } from "./mergedWork.js";
-import { cleanupThreadWorktrees, removeTaskFolders, removeWorktreeSafely } from "./taskFolders.js";
+import { cleanupAllRunWorktrees } from "./runFolders.js";
+import { cleanupThreadWorktrees, removeTaskFolders } from "./taskFolders.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import type { ActiveRoleCounts, TeamPersistence } from "./teamPersistence.js";
-
-/** Starts the name of the folder a base check runs in, inside the run's worktree folder. */
-export const BASELINE_PREFIX = "baseline-";
 
 export interface TeamSessionPoolDeps {
   runId: string;
@@ -88,6 +87,11 @@ export class TeamSessionPool {
   /** Whether this agent's CLI loads a project .env, which another agent may have written. */
   readsProjectEnvFile(profileId: string): boolean {
     return this.deps.providers.getEntry(profileId)?.capabilities.readsProjectEnvFile === true;
+  }
+
+  /** Whether any agent that this run may open for the task does. */
+  runLoadsEnvFile(run: TeamRun, task: TeamTask): boolean {
+    return runLoadsEnvFile(this.deps.providers, run, task);
   }
 
   /** Sessions this run has on each account, with those reserved for later. */
@@ -243,7 +247,7 @@ export class TeamSessionPool {
       run,
       project.path,
     );
-    const head = (await this.deps.git.headCommit(integrationPath)) ?? run.baseRef ?? "HEAD";
+    const head = await this.tipFor(run, integrationPath);
     const uid = this.worktreeUid();
     const wtPath = join(
       this.deps.worktreesDir,
@@ -276,6 +280,18 @@ export class TeamSessionPool {
       baseRef: head,
     });
     return { path: wtPath, branch, baseRef: head };
+  }
+
+  /**
+   * The commit new work starts from. While a helper is at work in the integration folder, or left it
+   * unexamined, that is the commit from before its turn: what it made may still be thrown away.
+   */
+  private async tipFor(run: TeamRun, integrationPath: string): Promise<string> {
+    // Asked first: a turn that is thrown away in between is no longer noted, and its commit is gone.
+    const beforeHelper = this.deps.persistence.getRun(run.id)?.unexaminedFrom;
+    return (
+      beforeHelper ?? (await this.deps.git.headCommit(integrationPath)) ?? run.baseRef ?? "HEAD"
+    );
   }
 
   private worktreeUid(): string {
@@ -324,64 +340,17 @@ export class TeamSessionPool {
       escalationCode: code,
     }));
   }
-}
 
-export async function cleanupAllRunWorktrees(input: {
-  store: Store;
-  git: WorkspaceGit;
-  persistence: Pick<TeamPersistence, "postSystem">;
-  integration: TeamIntegration;
-  run: TeamRun;
-  projectPath: string;
-  includeIntegration: boolean;
-  /** What happens to a folder with files in no commit; a copy is the default. */
-  unsaved?: "copy" | "keep";
-  logger: Logger;
-}): Promise<void> {
-  const isIntegration = (path: string) => input.integration.isIntegrationFolder(input.run.id, path);
-  const workerPaths = new Set<string>();
-  for (const thread of input.store.listThreads({
-    projectId: input.run.projectId,
-    includeArchived: true,
-  })) {
-    if (thread.team?.runId !== input.run.id || thread.worktree === null) continue;
-    if (isIntegration(thread.worktree.path)) continue;
-    workerPaths.add(thread.worktree.path);
-  }
-  for (const task of input.store.listTeamTasks(input.run.id)) {
-    const wt = task.pipeline?.worktreePath;
-    if (wt == null || isIntegration(wt)) continue;
-    workerPaths.add(wt);
-  }
-  await removeTaskFolders(input, input.run.id, input.projectPath, workerPaths, input.unsaved);
-  await removeBaselineWorktrees(input);
-  if (input.includeIntegration) {
-    await input.integration.removeIntegrationWorktree(input.run, input.projectPath);
-  }
-}
-
-/** A base check's folder outlives it when the server dies or something still holds the folder. */
-async function removeBaselineWorktrees(input: {
-  git: WorkspaceGit;
-  integration: TeamIntegration;
-  run: TeamRun;
-  projectPath: string;
-  logger: Logger;
-}): Promise<void> {
-  const runFolder = comparePathKey(dirname(input.integration.integrationPath(input.run.id)));
-  try {
-    const left = (await input.git.listWorktrees(input.projectPath)).filter(
-      (worktree) =>
-        comparePathKey(dirname(worktree.path)) === runFolder &&
-        basename(worktree.path).startsWith(BASELINE_PREFIX),
-    );
-    await Promise.all(
-      left.map((worktree) =>
-        removeWorktreeSafely(input.git, input.projectPath, worktree.path, input.logger),
-      ),
-    );
-  } catch (error) {
-    input.logger.warn("could not look for base check folders", { runId: input.run.id, error });
+  /** Agent settings changed in the task's folder: no agent opens there again, on a retry neither. */
+  refuseFolder(runId: string, task: TeamTask, reason: string): void {
+    const { persistence } = this.deps;
+    persistence.updateTask(runId, task.id, (current) => ({
+      ...current,
+      freshRetry: true,
+      reviewPanel: undefined,
+    }));
+    persistence.postSystem(runId, `Task "${task.planned.id}": ${reason}`);
+    this.escalateTask(runId, task.id, reason);
   }
 }
 
@@ -400,9 +369,4 @@ export async function commitIfDirty(
 
 export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function comparePathKey(filePath: string): string {
-  const normalized = resolve(filePath).replace(/\\/g, "/");
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }

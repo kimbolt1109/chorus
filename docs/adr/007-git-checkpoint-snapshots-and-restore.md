@@ -97,6 +97,9 @@ the load of a busy machine, a snapshot took 2.3 s; with the index of the last on
   is moved to `worktrees/.deleted` at once and deleted afterwards, so Finish and Cancel do not wait
   for it. With programs open in two folders, Cancel took 36 s while it waited and takes 2.3 s now;
   the clients give up after 30 s.
+- The worktrees of a repository are made and removed in turns. So the files are moved out before git
+  is asked to remove one: at once, or one by one when a program has something in it open. Else git
+  deletes them in its turn, and with 15,000 of them the next worktree took 3.1 s instead of 0.16 s.
 - What a program has open cannot be moved. It stays with a file `.uriel-removed` in it, and goes when
   the program ends, when the run is finished or cancelled, or when Uriel starts again.
 - Only a folder with that file is deleted unasked. A folder that git does not know for another

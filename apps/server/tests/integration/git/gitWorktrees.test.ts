@@ -4,17 +4,25 @@ import { dirname, join } from "node:path";
 import { ValidationError } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { DeletedWorktrees } from "@/domain/threads/deletedWorktrees.js";
 import { GitError } from "@/infrastructure/git-core/gitError.js";
+import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
+import { createToolRunners } from "@/infrastructure/git-core/gitTools.js";
+import { createWorktree, removeWorktree } from "@/infrastructure/git/gitWorktrees.js";
 
 import {
   createBareRemote,
   createRepo,
   createTempDir,
   createWorkspaceForTests,
+  gitPathForTests,
+  hermeticEnv,
   removeTempDirs,
   repoAt,
 } from "@tests/support/gitRepo.js";
+import { leaveHalfMade } from "@tests/support/halfMade.js";
 import { holdOpen } from "@tests/support/holdOpen.js";
+import { recordingLogger } from "@tests/support/loggers.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -303,6 +311,122 @@ describe("worktrees", () => {
         await vi.waitFor(() => expect(existsSync(path)).toBe(false), { timeout: 20_000 });
       },
     );
+  });
+
+  it("does not wait until the files of a removed worktree are deleted, as making one would", async () => {
+    const repo = createRepo();
+    const worktreesDir = createTempDir("chorus worktrees ");
+    const path = join(worktreesDir, "large");
+    await git.createWorktree(repo.dir, { path, branch: "large", baseRef: "main" });
+    repoAt(path).write("node_modules/big/index.js", "1\n");
+    const deleting = vi.spyOn(DeletedWorktrees.prototype, "deleteFiles").mockResolvedValue();
+
+    try {
+      await createWorkspaceForTests({ worktreesDir }).removeWorktree(repo.dir, path);
+
+      expect(existsSync(path)).toBe(false);
+      expect(await git.listWorktrees(repo.dir)).toHaveLength(1);
+      expect(deleting).toHaveBeenCalledTimes(1);
+      expect(repoAt(deleting.mock.calls[0]![0]).exists("node_modules/big/index.js")).toBe(true);
+    } finally {
+      deleting.mockRestore();
+    }
+  });
+
+  describe.runIf(process.platform === "win32")("a worktree that a program has open", () => {
+    async function heldWorktree(beforeRemoval: (path: string) => void) {
+      const repo = createRepo();
+      const worktreesDir = createTempDir("chorus worktrees ");
+      const path = join(worktreesDir, "team-1", "held");
+      await git.createWorktree(repo.dir, { path, branch: "held", baseRef: "main" });
+      repoAt(path).write("node_modules/big/index.js", "1\n");
+      repoAt(path).write("node_modules/tool/index.js", "1\n");
+      const { git: real } = createToolRunners({ env: hermeticEnv(), gitPath: gitPathForTests() });
+      const runner: ToolRunner = {
+        ...real,
+        run: async (args, options) => {
+          if (args[0] === "worktree" && args[1] === "remove") beforeRemoval(path);
+          return real.run(args, options);
+        },
+      };
+      const release = await holdOpen(join(path, "node_modules", "tool"), 60_000);
+      const deleted = new DeletedWorktrees(worktreesDir, recordingLogger().logger);
+      const remove = () => removeWorktree(runner, repo.dir, path, deleted);
+      return { repo, path, release, remove };
+    }
+
+    it("leaves git only that part to delete, while others wait for their turn", async () => {
+      const left: string[] = [];
+      const { repo, release, remove } = await heldWorktree((path) => {
+        left.push(...readdirSync(path, { recursive: true }).map(String).sort());
+      });
+
+      try {
+        await remove();
+
+        expect(left).toEqual([".git", "node_modules", join("node_modules", "tool")]);
+        expect(await git.listWorktrees(repo.dir)).toHaveLength(1);
+      } finally {
+        await release();
+      }
+    });
+
+    it("has all its files again when git refuses to remove it", async () => {
+      const { repo, path, release, remove } = await heldWorktree(() => {
+        throw new GitError("git worktree failed", { stderr: "fatal: refused" });
+      });
+
+      try {
+        await expect(remove()).rejects.toThrow("refused");
+
+        expect(repo.gitIn(path, "status", "--porcelain")).toBe("?? node_modules/");
+        expect(repoAt(path).exists("node_modules/big/index.js")).toBe(true);
+        expect(repoAt(path).exists("node_modules/tool/index.js")).toBe(true);
+      } finally {
+        await release();
+      }
+    });
+  });
+
+  it("leaves the files of a worktree that has lost its .git file, as git does", async () => {
+    const repo = createRepo();
+    const worktreesDir = createTempDir("chorus worktrees ");
+    const path = join(worktreesDir, "lost");
+    await git.createWorktree(repo.dir, { path, branch: "lost", baseRef: "main" });
+    repoAt(path).write("draft.txt", "not committed\n");
+    rmSync(join(path, ".git"));
+
+    const removal = createWorkspaceForTests({ worktreesDir }).removeWorktree(repo.dir, path);
+
+    await expect(removal).rejects.toBeInstanceOf(GitError);
+    expect(repoAt(path).read("draft.txt")).toBe("not committed\n");
+  });
+
+  it("clears away what git left when it was stopped in the middle of making a worktree", async () => {
+    const repo = createRepo();
+    const path = join(createTempDir("chorus worktrees "), "half");
+    const { git: runner } = createToolRunners({ env: hermeticEnv(), gitPath: gitPathForTests() });
+    const stopped: ToolRunner = {
+      ...runner,
+      run: async (args, options) => {
+        const done = await runner.run(args, options);
+        if (args[1] !== "add") return done;
+        leaveHalfMade(path, "README.md");
+        throw new GitError("git worktree timed out after 120000 ms", {});
+      },
+    };
+
+    const making = createWorktree(stopped, repo.dir, { path, branch: "half", baseRef: "main" });
+
+    await expect(making).rejects.toThrow("timed out");
+    expect(existsSync(path)).toBe(false);
+    await git.createWorktree(repo.dir, {
+      path,
+      branch: "half",
+      baseRef: "half",
+      existingBranch: true,
+    });
+    expect(repoAt(path).exists("README.md")).toBe(true);
   });
 
   it("does not fail when asked to remove a path that is not a worktree", async () => {

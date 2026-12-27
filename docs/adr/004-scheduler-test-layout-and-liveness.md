@@ -94,6 +94,17 @@ slots stood empty, and a slot came free only when the last reviewer had answered
 - The look for changed agent settings is the exception: it is taken again right before each reviewer
   opens, because another agent can have the worker write in the folder while a seat waits. When it
   finds some, the round ends the way it does at its opening, and no fix is sent into that folder.
+  `guardTaskFolders` takes the same look before every turn of a team agent, whoever starts it: a
+  worker woken by a teammate's question, a stage of a pipeline, another account that goes on with
+  kept work, a try after an outage. The task then stops for the owner.
+  Only a worker that is asked for a better answer in the session it has open is not looked at, since
+  no CLI starts for it. If one has to after all, the look comes first.
+- What Uriel's own check leaves is not the agent's. Settings files that git ignores, such as a `.env`
+  the check copies into place, are taken out after it when they were not there before it.
+- A resolver or fixer answers only for settings files that it wrote itself. The integration folder is
+  made again before it opens there when some that are in no commit were left in it. When they come
+  back with every new folder, as from a git hook, and its CLI loads them, it is not started: the merge
+  fails, or the check stays red, with that reason. The run is not failed for it.
 - The test "waits for the whole round when work is open and fewer slots are free than reviewers"
   described the old rule. It is now "opens a round with one free slot, and the other reviewer
   waits for its own".

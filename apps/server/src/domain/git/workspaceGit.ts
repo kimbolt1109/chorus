@@ -45,6 +45,11 @@ export interface WorktreeInfo {
   head: string;
   /** Set for a worktree someone locked, which `removeWorktree` refuses. */
   locked?: true;
+  /**
+   * Set, and not `locked`, for one that git was stopped in the middle of making, as by a power cut.
+   * Files are missing in it, and nobody has worked there.
+   */
+  halfMade?: true;
   /** Set for a worktree whose folder is gone; it stays registered until it is removed. */
   missing?: true;
 }
@@ -82,6 +87,8 @@ export interface WorkspaceGit {
    * name. False when either is not there.
    */
   isAncestor(cwd: string, commit: string, of: string): Promise<boolean>;
+  /** Whether a branch, here or as last fetched, or a tag holds the commit checked out in `cwd`. */
+  isOnBranch(cwd: string): Promise<boolean>;
   /**
    * Those of `commits`, each a commit or branch, that are `of` itself or one of its ancestors, at the
    * cost of one question for all of them. One that is not there is left out.
@@ -125,6 +132,11 @@ export interface WorkspaceGit {
    * written into. Files are written back before the leftovers are deleted.
    */
   restoreCheckpoint(cwd: string, refName: string): Promise<void>;
+  /**
+   * Deletes these files, named from the root of the working tree, and the folders that leaves empty.
+   * What lies behind a link stays, because it is somebody else's. Tries all of them before it throws.
+   */
+  deleteFiles(cwd: string, paths: readonly string[]): Promise<void>;
   /** Deletes the checkpoint called `name` and those below it (`name/...`); returns their names. */
   deleteCheckpoints(cwd: string, name: string): Promise<string[]>;
   /** Every checkpoint in the repository, whichever project or thread it belongs to. */

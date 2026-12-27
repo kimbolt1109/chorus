@@ -1,3 +1,4 @@
+import { ConflictError } from "@chorus/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
@@ -43,6 +44,24 @@ describe("an agent in a team's task folder", () => {
     const { rig, threadId } = await teamThread("conductor", false);
     await rig.threads.runTeamTurn(threadId, prompt);
     expect(rig.openCalls.at(-1)?.options.sessionGrantsOnly).toBeUndefined();
+  });
+
+  it("is not started for a turn that its folder forbids, but goes on in the session it has", async () => {
+    const { rig, threadId } = await teamThread("worker", true);
+    const beforeOpen = () => Promise.reject(new ConflictError("Agent settings changed"));
+    await rig.threads.runTeamTurn(threadId, prompt);
+
+    const inSession = await rig.threads.runTeamTurn(threadId, prompt, { beforeOpen });
+    expect(inSession.status).toBe("completed");
+    expect(rig.openCalls).toHaveLength(1);
+
+    await rig.threads.closeThreadSession(threadId);
+    const reopened = await rig.threads.runTeamTurn(threadId, prompt, { beforeOpen });
+    expect(reopened).toMatchObject({
+      status: "failed",
+      failure: { message: "Agent settings changed", retryable: false },
+    });
+    expect(rig.openCalls).toHaveLength(1);
   });
 
   it("runs no hooks for a turn that asks for none", async () => {

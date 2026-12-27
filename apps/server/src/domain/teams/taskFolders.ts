@@ -24,6 +24,15 @@ export interface TaskFolderDeps {
   logger: Logger;
 }
 
+/** As `keepLeftFiles`, for a folder whose last commit is on no branch: the copy holds both. */
+async function keepOffBranch(git: WorkspaceGit, cwd: string, scope: string): Promise<string> {
+  const files = await git.uncommittedPaths(cwd);
+  const message = "left on no branch";
+  const copy = await keepCopy(git, cwd, scope, { why: "off-branch", message });
+  const also = files.length === 0 ? "" : ` and files that were not committed (${nameFiles(files)})`;
+  return `commits that are on no branch${also} are kept in commit ${copy.slice(0, 12)}`;
+}
+
 /** The first few files by name and how many more there are. */
 export function nameFiles(files: readonly string[]): string {
   const more = files.length > NAMED ? ` and ${files.length - NAMED} more` : "";
@@ -46,10 +55,11 @@ export async function keepLeftFiles(
 }
 
 /**
- * Removes task folders of a run, after keeping a copy of what was never committed in them. A folder
- * that cannot be copied stays, as does one with a repository of its own in it, which no copy holds,
- * and a locked one, which is being kept on purpose. With `unsaved: "keep"` a folder with such files
- * is left as it is instead.
+ * Removes task folders of a run, after keeping a copy of what was never committed in them, or was
+ * committed on no branch. A folder that cannot be copied stays, as does one with a repository of its
+ * own in it, which no copy holds, and a locked one, which is being kept on purpose. With
+ * `unsaved: "keep"` a folder with such work is left as it is instead. One that git never finished
+ * making holds nobody's work.
  */
 export async function removeTaskFolders(
   deps: TaskFolderDeps,
@@ -64,7 +74,17 @@ export async function removeTaskFolders(
     const listed = await deps.git.listWorktrees(projectPath);
     const found = listed.filter((e) => e.locked !== true && wanted.has(worktreePathKey(e.path)));
     await Promise.all(
-      found.map(({ path }) => removeTaskFolder(deps, { runId, projectPath, path, unsaved })),
+      found.map(({ path, branch, halfMade }) =>
+        halfMade
+          ? removeWorktreeSafely(deps.git, projectPath, path, deps.logger)
+          : removeTaskFolder(deps, {
+              runId,
+              projectPath,
+              path,
+              unsaved,
+              isDetached: branch === null,
+            }),
+      ),
     );
   } catch (error) {
     deps.logger.warn("could not list the task folders to remove", { runId, projectPath, error });
@@ -73,7 +93,13 @@ export async function removeTaskFolders(
 
 async function removeTaskFolder(
   deps: TaskFolderDeps,
-  folder: { runId: string; projectPath: string; path: string; unsaved: "copy" | "keep" },
+  folder: {
+    runId: string;
+    projectPath: string;
+    path: string;
+    unsaved: "copy" | "keep";
+    isDetached: boolean;
+  },
 ): Promise<void> {
   const { runId, projectPath, path } = folder;
   const name = basename(path);
@@ -87,6 +113,12 @@ async function removeTaskFolder(
       );
       return;
     }
+    const isOffBranch = folder.isDetached && existsSync(path) && !(await deps.git.isOnBranch(path));
+    if (folder.unsaved === "keep" && isOffBranch) {
+      const stays = `Folder ${path} stays, with commits that are on no branch.`;
+      deps.persistence.postSystem(runId, stays);
+      return;
+    }
     const left =
       folder.unsaved === "keep" && existsSync(path) ? await deps.git.uncommittedPaths(path) : [];
     if (left.length > 0) {
@@ -94,15 +126,15 @@ async function removeTaskFolder(
       deps.persistence.postSystem(runId, `Folder ${path} stays, with unsaved files (${files}).`);
       return;
     }
-    const kept = existsSync(path)
-      ? await keepLeftFiles(deps.git, path, `team/${runId}/${name}`)
-      : null;
+    const keep = isOffBranch ? keepOffBranch : keepLeftFiles;
+    const kept = existsSync(path) ? await keep(deps.git, path, `team/${runId}/${name}`) : null;
     if (kept !== null) deps.persistence.postSystem(runId, `Folder ${name}: ${kept}`);
   } catch (error) {
     deps.logger.warn("kept a task folder that could not be copied", { path, error });
+    const what = folder.isDetached ? "commits and uncommitted files" : "uncommitted files";
     deps.persistence.postSystem(
       runId,
-      `Folder ${path} was not removed, because its uncommitted files could not be copied.`,
+      `Folder ${path} was not removed, because its ${what} could not be copied.`,
     );
     return;
   }

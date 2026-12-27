@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { TeamTurnOutcome, ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
 import { TRY_AGAIN, waitOutOutages } from "./outageRetry.js";
-import { nextWaitMs, ProviderOutages } from "./providerOutages.js";
+import { nextCrashWaitMs, nextWaitMs, ProviderOutages } from "./providerOutages.js";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -28,7 +28,7 @@ class FakeClock {
       const timer = { at: this.now + ms, wake: resolve };
       this.timers.push(timer);
       signal?.addEventListener("abort", () => {
-        this.timers.splice(this.timers.indexOf(timer), 1);
+        if (this.timers.includes(timer)) this.timers.splice(this.timers.indexOf(timer), 1);
         resolve();
       });
     });
@@ -125,6 +125,14 @@ describe("nextWaitMs", () => {
   it("moves each wait by up to a fifth, so that not everybody comes back at once", () => {
     expect(nextWaitMs(1, 0, 0)).toBe(48 * SECOND);
     expect(nextWaitMs(1, 0, 1)).toBe(72 * SECOND);
+  });
+});
+
+describe("nextCrashWaitMs", () => {
+  it("waits 10 s, 1, 5, 10 and 15 minutes, and then no more", () => {
+    const waits = [0, 1, 2, 3, 4, 5].map((crashes) => nextCrashWaitMs(crashes, 0.5));
+    expect(waits).toEqual([10 * SECOND, MINUTE, 5 * MINUTE, 10 * MINUTE, 15 * MINUTE, null]);
+    expect(nextCrashWaitMs(1, 1)).toBe(72 * SECOND);
   });
 });
 
@@ -388,6 +396,75 @@ describe("a try that breaks", () => {
 
     await first;
     await expect(second).resolves.toMatchObject({ status: "completed" });
+  });
+});
+
+describe("a try that is refused after long waits", () => {
+  it("is over like any other, so nothing still says that it waits", async () => {
+    const rig = setup((now) => {
+      if (now > 2 * MINUTE) throw new Error("settings changed");
+      return OVERLOADED;
+    });
+    const refused = expect(rig.start("a")).rejects.toThrow("settings changed");
+    await rig.clock.runTo(HOUR);
+    await refused;
+    expect(rig.log).toContain("over a");
+  });
+});
+
+describe("a turn whose agent stops by itself, which its provider did not say is an outage", () => {
+  it("is tried a handful of times within about half an hour, and then given up", async () => {
+    const rig = setup(() => LOST);
+    const done = rig.start("a");
+    await rig.clock.runTo(8 * HOUR);
+
+    await expect(done).resolves.toMatchObject({ status: "failed", failure: LOST });
+    expect(minutes(rig.tries)).toEqual([0, 0.17, 1.17, 6.17, 16.17, 31.17]);
+    expect(rig.log.at(-1)).toBe("over a");
+  });
+
+  it("never closes the account, nor keeps anybody else waiting", async () => {
+    const rig = setup((_, thread) => (thread === "a" ? LOST : null));
+    void rig.start("a");
+    for (const at of [MINUTE, 5 * MINUTE, 20 * MINUTE]) {
+      await rig.clock.runTo(at);
+      expect(rig.outages.unreachable()).toEqual([]);
+      void rig.start(`b${at / MINUTE}`);
+    }
+    await rig.clock.runTo(HOUR);
+    const others = rig.tries.filter(({ thread }) => thread !== "a");
+    expect(minutes(others)).toEqual([1, 5, 20]);
+  });
+
+  it("lets the next one ask when it stops as it asks for all, and does not end their outage", async () => {
+    const rig = setup((now, thread) => {
+      if (now > 20 * MINUTE) return null;
+      return thread === "a" && now > 0 ? LOST : OVERLOADED;
+    });
+    const all = [rig.start("a"), rig.start("b"), rig.start("c")];
+    await rig.clock.runTo(5 * MINUTE);
+    expect(rig.outages.isOut("p")).toBe(true);
+    expect(rig.tries.slice(3, 5).map(({ at, thread }) => [at / SECOND, thread])).toEqual([
+      [10, "a"],
+      [10, "b"],
+    ]);
+    await rig.clock.runTo(HOUR);
+    await expect(Promise.all(all)).resolves.toMatchObject(all.map(() => ({ status: "completed" })));
+  });
+
+  it("waits no longer once it is not wanted any more", async () => {
+    const rig = setup(() => LOST);
+    const controller = new AbortController();
+    const stopped = rig.start("a", controller.signal);
+    const givenUp = rig.start("b");
+    await rig.clock.runTo(2 * MINUTE);
+    controller.abort();
+    rig.outages.giveUp(["b"]);
+
+    await expect(Promise.all([stopped, givenUp])).resolves.toHaveLength(2);
+    const count = rig.tries.length;
+    await rig.clock.runTo(HOUR);
+    expect(rig.tries).toHaveLength(count);
   });
 });
 

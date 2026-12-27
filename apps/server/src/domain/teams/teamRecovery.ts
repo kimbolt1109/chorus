@@ -10,10 +10,11 @@ import type { Logger } from "@/lib/logger.js";
 import { isCheckCutOff, undoInterruptedCheck } from "./checkRestore.js";
 import { asFailed, causeOf, DONE_TASK_STATUSES } from "./failedRuns.js";
 import { reviewStands } from "./failedWork.js";
-import { afterRestart } from "./interruptedTasks.js";
+import { afterRestart, countRestart } from "./interruptedTasks.js";
+import { removeHalfMadeFolders } from "./runFolders.js";
 import { lostGitNotice, restoreFolder } from "./taskFolders.js";
 import type { TeamIntegration } from "./teamIntegration.js";
-import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
+import { buildRoutingContext, type KeptOnRetry, type TeamPersistence } from "./teamPersistence.js";
 import type { TeamRunDriver } from "./teamRunDriver.js";
 import { describeError } from "./teamSessionPool.js";
 import { tryTwice, type Sleep } from "./transientRetry.js";
@@ -28,7 +29,7 @@ export interface TeamRecoveryDeps {
   persistence: TeamPersistence;
   integration: TeamIntegration;
   /** Saves what a cut-off worker left and readies its task for the next one. */
-  startOver: (run: TeamRun, task: TeamTask, restarts: number) => Promise<PriorAttempt | undefined>;
+  startOver: (run: TeamRun, task: TeamTask, kept: KeptOnRetry) => Promise<PriorAttempt | undefined>;
   driverFor: (runId: string) => TeamRunDriver;
   /** The wait before a failed git step is tried again; omitted means a real timer. */
   sleep?: Sleep;
@@ -82,6 +83,7 @@ export class TeamRecovery {
         this.deps.persistence.updateTask(run.id, task.id, (current) => ({
           ...current,
           restarts: undefined,
+          cutOffRound: undefined,
         }));
       }
     });
@@ -116,6 +118,7 @@ export class TeamRecovery {
     prepare?: (project: Project) => Promise<void>,
   ): Promise<void> {
     const project = this.deps.store.getProject(run.projectId);
+    if (project !== null) await removeHalfMadeFolders(this.deps, run, project.path);
     if (project !== null) await prepare?.(project);
     if (project !== null) await this.undoChecks(run, project);
     if (this.isClosed()) return;
@@ -171,10 +174,13 @@ export class TeamRecovery {
       }
       return;
     }
-    const restarts = (task.restarts ?? 0) + 1;
+    const count = countRestart(task);
     // Counted before the folder work, so that even a crash in the middle of that is not for ever.
-    persistence.updateTask(run.id, task.id, (current) => ({ ...current, restarts }));
-    const prior = await this.deps.startOver(run, { ...task, escalation: CUT_OFF }, restarts);
+    persistence.updateTask(run.id, task.id, (current) => ({ ...current, ...count }));
+    const cutOff = { ...task, escalation: CUT_OFF };
+    // What a debate decided stands: only the worker that carried it out has to start again.
+    const kept = { ...count, approach: task.approach };
+    const prior = await this.deps.startOver(run, cutOff, kept);
     this.sayWhereWorkIs(run, task, prior?.branch);
   }
 

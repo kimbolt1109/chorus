@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Logger } from "@/lib/logger.js";
-import { createRepo, createWorkspaceForTests, removeTempDirs } from "@tests/support/gitRepo.js";
+import {
+  createRepo,
+  createWorkspaceForTests,
+  removeTempDirs,
+  type TempRepo,
+} from "@tests/support/gitRepo.js";
 
 import { isCheckCutOff, runAndRestore, undoInterruptedCheck } from "./checkRestore.js";
 
@@ -18,7 +23,11 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
     diff: vi.fn(async () => ({ files: changed.map((path) => ({ path })) })),
     restoreCheckpoint: vi.fn(async () => void steps.push("restore")),
     deleteCheckpoints: vi.fn(async () => []),
-    isAncestor: vi.fn(async () => headAtCheck),
+    isAncestor: vi.fn(async (_cwd: string, commit: string) => {
+      return headAtCheck && !commit.endsWith("/check-settings");
+    }),
+    snapshot: vi.fn(async () => "tree"),
+    changedOnDisk: vi.fn(async () => []),
   } as unknown as WorkspaceGit;
   const logger = { warn: vi.fn() } as unknown as Logger;
   const run = () =>
@@ -128,4 +137,73 @@ describe("undoing a check that was cut off", () => {
     expect(steps).toEqual([]);
     expect(notes).toEqual([]);
   });
+});
+
+describe("agent settings that git ignores", () => {
+  afterEach(removeTempDirs);
+
+  const SETTINGS = ".claude/settings.local.json";
+  const SCOPE = "team/run/task";
+
+  /** A folder in which git ignores the settings files, with those of `before` in it. */
+  function folder(before: Record<string, string> = {}) {
+    const repo = createRepo();
+    repo.write(".gitignore", `.env\n${SETTINGS}\nnode_modules/\n`);
+    repo.commit("ignore");
+    for (const [file, text] of Object.entries(before)) repo.write(file, text);
+    return repo;
+  }
+  const git = createWorkspaceForTests();
+  const logger = { warn: vi.fn() } as unknown as Logger;
+  const check = (repo: TempRepo, work: () => Promise<void>) =>
+    runAndRestore(git, { cwd: repo.dir, scope: SCOPE, work, onReplaced: vi.fn(), logger });
+  const setUpAndTest = (repo: TempRepo) => {
+    repo.write(".env", "FROM=check\n");
+    repo.write(SETTINGS, "{}\n");
+    repo.write("node_modules/tool/index.js", "1\n");
+  };
+
+  it("go again when the check made them, and what else it made and git ignores stays", async () => {
+    const repo = folder();
+
+    await check(repo, async () => setUpAndTest(repo));
+
+    expect(repo.exists(".env")).toBe(false);
+    expect(repo.exists(".claude")).toBe(false);
+    expect(repo.exists("node_modules/tool/index.js")).toBe(true);
+  }, 60_000);
+
+  it("stay when they were there before the check, for whoever looks at the folder next", async () => {
+    const repo = folder({ ".env": "FROM=worker\n" });
+
+    await check(repo, async () => setUpAndTest(repo));
+
+    expect(repo.exists(".env")).toBe(true);
+    expect(repo.exists(SETTINGS)).toBe(false);
+  }, 60_000);
+
+  it.each([
+    ["go when a check that was cut off made them", {}, false],
+    ["stay after a cut-off check when some were there before it", { ".env": "A=1\n" }, true],
+  ])(
+    "%s",
+    async (_, before, areThere) => {
+      const repo = folder(before);
+      let cutOff = (): void => undefined;
+      const running = check(repo, async () => {
+        setUpAndTest(repo);
+        await new Promise<void>((resolve) => (cutOff = resolve));
+      });
+      await vi.waitFor(() => expect(repo.exists("node_modules/tool/index.js")).toBe(true), 20_000);
+
+      await undoInterruptedCheck(git, { cwd: repo.dir, scope: SCOPE, onReplaced: vi.fn() });
+
+      expect(repo.exists(".env")).toBe(areThere);
+      expect(repo.exists(SETTINGS)).toBe(areThere);
+      expect(repo.git("for-each-ref", "refs/chorus")).toBe("");
+      cutOff();
+      await running;
+    },
+    60_000,
+  );
 });

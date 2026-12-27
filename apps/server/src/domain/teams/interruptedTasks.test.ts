@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { aProviderEntry, aTeamTask } from "@tests/support/entities.js";
 
-import { afterRestart, type RestartContext } from "./interruptedTasks.js";
+import { afterRestart, restartsAtRound, type RestartContext } from "./interruptedTasks.js";
 import { buildRoutingContext } from "./teamPersistence.js";
 
 const AT = "2026-01-01T00:00:00.000Z";
@@ -158,6 +158,34 @@ describe("a task whose worker was cut off", () => {
     });
   });
 
+  it.each(["best_of_n", "debate"] as const)(
+    "goes on with the fix of a finished %s, whose attempts are not made again",
+    (topology) => {
+      const planned = { ...aTeamTask().planned, topology };
+      const task = aTeamTask({
+        planned,
+        status: "running",
+        reviewRound: 1,
+        activeThreadId: "winner",
+        assignee: WORKER,
+      });
+
+      expect(afterRestart(task, context())).toMatchObject({
+        status: "reviewed",
+        restarts: 1,
+        cutOffRound: 1,
+        activeThreadId: "winner",
+        assignee: WORKER,
+      });
+      expect(afterRestart({ ...task, reviewRound: 0 }, context())).toBe("start_over");
+      expect(afterRestart({ ...task, activeThreadId: null }, context())).toBe("start_over");
+      expect(afterRestart({ ...task, restarts: 2 }, context())).toMatchObject({
+        status: "escalated",
+        activeThreadId: "winner",
+      });
+    },
+  );
+
   it("resumes the pipeline stage it was in", () => {
     const task = aTeamTask({
       planned: PIPELINE,
@@ -207,5 +235,18 @@ describe("a task whose worker was cut off", () => {
       activeThreadId: "th-2",
       assignee: WORKER,
     });
+  });
+});
+
+describe("the count of restarts when a review round opens", () => {
+  const cleared = { restarts: undefined, cutOffRound: undefined };
+
+  it("ends when the task came further than where it was cut off", () => {
+    expect(restartsAtRound(aTeamTask({ restarts: 1 }), 1)).toEqual(cleared);
+    expect(restartsAtRound(aTeamTask({ restarts: 1, cutOffRound: 1 }), 2)).toEqual(cleared);
+  });
+
+  it("goes on when only the same work was done again", () => {
+    expect(restartsAtRound(aTeamTask({ restarts: 1, cutOffRound: 1 }), 1)).toEqual({});
   });
 });

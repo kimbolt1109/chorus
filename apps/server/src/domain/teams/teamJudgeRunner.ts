@@ -1,12 +1,8 @@
 import {
-  agentsWithMode,
   buildJudgePrompt,
   eligibleWinners,
   JudgeBlockSchema,
-  pickAssignee,
-  routingFor,
   seededOrder,
-  workerPreferences,
   type JudgeBlock,
   type ModelRef,
   type Project,
@@ -23,11 +19,7 @@ import { gatherEvidence, NO_EVIDENCE, type JudgeEvidence } from "./candidateEvid
 import { sayOutOfQuota } from "./quotaStops.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { readOnlyHandoff } from "./teamHandoffs.js";
-import {
-  buildRoutingContext,
-  type AccountStates,
-  type TeamPersistence,
-} from "./teamPersistence.js";
+import type { TeamPersistence } from "./teamPersistence.js";
 import type { HandoffRecorderPort, HandoffTicket } from "./teamPorts.js";
 import { describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { isOutOfQuota, runStructuredTurn } from "./teamStructuredTurn.js";
@@ -82,20 +74,11 @@ export interface TeamJudgeRunnerDeps {
   checks: TeamChecks;
   pool: TeamSessionPool;
   variants: Map<string, VariantTracker>;
-  getGlobalActiveSessions: () => Record<string, number>;
-  accounts?: AccountStates;
-  runImplementer: (
-    run: TeamRun,
-    project: Project,
-    task: TeamTask,
-    assignee: ModelRef,
-    opts: ImplementerRequest,
-  ) => Promise<void>;
   /** Records the judge as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
 }
 
-/** Evaluates `best_of_n` and `debate` candidates, cleans up losers, and dispatches debate implementers. */
+/** Evaluates `best_of_n` and `debate` candidates, cleans up losers, and leaves what a debate decided on its task. */
 export class TeamJudgeRunner {
   constructor(private readonly deps: TeamJudgeRunnerDeps) {}
 
@@ -266,7 +249,13 @@ export class TeamJudgeRunner {
         return;
       }
 
-      await this.runDebateImplementer(run, project, task, winner.assignee, synthesis, signal);
+      // The scheduler starts whoever carries it out, and a restart finds the decision on the task.
+      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        status: "ready",
+        assignee: winner.assignee,
+        approach: synthesis,
+      }));
     } catch (error) {
       if (!signal.aborted) {
         const reason = `Judge failed: ${describeError(error)}`;
@@ -326,55 +315,6 @@ export class TeamJudgeRunner {
       result: winner.result,
       status: "awaiting_review",
     }));
-  }
-
-  private async runDebateImplementer(
-    run: TeamRun,
-    project: Project,
-    task: TeamTask,
-    preferred: ModelRef,
-    synthesis: string,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const live = buildRoutingContext({
-      entries: this.deps.providers.listEntries(),
-      now: this.deps.persistence.now(),
-      options: run.options,
-      activeSessions: this.deps.getGlobalActiveSessions(),
-      workerMode: project.defaultMode,
-      accounts: this.deps.accounts,
-    });
-    const routing = routingFor(task, live);
-    const prefs = workerPreferences(run.options.routing, task.planned, preferred);
-    const assignee = pickAssignee(agentsWithMode(prefs, routing.workerMode, routing), routing);
-
-    if (assignee === null) {
-      // The scheduler starts it when somebody can, or says why nobody will.
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-        ...current,
-        status: "ready",
-        assignee: preferred,
-        approach: synthesis,
-      }));
-      return;
-    }
-
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-      ...current,
-      status: "running",
-      assignee,
-    }));
-    this.deps.pool.increment("workers", assignee.profileId);
-    try {
-      await this.deps.runImplementer(run, project, task, assignee, {
-        ...debateImplementer(task.planned.title),
-        dirSuffix: `impl-a${task.attempts}`,
-        approach: synthesis,
-        signal,
-      });
-    } finally {
-      this.deps.pool.decrement("workers", assignee.profileId);
-    }
   }
 
   private async cleanupLosingCandidates(

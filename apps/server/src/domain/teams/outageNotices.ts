@@ -15,11 +15,11 @@ export interface OutageNoticesDeps {
 }
 
 /**
- * Tells the owner of a run once about each outage, and once about a turn that fails although the
- * account answers others. Marks the tasks that wait.
+ * Tells the owner of a run once about each outage, and once about a turn that fails by itself. Marks
+ * the tasks that wait.
  */
 export class OutageNotices implements OutageRetryHooks {
-  /** By run and account, or by thread for a turn that waits alone, since when it has failed. */
+  /** By run and account, or by thread for a turn that waits by itself, since when it has failed. */
   private readonly told = new Map<string, number>();
 
   constructor(private readonly deps: OutageNoticesDeps) {}
@@ -42,25 +42,29 @@ export class OutageNotices implements OutageRetryHooks {
     const thread = this.deps.store.getThread(threadId);
     if (thread?.team == null) return;
     const { runId, taskId } = thread.team;
-    const { profileId, since, isAlone } = wait;
+    const { profileId, since, isAlone, hasCrashed = false } = wait;
     const nextTryAt = new Date(wait.nextTryAt).toISOString();
     if (taskId !== null) this.mark(runId, taskId, { profileId, nextTryAt });
-    const key = isAlone ? threadId : `${runId}\n${profileId}`;
+    const key = isAlone || hasCrashed ? threadId : `${runId}\n${profileId}`;
     if (this.told.get(key) === since) return;
     this.told.set(key, since);
+    const at = clockTime(nextTryAt);
     const why = failure === null ? "" : ` (${failure.message})`;
     const choices =
       taskId === null
         ? "You can also stop the run."
         : "You can also retry the task on another account, skip it, or stop the run.";
     const name = this.nameOf(profileId);
-    const what = isAlone
-      ? `${name} answers others, but not "${thread.title}"${why}. It is`
-      : `${name} is unavailable${why}. "${thread.title}" waits and is`;
-    this.deps.persistence.postSystem(
-      runId,
-      `${what} tried again at ${clockTime(nextTryAt)}, then every few minutes for up to 8 hours. ${choices}`,
-    );
+    const forHours = `tried again at ${at}, then every few minutes for up to 8 hours.`;
+    let what = `${name} is unavailable${why}. "${thread.title}" waits and is ${forHours}`;
+    if (isAlone)
+      what = `${name} answers others, but not "${thread.title}"${why}. It is ${forHours}`;
+    if (hasCrashed) {
+      what =
+        `"${thread.title}" stopped with an error ${wait.tries + 1} times${why}. ` +
+        `It is tried again at ${at}, and given up after about half an hour.`;
+    }
+    this.deps.persistence.postSystem(runId, `${what} ${choices}`);
   };
 
   onOver = (threadId: string, outcome: { status: string }): void => {

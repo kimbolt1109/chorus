@@ -1,5 +1,4 @@
 import {
-  ConflictError,
   mergeIssues,
   type BaseCheck,
   type Project,
@@ -14,8 +13,8 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { StoreReader } from "@/domain/persistence/store.js";
 import type { Logger } from "@/lib/logger.js";
 
-import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
 import { reviewScope, type ReviewScope } from "./changeLists.js";
+import { refusalOf, type TaskFolder } from "./folderGuard.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { pathsChangedSince } from "./teamHandoffs.js";
 import type { TeamPersistence } from "./teamPersistence.js";
@@ -29,12 +28,6 @@ export interface RoundOpeningDeps {
   logger: Logger;
 }
 
-interface ReviewWorktree {
-  path: string;
-  branch: string;
-  baseRef: string;
-}
-
 interface RoundCheck {
   check: TaskCheck | null;
   base: BaseCheck | null;
@@ -46,10 +39,10 @@ interface RoundCheck {
 /** What every reviewer of a round is shown, however late it starts. */
 export interface RoundMaterial extends RoundCheck, ReviewScope {
   result: TaskResult;
-  worktree: ReviewWorktree | null;
+  worktree: TaskFolder | null;
   baseRef: string;
   previousIssues: ReviewIssue[];
-  /** The commit this round judges; undefined when no reviewer opens or git could not tell. */
+  /** The commit this round judges; undefined when the task has no folder or git could not tell. */
   commit: string | undefined;
 }
 
@@ -65,8 +58,8 @@ export interface RoundRequest {
   project: Project;
   task: TeamTask;
   round: number;
-  /** Whether a reviewer opens at all, and whether one of their CLIs loads a project env file. */
   hasReviewers: boolean;
+  /** Whether a CLI that opens on this work loads a project env file. */
   readsEnvFile: boolean;
   signal: AbortSignal;
 }
@@ -96,15 +89,16 @@ export async function openReviewRound(
 
   const checked = await runCheck(deps, run, project, task, worktree, round, signal);
   if (signal.aborted) return null;
-  let commit: string | undefined;
-  if (worktree !== null && request.hasReviewers) {
-    const changed = await changedSettings(deps.git, worktree, request.readsEnvFile);
-    if (changed !== null) {
-      const reason = `${changed}, so no reviewer was opened. ${afterRefusal(worktree)}`;
-      return { kind: "refused", reason, freshRetry: true };
-    }
-    commit = (await noteReviewedCommit(deps, run.id, task.id, worktree.path)) ?? undefined;
+  if (worktree !== null) {
+    // Without reviewers nobody has read them, and the next tasks start from what is merged.
+    const stopped = request.hasReviewers ? "no reviewer was opened" : "the work was not merged";
+    const reason = await refusalOf(deps.git, worktree, request.readsEnvFile, stopped);
+    if (reason !== null) return { kind: "refused", reason, freshRetry: true };
   }
+  const commit =
+    worktree === null
+      ? undefined
+      : ((await noteReviewedCommit(deps, run.id, task.id, worktree.path)) ?? undefined);
   const scope =
     worktree === null
       ? { changed: null, sinceLastRound: null }
@@ -128,44 +122,11 @@ export async function openReviewRound(
   };
 }
 
-/** The folder's agent settings changed after its round had opened. */
-export class FolderRefusedError extends ConflictError {}
-
-/**
- * Looks again right before an agent opens in the folder: it can be minutes since the round did, and
- * another agent of the run can have had the worker write there since. `stopped` says what does not
- * happen then.
- */
-export async function assertSafeToOpen(
-  git: WorkspaceGit,
-  worktree: ReviewWorktree | null,
-  readsEnvFile: boolean,
-  stopped: string,
-): Promise<void> {
-  if (worktree === null) return;
-  const changed = await changedSettings(git, worktree, readsEnvFile);
-  if (changed === null) return;
-  throw new FolderRefusedError(`${changed}, so ${stopped}. ${afterRefusal(worktree)}`);
-}
-
-async function changedSettings(
-  git: WorkspaceGit,
-  { path, baseRef }: ReviewWorktree,
-  envFile: boolean,
-): Promise<string | null> {
-  const edited = await changedAgentSettings(git, path, baseRef, { envFile });
-  return edited.length === 0 ? null : settingsChangedReason(edited);
-}
-
-function afterRefusal({ branch }: ReviewWorktree): string {
-  return `Read those files, then merge branch ${branch} yourself, or retry the task to start it over`;
-}
-
 function reviewWorktreeOf(
   { store }: RoundOpeningDeps,
   run: TeamRun,
   task: TeamTask,
-): ReviewWorktree | null {
+): TaskFolder | null {
   const worker = task.activeThreadId === null ? null : store.getThread(task.activeThreadId);
   if (worker?.worktree != null) return worker.worktree;
   const path = task.pipeline?.worktreePath ?? null;
@@ -173,7 +134,10 @@ function reviewWorktreeOf(
   return { path, branch: task.branch, baseRef: task.pipeline?.baseRef ?? run.baseRef ?? "HEAD" };
 }
 
-/** The commit the reviewers are about to judge, which is the one a merge will take. */
+/**
+ * The commit this round is about, which is the one a merge will take. The worker may have put it on
+ * a branch of its own, or on none, so without this a merge would find the task's branch empty.
+ */
 async function noteReviewedCommit(
   { git, persistence }: RoundOpeningDeps,
   runId: string,
@@ -197,7 +161,7 @@ async function runCheck(
   run: TeamRun,
   project: Project,
   task: TeamTask,
-  worktree: ReviewWorktree | null,
+  worktree: TaskFolder | null,
   round: number,
   signal: AbortSignal,
 ): Promise<RoundCheck> {

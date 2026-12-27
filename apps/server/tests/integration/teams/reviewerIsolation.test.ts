@@ -17,7 +17,7 @@ import {
   type TeamTestHarness,
 } from "./teamHarness.js";
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: 300_000, hookTimeout: 60_000 });
 
 afterEach(async () => {
   await cleanupTeamHarnesses();

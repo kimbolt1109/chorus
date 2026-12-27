@@ -27,13 +27,16 @@ describe("the files of deleted worktrees", () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
-  function movedWorktree(deleted: DeletedWorktrees): string {
-    const path = deleted.freePath();
+  function worktreeAt(path: string): string {
     mkdirSync(join(path, "node_modules", "pkg"), { recursive: true });
     writeFileSync(join(path, "node_modules", "pkg", "index.js"), "1\n");
     writeFileSync(join(path, "README.md"), "1\n");
+    writeFileSync(join(path, ".git"), "gitdir: elsewhere\n");
     return path;
   }
+
+  const movedWorktree = (deleted: DeletedWorktrees) => worktreeAt(deleted.freePath());
+  const filesIn = (path: string) => readdirSync(path, { recursive: true }).map(String).sort();
 
   it("deletes one worktree and leaves the others", async () => {
     const deleted = new DeletedWorktrees(root, logger);
@@ -55,6 +58,44 @@ describe("the files of deleted worktrees", () => {
     expect(existsSync(path)).toBe(false);
     expect(readdirSync(elsewhere)).toEqual(["precious.txt"]);
   });
+
+  it("are taken out whole, and put back when git does not remove the worktree", async () => {
+    const deleted = new DeletedWorktrees(root, logger);
+    const path = worktreeAt(join(root, "team-1"));
+    const before = filesIn(path);
+
+    const aside = await deleted.takeFiles(path);
+    expect(existsSync(path)).toBe(false);
+    expect(filesIn(aside)).toEqual(before);
+
+    await deleted.putBack(aside, path);
+    expect(filesIn(path)).toEqual(before);
+    expect(existsSync(aside)).toBe(false);
+  });
+
+  it.runIf(process.platform === "win32")(
+    "are taken out but for the .git file and what a program has open, and put back beside those",
+    async () => {
+      const deleted = new DeletedWorktrees(root, logger);
+      const path = worktreeAt(join(root, "held"));
+      mkdirSync(join(path, "node_modules", "tool"));
+      writeFileSync(join(path, "node_modules", "tool", "index.js"), "1\n");
+      const before = filesIn(path);
+      const release = await holdOpen(join(path, "node_modules", "tool"), 60_000);
+
+      try {
+        const aside = await deleted.takeFiles(path);
+        expect(filesIn(path)).toEqual([".git", "node_modules", join("node_modules", "tool")]);
+        expect(filesIn(aside)).toContain(join("node_modules", "tool", "index.js"));
+
+        await deleted.putBack(aside, path);
+        expect(filesIn(path)).toEqual(before);
+        expect(existsSync(aside)).toBe(false);
+      } finally {
+        await release();
+      }
+    },
+  );
 
   it("goes on after a worktree that cannot be deleted, and logs that one", async () => {
     const deleted = new DeletedWorktrees(root, logger);

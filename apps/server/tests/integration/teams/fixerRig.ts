@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { TeamTask, Thread } from "@chorus/core";
 
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import { guardTaskFolders } from "@/domain/teams/folderGuard.js";
 import { TeamIntegration } from "@/domain/teams/teamIntegration.js";
 import type { CheckRunResult } from "@/domain/teams/teamPorts.js";
 import type { CreateTeamThreadOptions, ThreadServicePort } from "@/domain/threads/threadPorts.js";
@@ -13,6 +14,7 @@ import {
   createTempDir,
   createWorkspaceForTests,
   repoAt,
+  type TempRepo,
 } from "@tests/support/gitRepo.js";
 
 export const BRANCH = "chorus/team/run-1";
@@ -25,15 +27,34 @@ export interface FixerScript {
   fixer: (folder: FixerFolder, attempt: number) => string | void;
   /** The check in the integration folder; by default it fails until fix.txt is there. */
   check?: (cwd: string, run: number) => Partial<CheckRunResult> & { passed: boolean };
+  /** Runs on the repository before the run branches from it. */
+  prepare?: (repo: TempRepo) => void;
+  /** Which account's CLI loads the project .env: the fixer's, or one that comes after it. */
+  envReader?: "claude-main" | "qwen-main";
+}
+
+/** Has git itself put an ignored .env in every new worktree, as some projects do. */
+export function copyEnvOnCheckout(repo: TempRepo): void {
+  repo.write(".gitignore", ".env\n");
+  repo.write(".git/hooks/post-checkout", "#!/bin/sh\necho A=1 > .env\n");
 }
 
 /** The integration folder of a run whose check fails, with a scripted fixer. */
 export async function fixerRig(script: FixerScript) {
   const repo = createRepo();
+  script.prepare?.(repo);
   repo.write("base.txt", "base\n");
   const baseRef = repo.commit("base");
   const git = createWorkspaceForTests();
-  const entry = aProviderEntry("claude-main");
+  const entries = ["claude-main", "qwen-main"].map((id) => {
+    const entry = aProviderEntry(id);
+    const readsProjectEnvFile = id === script.envReader;
+    return { ...entry, capabilities: { ...entry.capabilities, readsProjectEnvFile } };
+  });
+  const providers = {
+    listEntries: () => entries,
+    getEntry: (id: string) => entries.find(({ profile }) => profile.id === id) ?? null,
+  } as unknown as ProviderRegistryPort;
   const prompts: string[] = [];
   let thread: Thread | null = null;
   const threads = {
@@ -53,12 +74,9 @@ export async function fixerRig(script: FixerScript) {
   const byFile = (cwd: string) => ({ passed: existsSync(join(cwd, "fix.txt")) });
   const integration = new TeamIntegration({
     git,
-    threads,
+    threads: guardTaskFolders(threads, { git, providers, store: { getThread: () => thread } }),
     worktreesDir: createTempDir("chorus wt "),
-    providers: {
-      listEntries: () => [entry],
-      getEntry: () => entry,
-    } as unknown as ProviderRegistryPort,
+    providers,
     checkRunner: {
       run: async (cwd, command) => {
         checks += 1;
@@ -70,7 +88,16 @@ export async function fixerRig(script: FixerScript) {
     onHeld: (_runId, reason) => held.push(reason),
     onNotice: (_runId, text) => notices.push(text),
   });
-  const run = aTeamRun({ id: "run-1", baseRef, baseBranch: "main", integrationBranch: BRANCH });
+  const { options } = aTeamRun();
+  const [model] = options.routing.hard;
+  const hard = [model!, { ...model!, profileId: "qwen-main" }];
+  const run = aTeamRun({
+    id: "run-1",
+    baseRef,
+    baseBranch: "main",
+    integrationBranch: BRANCH,
+    options: { ...options, routing: { ...options.routing, hard } },
+  });
   const project = aProject({ path: repo.dir, defaultMode: "full", checkCommand: COMMAND });
   const folder = await integration.ensureIntegrationWorktree(run, repo.dir);
   /** Merges a task whose branch adds one file, the check included; returns it as merged. */

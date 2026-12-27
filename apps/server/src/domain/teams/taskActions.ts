@@ -24,7 +24,12 @@ import { OUT_OF_QUOTA } from "./quotaStops.js";
 import { canChangeHands } from "./quotaWaits.js";
 import type { TaskClaims } from "./taskClaims.js";
 import { cleanupThreadWorktrees } from "./taskFolders.js";
-import { canKeepPipelineStages, withRetryNote, type TeamPersistence } from "./teamPersistence.js";
+import {
+  canKeepPipelineStages,
+  type KeptOnRetry,
+  type TeamPersistence,
+  withRetryNote,
+} from "./teamPersistence.js";
 import type { TeamRunDriver } from "./teamRunDriver.js";
 
 /** The accounts a task works on or waits for; before its first start, those it may start on. */
@@ -245,7 +250,7 @@ export class TaskActions {
       run,
       { ...task, escalation: OUT_OF_QUOTA },
       {
-        restarts: task.restarts,
+        kept: { restarts: task.restarts, cutOffRound: task.cutOffRound },
         keepsReview: task.reviewRound > 0,
         still: () => this.assertUnchanged(run, task),
       },
@@ -283,7 +288,7 @@ export class TaskActions {
     task: TeamTask,
     options: {
       note?: string;
-      restarts?: number;
+      kept?: KeptOnRetry;
       /** The rounds and verdicts so far stand, as long as the branch they are about is kept. */
       keepsReview?: boolean;
       still?: () => void;
@@ -291,8 +296,11 @@ export class TaskActions {
   ): Promise<PriorAttempt | undefined> {
     const { persistence, store } = this.deps;
     const project = store.getProject(run.projectId);
-    const kept = project === null ? null : await keepFailedWork(this.deps, run, project, task);
-    const unsaved = kept?.unsaved ?? null;
+    const { note = "", kept } = options;
+    const isAlone = task.planned.topology === "solo" || kept?.approach !== undefined;
+    const work =
+      project === null ? null : await keepFailedWork(this.deps, run, project, task, isAlone);
+    const unsaved = work?.unsaved ?? null;
     if (unsaved !== null) {
       persistence.postSystem(
         run.id,
@@ -302,10 +310,9 @@ export class TaskActions {
     const keepWorktrees = canKeepPipelineStages(task) || unsaved !== null;
     await this.teardown(run, task, { keepWorktrees });
     options.still?.();
-    const { note = "", restarts } = options;
-    const keepsReview = options.keepsReview === true && kept?.prior.branch !== undefined;
-    const prior = kept && { ...kept.prior, ...(keepsReview ? { keepsReview } : {}) };
-    persistence.resetTaskForRetry(run.id, task.id, note, prior ?? undefined, restarts);
+    const keepsReview = options.keepsReview === true && work?.prior.branch !== undefined;
+    const prior = work && { ...work.prior, ...(keepsReview ? { keepsReview } : {}) };
+    persistence.resetTaskForRetry(run.id, task.id, note, prior ?? undefined, kept);
     return prior ?? undefined;
   }
 

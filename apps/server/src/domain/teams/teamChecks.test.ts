@@ -13,6 +13,7 @@ function setUp(runCheck: CheckCommandRunner["run"]) {
     removeWorktree: vi.fn(async () => undefined),
     // What putting a task folder back after its check needs.
     createCheckpoint: vi.fn(async () => "0123456789abcdef"),
+    changedOnDisk: vi.fn(async () => []),
     diff: vi.fn(async () => ({ files: [] })),
     restoreCheckpoint: vi.fn(async () => undefined),
     deleteCheckpoints: vi.fn(async () => []),

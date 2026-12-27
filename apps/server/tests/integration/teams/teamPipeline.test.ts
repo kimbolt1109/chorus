@@ -10,7 +10,7 @@ import { removeTempDirs, repoAt } from "@tests/support/gitRepo.js";
 
 import { startPipelineHarness, type PipelineHarness } from "./pipelineHarness.js";
 
-vi.setConfig({ testTimeout: 120_000 });
+vi.setConfig({ testTimeout: 300_000, hookTimeout: 60_000 });
 
 const opened: PipelineHarness[] = [];
 
@@ -225,7 +225,6 @@ describe("Team pipeline: one worktree, sequential stages, and stage recovery", (
     const finished = await harness.waitForRun(
       run.id,
       (current) => current.status === "awaiting_final_approval",
-      90_000,
     );
     const task = harness.task(run.id, TASK_ID);
     expect(task).not.toBeNull();
@@ -318,7 +317,6 @@ describe("Team pipeline: one worktree, sequential stages, and stage recovery", (
     const finished = await harness.waitForRun(
       run.id,
       (current) => current.status === "awaiting_final_approval",
-      90_000,
     );
     const task = harness.task(run.id, TASK_ID)!;
     expect(task.pipeline?.completedStages.map((stage) => stage.stageId)).toEqual([
@@ -346,7 +344,6 @@ describe("Team pipeline: one worktree, sequential stages, and stage recovery", (
       run.id,
       TASK_ID,
       (task) => task.status === "escalated",
-      90_000,
     );
     expect(escalated.escalation).toContain('Pipeline stage "polish" (2/2) failed');
     expect(escalated.pipeline?.completedStages.map((stage) => stage.stageId)).toEqual(["draft"]);
@@ -361,11 +358,7 @@ describe("Team pipeline: one worktree, sequential stages, and stage recovery", (
     expect(retried.escalation).toBeNull();
     expect(retried.pipeline?.completedStages.map((stage) => stage.stageId)).toEqual(["draft"]);
 
-    await harness.waitForRun(
-      run.id,
-      (current) => current.status === "awaiting_final_approval",
-      90_000,
-    );
+    await harness.waitForRun(run.id, (current) => current.status === "awaiting_final_approval");
     const completed = harness.task(run.id, TASK_ID)!;
     expect(completed.pipeline?.completedStages.map((stage) => stage.stageId)).toEqual([
       "draft",
@@ -394,7 +387,6 @@ describe("Team pipeline: one worktree, sequential stages, and stage recovery", (
       run.id,
       TASK_ID,
       (task) => task.status === "escalated",
-      90_000,
     );
     const oldWorktreePath = escalated.pipeline?.worktreePath ?? "";
     expect(existsSync(oldWorktreePath)).toBe(true);
@@ -405,11 +397,7 @@ describe("Team pipeline: one worktree, sequential stages, and stage recovery", (
     expect(existsSync(oldWorktreePath)).toBe(false);
 
     await harness.retryTask(run.id, TASK_ID, "Recover from missing worktree directory");
-    await harness.waitForRun(
-      run.id,
-      (current) => current.status === "awaiting_final_approval",
-      90_000,
-    );
+    await harness.waitForRun(run.id, (current) => current.status === "awaiting_final_approval");
 
     const completed = harness.task(run.id, TASK_ID)!;
     expect(completed.pipeline?.completedStages.map((stage) => stage.stageId)).toEqual([
@@ -433,7 +421,6 @@ describe("Team pipeline: one worktree, sequential stages, and stage recovery", (
       run.id,
       TASK_ID,
       (task) => task.status === "escalated",
-      90_000,
     );
     const recordedPath = escalated.pipeline?.worktreePath ?? "";
 
@@ -454,11 +441,7 @@ describe("Team pipeline: one worktree, sequential stages, and stage recovery", (
     writeFileSync(join(recordedPath, "scratch.tmp"), "untracked file that must survive\n");
 
     await harness.retryTask(run.id, TASK_ID, "Resume after the worktree directory was replaced");
-    await harness.waitForRun(
-      run.id,
-      (current) => current.status === "awaiting_final_approval",
-      90_000,
-    );
+    await harness.waitForRun(run.id, (current) => current.status === "awaiting_final_approval");
 
     expect(readFileSync(notes, "utf8")).toBe("uncommitted edit that must survive\n");
     expect(existsSync(join(recordedPath, "scratch.tmp"))).toBe(true);

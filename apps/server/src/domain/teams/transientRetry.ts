@@ -63,8 +63,9 @@ function isAborted(signal: AbortSignal | undefined): boolean {
 
 /**
  * The same thread service, except that a team turn which fails with a retryable provider error is
- * run once more after a backoff. A cancelled run is left alone, and so is a provider that does not
- * answer: `waitOutOutages` tries for longer, unless somebody waits for the turn.
+ * run once more after a backoff. A cancelled run is left alone, and so are a provider that does not
+ * answer and an agent that stopped: `waitOutOutages` tries for longer, unless somebody waits for the
+ * turn.
  */
 export function retryTransientTurns(
   threads: ThreadServicePort,
@@ -77,7 +78,8 @@ export function retryTransientTurns(
     const cancelled = () => signal?.aborted === true;
     const failure = passingFailure(first, now());
     if (failure === null || cancelled()) return first;
-    if (turnOptions?.isAwaited !== true && isOutage(first, now())) return first;
+    const isLeft = isOutage(first, now()) || isCrash(first, now());
+    if (turnOptions?.isAwaited !== true && isLeft) return first;
     onRetry?.(threadId, failure);
     await sleep(RETRY_BACKOFF_MS, signal);
     if (cancelled()) return first;
@@ -87,10 +89,17 @@ export function retryTransientTurns(
 }
 
 /** Whether the provider did not answer, which may take hours and is no fault of the turn. */
-export function isOutage({ status, failure }: TeamTurnOutcome, now: number): boolean {
-  if (status !== "failed" || failure === null || !failure.retryable) return false;
-  if (failure.outage !== true && failure.class !== "transport_error") return false;
-  return failure.resetsAt === undefined || !(Date.parse(failure.resetsAt) > now + RETRY_BACKOFF_MS);
+export function isOutage(outcome: TeamTurnOutcome, now: number): boolean {
+  return passingFailure(outcome, now)?.outage === true;
+}
+
+/**
+ * Whether the agent's program stopped, or Uriel lost touch with it. That can be this agent's own
+ * trouble, so it says nothing about the account.
+ */
+export function isCrash(outcome: TeamTurnOutcome, now: number): boolean {
+  const failure = passingFailure(outcome, now);
+  return failure?.class === "transport_error" && failure.outage !== true;
 }
 
 /** The failure worth a second try: marked retryable, and not a limit that outlasts the backoff. */

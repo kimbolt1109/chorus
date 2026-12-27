@@ -578,6 +578,7 @@ export class ThreadSessionRunner {
       ...(thread.team !== null && thread.worktree !== null ? { sessionGrantsOnly: true } : {}),
     };
 
+    await teamOptions?.beforeOpen?.();
     let session: ProviderSession;
     try {
       session = await adapter.open(openOptions);

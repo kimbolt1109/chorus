@@ -39,10 +39,10 @@ import {
 import { createStreamRig, type StreamRig } from "@tests/support/streams.js";
 
 /**
- * Real git worktree, commit and merge calls dominate a run, so a full solo DAG measured 5 s on an
- * idle machine and 22 s with the machine saturated; this leaves ~2x headroom over the worst case.
+ * Real git worktree, commit and merge calls dominate a run. A full solo DAG takes 5 s on an idle
+ * machine, 22 s on a saturated one, and passed 45 s with several test suites beside it.
  */
-const WAIT_TIMEOUT_MS = 45_000;
+export const WAIT_TIMEOUT_MS = 150_000;
 
 export interface RecordedTurn {
   thread: Thread;

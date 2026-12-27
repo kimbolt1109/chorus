@@ -205,8 +205,10 @@ export const TeamTaskSchema = z.object({
   activeThreadId: z.string().nullable(),
   branch: z.string().nullable(),
   attempts: z.number().int().nonnegative(),
-  /** How often in a row Uriel stopped during a turn of this task; absent once one has ended. */
+  /** How often in a row Uriel stopped during a turn of this task; absent once it came further. */
   restarts: z.number().int().nonnegative().optional(),
+  /** The last review round the task had reached when one of `restarts` cut it off. */
+  cutOffRound: z.number().int().nonnegative().optional(),
   reviewRound: z.number().int().nonnegative(),
   result: TaskResultSchema.nullable(),
   verdicts: z.array(ReviewVerdictSchema),
@@ -243,7 +245,7 @@ export const TeamTaskSchema = z.object({
   isPastCutoff: z.boolean().optional(),
   /** The session that a usage limit cut off; the same account goes on in it. */
   cutOffThreadId: z.string().optional(),
-  /** What the judge of a debate decided, while nobody has been able to carry it out. */
+  /** What the judge of a debate decided. Its presence means that one worker is to carry it out. */
   approach: z.string().optional(),
   updatedAt: isoTime,
 });
