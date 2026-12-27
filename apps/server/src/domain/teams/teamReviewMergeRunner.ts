@@ -1,6 +1,7 @@
 import {
   buildFixPrompt,
   buildReviewerPrompt,
+  decideReview,
   mergeIssues,
   noChangeVerdict,
   reviewersStillNeeded,
@@ -334,6 +335,27 @@ export class TeamReviewMergeRunner {
         action.reviewers.length;
       if (errors.length > 0 || roundVerdicts.length < expected) {
         const detail = errors.join("; ") || "incomplete review panel";
+        // A verdict that is missing can only add objections, so a rejection stands without it.
+        const decided = decideReview(roundVerdicts, action.round, run.options).outcome;
+        if (roundVerdicts.length > 0 && decided !== "passed") {
+          const missing = `${expected - roundVerdicts.length} of ${expected}`;
+          const next =
+            decided === "escalated"
+              ? "Another reviewer rejected the work."
+              : "Another reviewer rejected the work, so it goes back now.";
+          this.logger.warn("a review round is decided without every reviewer", {
+            runId: run.id,
+            taskId: task.id,
+            round: action.round,
+            errors,
+          });
+          this.deps.persistence.postSystem(
+            run.id,
+            `Task "${task.planned.id}": Review round ${action.round} is missing ${missing} verdicts (${detail}). ${next}`,
+          );
+          this.closeRound(run, task, action.round);
+          return;
+        }
         const reason = `Review round ${action.round} incomplete (${roundVerdicts.length}/${expected} verdicts): ${detail}`;
         this.logger.warn("review round failed or lost reviewer coverage", {
           runId: run.id,

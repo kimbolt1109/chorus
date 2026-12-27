@@ -227,6 +227,36 @@ describe("decideReview", () => {
   });
 });
 
+describe("a round decided before every reviewer answered", () => {
+  const options = { passScore: 80, maxReviewRounds: 3 };
+  const severities = ["blocker", "major", "minor", "nit"] as const;
+  const kinds = [[], ...severities.map((s) => [s]), ["blocker", "nit"] as const];
+  const every = (["pass", "fail"] as const).flatMap((decision) =>
+    [0, 79, 80, 100].flatMap((score) =>
+      kinds.map((found) =>
+        reviewVerdict("a", 1, {
+          decision,
+          score,
+          issues: found.map((severity) => ({ severity, description: severity })),
+        }),
+      ),
+    ),
+  );
+
+  it("never turns a rejection into a pass, whatever the missing reviewer would have said", () => {
+    let rejected = 0;
+    for (const first of every) {
+      if (decideReview([first], 1, options).outcome === "passed") continue;
+      rejected += 1;
+      for (const late of every) {
+        expect(decideReview([first, late], 1, options).outcome).not.toBe("passed");
+        expect(decideReview([late, first], 1, options).outcome).not.toBe("passed");
+      }
+    }
+    expect(rejected).toBeGreaterThan(every.length / 2);
+  });
+});
+
 describe("noChangeVerdict", () => {
   const made = {
     id: "v-none",
