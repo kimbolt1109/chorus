@@ -243,7 +243,7 @@ export class TeamSessionPool {
       run,
       project.path,
     );
-    const head = (await this.deps.git.headCommit(integrationPath)) ?? run.baseRef ?? "HEAD";
+    const head = await this.tipFor(run, integrationPath);
     const uid = this.worktreeUid();
     const wtPath = join(
       this.deps.worktreesDir,
@@ -276,6 +276,18 @@ export class TeamSessionPool {
       baseRef: head,
     });
     return { path: wtPath, branch, baseRef: head };
+  }
+
+  /**
+   * The commit new work starts from. While a helper is at work in the integration folder, or left it
+   * unexamined, that is the commit from before its turn: what it made may still be thrown away.
+   */
+  private async tipFor(run: TeamRun, integrationPath: string): Promise<string> {
+    // Asked first: a turn that is thrown away in between is no longer noted, and its commit is gone.
+    const beforeHelper = this.deps.persistence.getRun(run.id)?.unexaminedFrom;
+    return (
+      beforeHelper ?? (await this.deps.git.headCommit(integrationPath)) ?? run.baseRef ?? "HEAD"
+    );
   }
 
   private worktreeUid(): string {
