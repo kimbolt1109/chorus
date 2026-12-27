@@ -52,7 +52,15 @@ interface OpenRound {
   material: Promise<RoundMaterial | null>;
   isOpening: boolean;
   isOver: boolean;
+  /** Reviewers whose session is open or about to open. */
+  sessions: number;
+  /** Those and the ones whose folder is still being looked at. */
   reviewing: number;
+  /**
+   * The account of the last reviewer, whose slot is kept until the round is closed: the fix of what
+   * it rejected goes before new work.
+   */
+  lastSlot: string | null;
   errors: string[];
   /** Why no reviewer may open in the task's folder any more. */
   refusal: string | null;
@@ -99,7 +107,9 @@ export class TeamReviewRounds {
       material: Promise.resolve(null),
       isOpening: true,
       isOver: false,
+      sessions: 0,
       reviewing: 0,
+      lastSlot: null,
       errors: [],
       refusal: null,
     };
@@ -165,22 +175,34 @@ export class TeamReviewRounds {
     const { pool } = this.deps;
     const { profileId } = reviewer.ref;
     pool.increment("reviewers", profileId);
+    round.sessions += 1;
     round.reviewing += 1;
-    let isHeld = true;
-    const releaseSlot = (): void => {
-      if (!isHeld) return;
-      isHeld = false;
+    let isClosed = false;
+    const sessionClosed = (): void => {
+      if (isClosed) return;
+      isClosed = true;
+      round.sessions -= 1;
+      if (round.sessions === 0 && !this.isAwaitingReviewer(round)) {
+        round.lastSlot = profileId;
+        return;
+      }
       pool.decrement("reviewers", profileId);
       round.onSettled();
     };
     pool.track(
-      this.review(round, reviewer, releaseSlot).then(() => {
-        releaseSlot();
+      this.review(round, reviewer, sessionClosed).then(() => {
+        sessionClosed();
         round.reviewing -= 1;
         this.closeWhenDone(round);
+        if (round.reviewing === 0) this.releaseLastSlot(round);
         round.onSettled();
       }),
     );
+  }
+
+  private releaseLastSlot(round: OpenRound): void {
+    if (round.lastSlot !== null) this.deps.pool.decrement("reviewers", round.lastSlot);
+    round.lastSlot = null;
   }
 
   private async review(

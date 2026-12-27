@@ -77,6 +77,8 @@ slots stood empty, and a slot came free only when the last reviewer had answered
 - A reviewer who waits only because its account is busy does not hold back new tasks. One that
   can no longer review is replaced by somebody who is not on the panel yet, or its seat is dropped
   and the run says "only k of n reviewers".
+- A reviewer's slot is free as soon as its session has closed, and the scheduler looks again then.
+  The last one's slot is kept until the round has closed: the fix of rejected work goes first.
 - With fewer slots than reviewers a round still waits for a run with nothing else open. All its
   reviewers then take their turns one after another; it used to go on with as many as fitted.
 - The look for changes, the check and the reviewed commit belong to the round and happen once,
