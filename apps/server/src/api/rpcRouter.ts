@@ -39,6 +39,7 @@ import type { UsageSummaryServicePort } from "@/domain/usage/usageSummaryPort.js
 import { hideScheduleSecrets, hideWorkflowSecrets } from "./automationSecrets.js";
 import {
   assertMayCall,
+  assertMayChange,
   limitConverse,
   mayWrite,
   sendOptions,
@@ -156,7 +157,10 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "providers.removeProfile": (params) => deps.providers.removeProfile(params.profileId),
 
     "preferences.get": () => deps.projects.getPreferences(),
-    "preferences.update": (params) => deps.projects.updatePreferences(params),
+    "preferences.update": (params, caller) => {
+      assertMayChange(params.patch, caller);
+      return deps.projects.updatePreferences(params);
+    },
 
     "teams.create": (params) => deps.teams.create(params),
     "teams.approvePlan": (params) => deps.teams.approvePlan(params),

@@ -3,6 +3,7 @@ import {
   type Attachment,
   type MaintenanceDiagnostics,
   type ModelSelection,
+  type PreferencesPatch,
   type RpcMethod,
   type RpcMethods,
 } from "@chorus/core";
@@ -202,6 +203,12 @@ export function assertMayCall(
   const rule = RPC_CAPABILITIES[method];
   if (typeof rule === "object") throw new ConflictError(rule.hostOnly);
   if (rule === "write" && !mayWrite(caller, deps)) throw new ConflictError(WRITE_REFUSAL);
+}
+
+/** A paired device may change every setting but the one that hands out a key to this computer. */
+export function assertMayChange(patch: PreferencesPatch, caller: RpcCallerContext): void {
+  if (caller.deviceId === null || patch.terminalJoin === undefined) return;
+  throw new ConflictError("Only this computer can choose whether a terminal may join");
 }
 
 /**

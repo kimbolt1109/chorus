@@ -5,6 +5,7 @@ export * from "./preferences.js";
 export * from "./protocol/folders.js";
 export * from "./protocol/rpc.js";
 export * from "./protocol/tailscaleAddress.js";
+export * from "./protocol/terminalInvitation.js";
 export * from "./protocol/wire.js";
 export * from "./provider/adapterEvents.js";
 export * from "./provider/capabilities.js";

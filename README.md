@@ -391,8 +391,8 @@ Choose **Can edit** (the default) or **View only** before the phone pairs. With 
 read everything and message agents in Ask or Plan mode, but it cannot approve, edit files or open a
 terminal. The code is single-use, expires after ten minutes, and stops working when a new one is
 made. A phone that has already paired keeps its access; the **Can edit files** switch of each paired
-device changes it later. Only the host session can create pairing codes or change a device's
-permissions. A paired device can revoke only itself; the host can revoke any device.
+device changes it later. Only the host session can create pairing codes, change a device's
+permissions or choose whether a terminal may join. A paired device can revoke only itself; the host can revoke any device.
 Revoke a device in the same settings section to end its access. A device that can edit controls
 Uriel as the host does apart from those limits, so pair only devices you trust.
 For PWA installation from another device, use an HTTPS origin supported by that browser and set

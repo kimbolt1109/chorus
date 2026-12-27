@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import type { AttachmentStorePort } from "@/domain/attachments/attachmentPort.js";
 import type { AuthServicePort } from "@/domain/auth/authPort.js";
+import type { TerminalJoin } from "@/domain/auth/terminalJoin.js";
 import type {
   ScheduleServicePort,
   WorkflowServicePort,
@@ -28,6 +29,7 @@ import {
   PayloadTooLargeError,
   readBody,
   sendJson,
+  tokenSource,
 } from "./httpCodec.js";
 import { handleMcpHubRequest } from "./mcpHubRoute.js";
 import { handleOpenAiGatewayRequest } from "./openaiGatewayRoute.js";
@@ -59,6 +61,8 @@ export interface PairRateLimitOptions {
 
 export interface HttpServerDeps {
   auth: AuthServicePort;
+  /** Present on a real app: says when terminals that joined have to go. */
+  terminalJoin?: Pick<TerminalJoin, "onEnded">;
   attachments: AttachmentStorePort;
   rpc: RpcRouter;
   streamHub: StreamHub;
@@ -94,6 +98,7 @@ interface ActiveWsSession {
   dispose: () => void;
   permissionsChanged: () => void;
   deviceId: string | null;
+  joined: boolean;
   revoked: boolean;
 }
 
@@ -112,15 +117,22 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
   const activeSessions = new Set<ActiveWsSession>();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
   let closePromise: Promise<void> | null = null;
+  const shutOut = (entry: ActiveWsSession, reason: string): void => {
+    entry.revoked = true;
+    // Allow the revocation RPC to acknowledge a device revoking its own session.
+    setImmediate(() => {
+      entry.dispose();
+      entry.ws.close(4401, reason);
+    });
+  };
   const unsubscribeRevocation = deps.auth.onDeviceRevoked((deviceId) => {
     for (const entry of activeSessions) {
-      if (entry.deviceId !== deviceId) continue;
-      entry.revoked = true;
-      // Allow the revocation RPC to acknowledge a device revoking its own session.
-      setImmediate(() => {
-        entry.dispose();
-        entry.ws.close(4401, "device revoked");
-      });
+      if (entry.deviceId === deviceId) shutOut(entry, "device revoked");
+    }
+  });
+  const unsubscribeJoin = deps.terminalJoin?.onEnded(() => {
+    for (const entry of activeSessions) {
+      if (entry.joined) shutOut(entry, "terminals may no longer join");
     }
   });
   const unsubscribePermissions = deps.auth.onDevicePermissionsChanged((deviceId) => {
@@ -154,7 +166,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
 
     const token = extractAuthToken(req, url);
     wss.handleUpgrade(req, socket, head, (ws) => {
-      const identity = token === null ? null : deps.auth.authenticateToken(token);
+      const identity = token === null ? null : deps.auth.authenticateToken(token, tokenSource(req));
       if (identity === null) {
         ws.close(4401, "unauthorized");
         return;
@@ -162,6 +174,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
       const entry: ActiveWsSession = {
         ws,
         deviceId: identity.deviceId,
+        joined: identity.joined === true,
         revoked: false,
         dispose: () => {},
         permissionsChanged: () => {},
@@ -309,6 +322,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
     if (closePromise !== null) return closePromise;
     unsubscribeRevocation();
     unsubscribePermissions();
+    unsubscribeJoin?.();
     closePromise = (async () => {
       for (const entry of [...activeSessions]) {
         entry.dispose();

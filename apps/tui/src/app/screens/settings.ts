@@ -1,9 +1,11 @@
-import type {
-  BackendCliOverview,
-  Device,
-  MaintenanceDiagnostics,
-  Preferences,
-  ProviderEntry,
+import {
+  TERMINAL_JOIN_LABEL,
+  TERMINAL_JOIN_RISK,
+  type BackendCliOverview,
+  type Device,
+  type MaintenanceDiagnostics,
+  type Preferences,
+  type ProviderEntry,
 } from "@chorus/core";
 
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
@@ -24,6 +26,8 @@ interface PrefItem {
   readonly label: string;
   readonly kind: "toggle" | "cycle";
   readonly choices?: readonly string[];
+  /** What the owner should know before changing it. */
+  readonly note?: string;
 }
 
 const PREF_ITEMS: readonly PrefItem[] = [
@@ -51,6 +55,7 @@ const PREF_ITEMS: readonly PrefItem[] = [
   { key: "diffHideWhitespace", label: "hide whitespace in diffs", kind: "toggle" },
   { key: "colorblindDiff", label: "colour-blind diff", kind: "toggle" },
   { key: "keepThreadsWithPr", label: "keep threads with a PR", kind: "toggle" },
+  { key: "terminalJoin", label: TERMINAL_JOIN_LABEL, kind: "toggle", note: TERMINAL_JOIN_RISK },
 ];
 
 /** The value a preference change should write when its row is activated. */
@@ -153,6 +158,7 @@ function detail(data: SettingsData, rowId: string | null): string[] {
     return [
       item.label,
       `Currently ${String(value)}.`,
+      ...(item.note === undefined ? [] : [item.note]),
       "",
       item.kind === "toggle"
         ? "Enter toggles it."

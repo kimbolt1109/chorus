@@ -696,6 +696,31 @@ describe("settings screen", () => {
     });
   });
 
+  it("says what letting a terminal join opens, before it is switched on", async () => {
+    const fake = fakeHost({
+      answers: {
+        "backends.list": () => ({ clis: [] }),
+        "preferences.get": () => ({ ...preferences, terminalJoin: false }),
+        "devices.list": () => [],
+        "preferences.update": () => ({}),
+      },
+    });
+    const screen = createSettingsScreen(fake.host);
+    await screen.enter();
+    for (let row = 0; row < 40; row += 1) {
+      if (text(screen.view(140, 60)).includes("Any program that runs as you")) break;
+      await screen.key({ kind: "move", delta: 1 }, press("j"));
+    }
+    const view = text(screen.view(140, 60)).replace(/\s+/g, " ");
+    expect(view).toContain("Let a terminal on this computer join");
+    expect(view).toContain("could then read the key");
+    await screen.key({ kind: "open" }, press("enter"));
+    expect(fake.calls).toContainEqual({
+      method: "preferences.update",
+      params: { patch: { terminalJoin: true } },
+    });
+  });
+
   it("asks what the phone may do before it makes a pairing code", async () => {
     const fake = fakeHost({
       answers: {

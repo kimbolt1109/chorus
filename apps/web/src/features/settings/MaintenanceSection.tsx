@@ -19,6 +19,7 @@ import { GrokBotSetting } from "./GrokBotSetting";
 import { McpServersSetting } from "./McpServersSetting";
 import { ReclaimButton } from "./ReclaimButton";
 import { RECLAIM_EVENTS_AFTER_DAYS, reclaimText } from "./reclaimText";
+import { TerminalJoinSetting } from "./TerminalJoinSetting";
 
 import "./Maintenance.css";
 
@@ -168,6 +169,8 @@ export function MaintenanceSection({
       <McpServersSetting preferences={preferences} busy={busy} onSave={onSave} />
 
       <GrokBotSetting />
+
+      <TerminalJoinSetting preferences={preferences} busy={busy} onSave={onSave} />
 
       <div className="maint__card" role="group" aria-label="Diagnostics">
         <header className="maint__head">

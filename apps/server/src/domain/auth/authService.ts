@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 
 import {
   DevicePermissionsSchema,
@@ -11,12 +11,16 @@ import { z } from "zod";
 
 import type { Store } from "@/domain/persistence/store.js";
 
-import type {
-  AuthServicePort,
-  PairedDeviceToken,
-  PairingCodeResult,
-  RpcCallerContext,
+import {
+  HOST_CALLER,
+  type AuthServicePort,
+  type PairedDeviceToken,
+  type PairingCodeResult,
+  type RpcCallerContext,
+  type TokenSource,
 } from "./authPort.js";
+import { isSameSecret, sha256Digest } from "./secrets.js";
+import type { TerminalJoin } from "./terminalJoin.js";
 
 const DEVICES_KEY = "auth.devices";
 const DEFAULT_CODE_TTL_MS = 10 * 60 * 1000;
@@ -43,6 +47,8 @@ const StoredDevicesSchema = z.array(StoredDeviceSchema);
 export interface AuthServiceDeps {
   store: Store;
   sessionToken: string;
+  /** Knows the key with which a second `uriel` comes in; left out, none does. */
+  terminalJoin?: Pick<TerminalJoin, "accepts">;
   clock: () => string;
   newId: () => string;
   pairingUrls: () => string[];
@@ -71,14 +77,17 @@ export class AuthService implements AuthServicePort {
     this.lastSeenThrottleMs = deps.lastSeenThrottleMs ?? DEFAULT_LAST_SEEN_THROTTLE_MS;
   }
 
-  verifyToken(token: string): boolean {
-    return this.authenticateToken(token) !== null;
+  verifyToken(token: string, source?: TokenSource): boolean {
+    return this.authenticateToken(token, source) !== null;
   }
 
-  authenticateToken(token: string): RpcCallerContext | null {
+  authenticateToken(token: string, source: TokenSource = "network"): RpcCallerContext | null {
     if (token.length === 0) return null;
-    if (this.sessionToken.length > 0 && constantTimeStringEqual(token, this.sessionToken)) {
+    if (this.sessionToken.length > 0 && isSameSecret(token, this.sessionToken)) {
       return { deviceId: null, permissions: { filesystemWrite: true } };
+    }
+    if (source === "this-computer" && this.deps.terminalJoin?.accepts(token) === true) {
+      return { ...HOST_CALLER, joined: true };
     }
 
     const incomingDigest = sha256Digest(token);
@@ -162,7 +171,7 @@ export class AuthService implements AuthServicePort {
     const now = this.deps.clock();
     const nowMs = parseTimestamp(now);
     const entry = this.pendingCode;
-    if (entry === null || !constantTimeStringEqual(normalizeCode(code), entry.normalized)) {
+    if (entry === null || !isSameSecret(normalizeCode(code), entry.normalized)) {
       throw new ValidationError("Invalid or expired pairing code");
     }
     this.pendingCode = null;
@@ -243,16 +252,8 @@ function normalizeCode(code: string): string {
   return code.replace(/[\s-]+/g, "").toUpperCase();
 }
 
-function sha256Digest(value: string): Buffer {
-  return createHash("sha256").update(value, "utf8").digest();
-}
-
 function sha256Hex(value: string): string {
   return sha256Digest(value).toString("hex");
-}
-
-function constantTimeStringEqual(left: string, right: string): boolean {
-  return timingSafeEqual(sha256Digest(left), sha256Digest(right));
 }
 
 function parseTimestamp(iso: string): number {

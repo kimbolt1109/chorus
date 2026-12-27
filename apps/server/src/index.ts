@@ -10,6 +10,7 @@ import {
   ConflictError,
   REPLAY_MAX_BYTES,
   REPLAY_MAX_EVENTS,
+  TERMINAL_INVITATION_FILE,
   type PerformanceProfile,
   type Preferences,
 } from "@chorus/core";
@@ -31,6 +32,7 @@ import {
 } from "@/config.js";
 import { AttachmentUses } from "@/domain/attachments/attachmentUses.js";
 import { AuthService } from "@/domain/auth/authService.js";
+import { TerminalJoin } from "@/domain/auth/terminalJoin.js";
 import { ScheduleService } from "@/domain/automation/scheduleService.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
 import { WorkflowService } from "@/domain/automation/workflowService.js";
@@ -88,6 +90,7 @@ import {
 } from "@/infrastructure/council/profileGatedTurnRunner.js";
 import { ProviderCouncilTurnRunner } from "@/infrastructure/council/providerCouncilTurnRunner.js";
 import { InstructionFiles } from "@/infrastructure/files/instructionFiles.js";
+import { InvitationFile } from "@/infrastructure/files/invitationFile.js";
 import { createWorkspaceFiles } from "@/infrastructure/files/workspaceFiles.js";
 import { createNodeFolderFs } from "@/infrastructure/folders/nodeFolderFs.js";
 import { createGitWorkspace } from "@/infrastructure/git/gitWorkspace.js";
@@ -384,9 +387,17 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     logger,
   });
 
+  const terminalJoin = new TerminalJoin({
+    store: new InvitationFile(join(config.dataDir, TERMINAL_INVITATION_FILE)),
+    pid: process.pid,
+    port: () => getBoundAddress(httpRef.server)?.port ?? null,
+    newKey: () => randomBytes(32).toString("base64url"),
+    logger,
+  });
   const auth = new AuthService({
     store,
     sessionToken: config.sessionToken,
+    terminalJoin,
     pairingUrls: () =>
       buildPairingUrls({
         publicUrl: config.publicUrl,
@@ -510,6 +521,12 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   let startupRemoteSync: Promise<void> = Promise.resolve();
   let closePromise: Promise<void> | null = null;
 
+  const followTerminalJoin = (preferences: Preferences): void => {
+    runGuarded(logger, "terminals cannot join", {}, () => {
+      terminalJoin.follow(preferences.terminalJoin);
+    });
+  };
+
   const rpcProjects: ProjectServicePort = {
     addProject: (params) => projects.addProject(params),
     updateProject: (params) => projects.updateProject(params),
@@ -539,11 +556,13 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
         if (shuttingDown) throw new ConflictError("Server is shutting down");
         const { previous, next } = projects.previewPreferencesUpdate(params);
         const changedRemote = remoteSettingsChanged(previous.remote, next.remote);
+        const changedJoin = previous.terminalJoin !== next.terminalJoin;
         const manager = remoteRef.manager;
         if (changedRemote && manager !== null) {
           await manager.sync(next.remote);
         }
         try {
+          if (changedJoin) terminalJoin.follow(next.terminalJoin);
           const updated = projects.updatePreferences(params);
           if (
             options.startBackgroundWork !== false &&
@@ -554,6 +573,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
           if (previous.playbookMode !== updated.playbookMode) playbook.modeChanged();
           return updated;
         } catch (error) {
+          if (changedJoin) followTerminalJoin(previous);
           if (changedRemote && manager !== null) {
             await manager.sync(previous.remote).catch((rollbackError: unknown) => {
               logger.warn("failed to roll back remote listener after preferences error", {
@@ -612,6 +632,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
 
   const sharedHttpDeps: Omit<HttpServerDeps, "teamBridge" | "mcpHub"> = {
     auth,
+    terminalJoin,
     attachments,
     rpc,
     streamHub,
@@ -648,6 +669,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     previewHttp.listen(0, "127.0.0.1");
 
     const initialRemote = projects.getPreferences().remote;
+    followTerminalJoin(projects.getPreferences());
     if (initialRemote.enabled) {
       startupRemoteSync = remoteListener.sync(initialRemote).catch((error: unknown) => {
         logger.warn("failed to start configured remote listener at startup", {
@@ -716,6 +738,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       closePromise = (async () => {
         try {
           runGuarded(logger, "running replies could not be saved", {}, () => threads.saveRunning());
+          terminalJoin.close();
           for (const link of shellLinks) link.close();
           shellLinks.clear();
           await startupRemoteSync.catch(() => undefined);
