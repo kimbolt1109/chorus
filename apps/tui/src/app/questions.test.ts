@@ -69,6 +69,35 @@ describe("a message that was being written when a question came", () => {
     expect(app.sentTexts()).toEqual(["Also fix the footer"]);
   });
 
+  it("is not taken for an answer when it comes back because it was refused", async () => {
+    const replies: ReturnType<typeof heldAnswer<object>>[] = [];
+    const app = await openThread({
+      answer: (method) => {
+        if (method !== "threads.send") return undefined;
+        const reply = heldAnswer<object>();
+        replies.push(reply);
+        return reply.promise;
+      },
+    });
+    await app.type("First");
+    void app.tap("return");
+    await app.settle();
+    await app.type("Second");
+    app.question({ id: "env" });
+    await app.press("tab");
+    replies[0]?.refuse("The database is locked");
+    await app.settle();
+    expect(app.draft()).toBe("First");
+    expect(app.screen()).toContain("Your message is not the answer");
+
+    await app.press("tab");
+    await app.type("staging");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "staging" })]);
+    app.ask();
+    expect(app.draft()).toBe("Second\n\nFirst");
+  });
+
   it("survives a skipped question and a decided approval", async () => {
     const app = await openThread();
     await app.type("Also this");
@@ -91,7 +120,6 @@ describe("a message that was being written when a question came", () => {
       },
     });
     app.clock.now += 5_000;
-    app.workbench.actions.toast("info", "");
     await app.press("tab");
     await app.type("y");
     expect(app.decisions().at(-1)).toEqual({ type: "option", optionId: "once" });

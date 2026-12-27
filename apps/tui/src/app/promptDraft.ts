@@ -69,7 +69,7 @@ export function createPromptDraft(
     readonly shown: Written;
   } | null = null;
 
-  function putBack(order: number, written: Written): void {
+  function putBack(order: number, written: Written, isMessage: boolean): void {
     const { draft, pastes, attachments } = get();
     // While the history is browsed, the sentence being written waits in the stash.
     const isBrowsing = draft.historyIndex !== null;
@@ -92,10 +92,15 @@ export function createPromptDraft(
       draft: { ...previous.draft, text: shown.text, cursor, historyIndex: null, stash: "" },
       pastes: shown.pastes,
       attachments: shown.attachments,
+      // A question that came meanwhile must not take a message for its answer.
+      isDraftMessage: previous.isDraftMessage || isMessage,
     }));
   }
 
-  function takeWith(attachments: readonly Attachment[]): OutgoingMessage | null {
+  function takeWith(
+    attachments: readonly Attachment[],
+    isMessage: boolean,
+  ): OutgoingMessage | null {
     const { draft, pastes } = get();
     const text = expandPastes(draft.text, pastes).trim();
     if (text === "" && attachments.length === 0) return null;
@@ -108,8 +113,12 @@ export function createPromptDraft(
       pastes: [],
       attachments: attachments.length === 0 ? previous.attachments : [],
     }));
-    return { text, attachments: [...attachments], putBack: () => putBack(order, written) };
+    return {
+      text,
+      attachments: [...attachments],
+      putBack: () => putBack(order, written, isMessage),
+    };
   }
 
-  return { take: () => takeWith(get().attachments), takeText: () => takeWith([]) };
+  return { take: () => takeWith(get().attachments, true), takeText: () => takeWith([], false) };
 }

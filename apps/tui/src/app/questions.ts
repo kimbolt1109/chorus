@@ -58,7 +58,7 @@ export function createQuestions(deps: {
   readonly notify: (kind: "info", text: string) => void;
 }): Questions {
   const { get, set, prompt } = deps;
-  let aside: OutgoingMessage | null = null;
+  let aside: readonly OutgoingMessage[] = [];
 
   function current() {
     const state = get();
@@ -151,15 +151,17 @@ export function createQuestions(deps: {
     },
 
     setMessageAside() {
-      aside = prompt.take();
-      set((previous) => ({ ...previous, isMessageAside: aside !== null }));
+      const message = prompt.take();
+      if (message === null) return;
+      aside = [...aside, message];
+      set((previous) => ({ ...previous, isMessageAside: true }));
     },
 
     returnMessage() {
-      if (aside === null) return;
-      const message = aside;
-      aside = null;
-      message.putBack();
+      if (aside.length === 0) return;
+      const messages = aside;
+      aside = [];
+      for (const message of messages) message.putBack();
       set((previous) => ({ ...previous, isMessageAside: false }));
     },
   };
