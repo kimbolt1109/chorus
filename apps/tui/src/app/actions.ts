@@ -183,8 +183,10 @@ export function createActions(deps: ActionDeps): Actions {
   let currentThreadId: string | null = null;
   /** Counts the threads opened, so an answer that comes after a switch is known to be late. */
   let openings = 0;
+  /** Counts the times a thread was chosen to be shown, also when it was on the screen already. */
+  let choices = 0;
   /** The thread being made, so a message sent meanwhile goes to it and does not make another. */
-  let making: Promise<Thread | null> | null = null;
+  let making: { readonly thread: Promise<Thread | null>; readonly choice: number } | null = null;
   let preferences: { defaultProfileId: string | null; defaultMode: PermissionMode } = {
     defaultProfileId: null,
     defaultMode: "ask",
@@ -299,6 +301,7 @@ export function createActions(deps: ActionDeps): Actions {
   }
 
   async function openThread(threadId: string): Promise<void> {
+    choices += 1;
     if (currentThreadId === threadId && get().thread !== null) return;
     openings += 1;
     set((previous) => ({
@@ -490,7 +493,7 @@ export function createActions(deps: ActionDeps): Actions {
   }
 
   /** The thread for the first message, on the provider and model that are chosen by default. */
-  async function makeDefaultThread(): Promise<Thread | null> {
+  async function makeDefaultThread(choice: number): Promise<Thread | null> {
     const starter = await resolveStarter();
     if (starter === null) {
       notify(
@@ -499,23 +502,27 @@ export function createActions(deps: ActionDeps): Actions {
       );
       return null;
     }
-    return requestThread({ ...starter, projectId: get().launchProjectId, worktree: false }, null);
+    const options = { ...starter, projectId: get().launchProjectId, worktree: false };
+    return requestThread(options, null, choice);
   }
 
   /** Every message waits for the same promise, so they go out in the order they were sent. */
-  function track(made: Promise<Thread | null>): Promise<Thread | null> {
-    const tracked = made.finally(() => {
-      if (making === tracked) making = null;
+  function track(make: (choice: number) => Promise<Thread | null>): Promise<Thread | null> {
+    notify("info", "Starting a thread…");
+    const choice = choices;
+    const thread = make(choice).finally(() => {
+      if (making?.thread === thread) making = null;
     });
-    making = tracked;
-    return tracked;
+    making = { thread, choice };
+    return thread;
   }
 
-  /** Where a message sent now belongs: the chosen thread, the one being made, or a new one. */
+  /** Where a message sent now belongs: the thread that comes next, the open one, or a new one. */
   async function targetThread(): Promise<string | null> {
-    if (currentThreadId !== null) return currentThreadId;
-    notify("info", "Starting a thread…");
-    const thread = await (making ?? track(makeDefaultThread()));
+    const isNext = making?.choice === choices;
+    if (currentThreadId !== null && !isNext) return currentThreadId;
+    if (making !== null) notify("info", "Starting a thread…");
+    const thread = await (making?.thread ?? track(makeDefaultThread));
     return thread?.id ?? null;
   }
 
@@ -566,12 +573,15 @@ export function createActions(deps: ActionDeps): Actions {
     }
   }
 
-  /** Makes a thread and opens it. Null when the server refuses, which is shown. */
+  /**
+   * Makes a thread and opens it, unless the owner has chosen another since `choice`. Null when the
+   * server refuses, which is shown.
+   */
   async function requestThread(
     options: NewThread,
     message: OutgoingMessage | null,
+    choice: number,
   ): Promise<Thread | null> {
-    const opening = openings;
     let thread: Thread;
     try {
       thread = await client.request("threads.create", {
@@ -590,7 +600,7 @@ export function createActions(deps: ActionDeps): Actions {
       return null;
     }
     const name = thread.title || "a new thread";
-    if (opening !== openings) {
+    if (choice !== choices) {
       notify("success", `Started ${name}. Ctrl+O lists the threads.`);
       return thread;
     }
@@ -602,7 +612,7 @@ export function createActions(deps: ActionDeps): Actions {
 
   async function createThread(options: NewThread): Promise<Thread | null> {
     const message = prompt.take();
-    const thread = await track(requestThread(options, message));
+    const thread = await track((choice) => requestThread(options, message, choice));
     if (thread === null) message?.putBack();
     return thread;
   }

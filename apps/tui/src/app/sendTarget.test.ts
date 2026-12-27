@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { heldAnswer, openWorkbench, threadNamed, threadSnapshot } from "./workbench.fixtures.js";
+import {
+  CLAUDE,
+  heldAnswer,
+  openWorkbench,
+  threadNamed,
+  threadSnapshot,
+} from "./workbench.fixtures.js";
 
 /** Sends what is typed without waiting for the server. */
 async function enter(app: Awaited<ReturnType<typeof openWorkbench>>): Promise<void> {
@@ -77,6 +83,79 @@ describe("messages sent while their thread is being made", () => {
     await make();
     expect(app.sent("threads.send")).toMatchObject([{ threadId: "t9", text: "one" }]);
     expect(app.workbench.state().thread?.thread.id).toBe("t2");
+  });
+
+  it("leave the owner in a thread opened while the provider was still checked", async () => {
+    const checked = heldAnswer<object>();
+    const app = await openWorkbench({
+      shell: {
+        threads: [threadNamed("t1"), threadNamed("t2")],
+        providers: [{ ...CLAUDE, status: null }],
+      },
+      answer: (method) => {
+        if (method === "providers.probe") return checked.promise;
+        return method === "threads.create" ? threadNamed("t9") : undefined;
+      },
+    });
+    await app.type("one");
+    await enter(app);
+    await app.workbench.actions.openThread("t2");
+    await app.type("stop the deploy");
+    checked.give(CLAUDE);
+    await app.settle();
+    expect(app.workbench.state().thread?.thread.id).toBe("t2");
+    expect(app.toastText()).toBe("Started t9. Ctrl+O lists the threads.");
+    await enter(app);
+    expect(app.sent("threads.send").map(({ threadId, text }) => [threadId, text])).toEqual([
+      ["t9", "one"],
+      ["t2", "stop the deploy"],
+    ]);
+  });
+});
+
+describe("messages sent while the dialog makes a thread next to the open one", () => {
+  async function askForThread() {
+    const { app, make, refuse } = await openHome();
+    await app.workbench.actions.openThread("t1");
+    await app.press("n", { ctrl: true });
+    await enter(app);
+    return { app, make, refuse };
+  }
+
+  it("go to the new thread", async () => {
+    const { app, make } = await askForThread();
+    expect(app.toastText()).toBe("Starting a thread…");
+    await app.type("drop the old table");
+    await enter(app);
+    expect(app.sent("threads.send")).toEqual([]);
+    await make();
+    expect(app.sent("threads.send")).toMatchObject([
+      { threadId: "t9", text: "drop the old table" },
+    ]);
+    expect(app.workbench.state().thread?.thread.id).toBe("t9");
+    await app.type("and vacuum");
+    await enter(app);
+    expect(app.sent("threads.send")).toMatchObject([{}, { threadId: "t9", text: "and vacuum" }]);
+  });
+
+  it.each(["t2", "t1"])("go to %s when the owner has chosen that since", async (threadId) => {
+    const { app, make } = await askForThread();
+    await app.workbench.actions.openThread(threadId);
+    await app.type("go on");
+    await enter(app);
+    expect(app.sent("threads.send")).toMatchObject([{ threadId, text: "go on" }]);
+    await make();
+    expect(app.workbench.state().thread?.thread.id).toBe(threadId);
+  });
+
+  it("are back in the prompt when it cannot be made, and go to the open thread then", async () => {
+    const { app, refuse } = await askForThread();
+    await app.type("go on");
+    await enter(app);
+    await refuse();
+    expect(app.workbench.state().draft.text).toBe("go on");
+    await enter(app);
+    expect(app.sent("threads.send")).toMatchObject([{ threadId: "t1", text: "go on" }]);
   });
 });
 
