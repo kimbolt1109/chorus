@@ -21,6 +21,11 @@ export interface ClaudePluginServer {
   version: string;
 }
 
+interface KnownServers {
+  until: number;
+  servers: Promise<ClaudePluginServer[] | null>;
+}
+
 /** Runs `claude plugin list --json` in a folder; null when it fails. */
 export type ListPlugins = (folder: string) => Promise<string | null>;
 
@@ -30,11 +35,8 @@ export type ListPlugins = (folder: string) => Promise<string | null>;
  * The answer is kept while the plugin settings stay the same, since asking takes a second or two.
  */
 export class ClaudePluginServers {
-  private known: {
-    key: string;
-    until: number;
-    servers: Promise<ClaudePluginServer[] | null>;
-  } | null = null;
+  /** By the switches they were asked for: projects may choose other plugins. */
+  private readonly known = new Map<string, KnownServers>();
 
   constructor(
     private readonly listPlugins: ListPlugins,
@@ -53,15 +55,18 @@ export class ClaudePluginServers {
       () => 0,
     );
     const key = JSON.stringify([files.configDir, changed, switches]);
-    if (this.known?.key !== key || this.known.until < this.now()) {
-      const servers = this.listPlugins(files.folder).then((text) =>
-        text === null ? null : readPluginList(text, files.configDir),
-      );
-      this.known = { key, until: this.now() + KEEP_MS, servers };
-    }
-    const servers = await this.known.servers;
-    if (servers === null) this.known = null;
+    const now = this.now();
+    for (const [old, { until }] of this.known) if (until < now) this.known.delete(old);
+    const known = this.known.get(key) ?? { until: now + KEEP_MS, servers: this.ask(files) };
+    this.known.set(key, known);
+    const servers = await known.servers;
+    if (servers === null) this.known.delete(key);
     return servers;
+  }
+
+  private async ask(files: ClaudeConfigFiles): Promise<ClaudePluginServer[] | null> {
+    const text = await this.listPlugins(files.folder).catch(() => null);
+    return text === null ? null : readPluginList(text, files.configDir);
   }
 }
 

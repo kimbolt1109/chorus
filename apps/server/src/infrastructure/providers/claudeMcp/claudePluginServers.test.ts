@@ -75,6 +75,30 @@ describe("ClaudePluginServers", () => {
     expect(list).toHaveBeenCalledTimes(2);
   });
 
+  it("asks once for each project's own choice of plugins, also when they take turns", async () => {
+    const list = vi.fn(async () => JSON.stringify([PLUGIN]));
+    const plugins = new ClaudePluginServers(list);
+    const one = files({ "tools@my.shop": true });
+    const two = files({ "tools@my.shop": true, "more@my.shop": true });
+
+    for (let turn = 0; turn < 3; turn += 1) {
+      expect(await plugins.read(one)).toHaveLength(1);
+      expect(await plugins.read(two)).toHaveLength(1);
+    }
+
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again when Claude Code could not even be started", async () => {
+    const list = vi.fn(async (): Promise<string | null> => "[]");
+    list.mockRejectedValueOnce(new Error("no such program"));
+    const plugins = new ClaudePluginServers(list);
+    const on = files({ "tools@my.shop": true });
+
+    expect(await plugins.read(on)).toBeNull();
+    expect(await plugins.read(on)).toEqual([]);
+  });
+
   it("asks again after a failure, and after an hour", async () => {
     let now = 0;
     const list = vi.fn(async (): Promise<string | null> => null);
