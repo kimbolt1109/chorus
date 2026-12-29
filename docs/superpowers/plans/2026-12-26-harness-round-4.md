@@ -134,9 +134,30 @@ owner's hooks while their allow rules still counted. No allow rule counts any mo
 it is left out, except the one Codex case under "Known limits". Merging L1 and S1 showed one more gap: a
 restore that broke off after it took a link away did not say where that link led.
 
+### Closing review
+
+Three fresh reviewers tried to break the merged result: one team run through all changes of wave 5
+together, what an agent, a phone or a project may do, and the whole app against the version before
+round 4. They found nothing of high severity, nine medium faults and nine low ones. Six of the medium ones
+are older than this round.
+
+- [x] F1 What a check left on a full disk is put back before anything is committed or any agent opens there; when
+      that stays impossible the task stops with the reason, and a retry goes on from its branch.
+- [x] F2 A council over the OpenAI address knows which device asked, so a phone without write access gets
+      seats with all of the owner's hooks. "Always allow" says so where it lasts one session only.
+- [x] F3 Esc works in the terminal, a failed turn says why, Replay takes no council seat beside real tools,
+      settings reach every open window, a new scheduled task starts on a tool that works, and a worker's
+      changes can be seen after its folder is gone.
+- [x] Three low faults of this round: a late write no longer takes back the account the owner picked, and in
+      the web page the answers to an approval stay in reach and Send stays on its row.
+
+The other low findings are under Known limits. No further round was started: the review found nothing serious.
+Build and lint clean, 10,208 tests pass (core 1,372, server 6,150, web 1,896, terminal 790); the same five stay
+skipped.
+
 ## Measured at the end
 
-Both builds on the same quiet PC, one after the other, with the real Claude Code 2.1.358, an empty home, a
+Measured before the closing review (commit f59d82c2). Both builds on the same quiet PC, one after the other, with the real Claude Code 2.1.358, an empty home, a
 stand-in for the API and four stand-in MCP servers. Two runs each; they differed by at most 4 MB,
 but for one value of the old build (40 MB).
 
@@ -176,4 +197,18 @@ One run each. The server's processor time went from 172 to 250 ms for the shorte
 - Archiving a chat ends its agents without a word when one of them waits for an answer after its turn.
 - With `APP_HOST` on an address of its own, team agents get no team tools.
 - The secret check goes by patterns, and Codex escalations without a reason get only a hint in the title.
+- Saved allow rules do not count in a Claude Code account without personal hooks while its owner has a hook that can
+  stop a tool. Such an account asks again in every session, and now says so.
+- With `disableAllHooks` set, a listed `PreToolUse` hook is still taken for a guard, so Claude workers ask for
+  each command.
+- When Codex does not answer which hooks there are, a reviewer starts without the owner's hooks while the
+  exec rules count; only the log says so.
+- On a full disk, skip, retry and assign give the wrong reason for a task whose agent waits for its
+  provider, and a run may say that settings were left in its integration folder when nobody left any.
+- After a restart, a message that was still queued reads as interrupted, an open approval as denied, and the
+  Agents panel counts stopped workers as working.
+- In a chat whose folder is gone, the Diff panel lists no commits, and going back to before a turn is offered
+  although it cannot work.
+- In the terminal, Esc acts after about half a second, and the Settings section does not follow a change
+  made elsewhere while it is open.
 - Several files are far over the 400-line guide, `workbench.ts` with about 1,800 lines most of all.
