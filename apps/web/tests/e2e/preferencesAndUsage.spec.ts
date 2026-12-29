@@ -113,6 +113,10 @@ test("finds text in a thread and reclaims space from maintenance", async ({ page
   await expect(notices.getByText("Dry run complete")).toBeVisible();
 
   await page.getByRole("button", { name: "Reclaim space" }).click();
+  const confirm = page.getByRole("dialog", { name: "Reclaim space" });
+  await expect(confirm).toContainText("This cannot be undone.");
+  await expect(notices.getByText("Space reclaimed")).toHaveCount(0);
+  await confirm.getByRole("button", { name: "Delete and reclaim" }).click();
   await expect(notices.getByText("Space reclaimed")).toBeVisible();
 });
 
