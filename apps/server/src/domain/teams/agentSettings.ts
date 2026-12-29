@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, readdir, readFile, readlink, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { TeamRun, TeamTask } from "@chorus/core";
@@ -38,7 +38,7 @@ const SETTINGS_PATHS = [
 const ENV_FILE = ".env";
 /** The digest of a file that is not there. */
 const DELETED = "deleted";
-/** A settings folder that is a link to one with more files than this counts as changed. */
+/** A settings folder that is a link to one with more files and links than this counts as changed. */
 const MAX_LINKED_FILES = 1_000;
 
 /** What a CLI writes there while it works and does not load as settings. */
@@ -125,43 +125,43 @@ export async function settingsTouchedSince(
 async function digestOf(cwd: string, file: string): Promise<string> {
   const path = join(cwd, file);
   try {
-    if ((await lstat(path)).isSymbolicLink()) return await digestOfLink(cwd, file);
-    return digest(await readFile(path));
-  } catch (error) {
-    return isGone(error) ? DELETED : randomUUID();
+    const entry = await lstat(path).catch(nullWhenGone);
+    if (entry === null) return DELETED;
+    return entry.isSymbolicLink() ? await digestOfLink(cwd, file) : digest(await readFile(path));
+  } catch {
+    return randomUUID();
   }
 }
 
-/**
- * Of what the link leads to as well: whoever writes through it changes the settings. Links in there
- * are not followed any further.
- */
+/** Of what the link leads to as well: whoever writes through it changes the settings. */
 async function digestOfLink(cwd: string, file: string): Promise<string> {
-  const path = join(cwd, file);
-  const parts = [`link to ${await readlink(path)}`];
-  const target = await stat(path).catch((error: unknown) => {
-    if (isGone(error)) return null;
-    throw error;
-  });
-  if (target?.isFile() === true) parts.push(digest(await readFile(path)));
-  if (target?.isDirectory() === true) {
-    for await (const inner of filesBehind(cwd, file)) {
-      if (parts.length > MAX_LINKED_FILES) return randomUUID();
-      parts.push(inner);
-    }
+  const parts: string[] = [];
+  for await (const part of contentOf(cwd, file, new Set())) {
+    if (parts.length > MAX_LINKED_FILES) return randomUUID();
+    parts.push(part);
   }
   return digest(parts.join("\n"));
 }
 
-/** Each file in `folder` and below, with what is in it. */
-async function* filesBehind(cwd: string, folder: string): AsyncGenerator<string> {
-  const entries = await readdir(join(cwd, folder), { withFileTypes: true });
-  for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-    const file = `${folder}/${entry.name}`;
-    if (WORKING_FILE.test(file)) continue;
-    if (entry.isDirectory()) yield* filesBehind(cwd, file);
-    else if (entry.isSymbolicLink()) yield `${file} link to ${await readlink(join(cwd, file))}`;
-    else yield `${file} ${digest(await readFile(join(cwd, file)))}`;
+/**
+ * What is in `file`, or in each file of the folder it is, links followed. A folder that several of
+ * them lead to is read once, so one that leads back to where it lies has an end.
+ */
+async function* contentOf(cwd: string, file: string, read: Set<string>): AsyncGenerator<string> {
+  const path = join(cwd, file);
+  if ((await lstat(path)).isSymbolicLink()) yield `${file} link to ${await readlink(path)}`;
+  const target = await stat(path).catch(nullWhenGone);
+  if (target === null) return;
+  if (target.isFile()) {
+    yield `${file} ${digest(await readFile(path))}`;
+    return;
+  }
+  const folder = await realpath(path);
+  if (read.has(folder)) return;
+  read.add(folder);
+  for (const name of (await readdir(path)).sort()) {
+    const inner = `${file}/${name}`;
+    if (!WORKING_FILE.test(inner)) yield* contentOf(cwd, inner, read);
   }
 }
 
@@ -169,9 +169,10 @@ function digest(content: string | Buffer): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
-function isGone(error: unknown): boolean {
+function nullWhenGone(error: unknown): null {
   const { code } = error as NodeJS.ErrnoException;
-  return code === "ENOENT" || code === "ENOTDIR";
+  if (code === "ENOENT" || code === "ENOTDIR") return null;
+  throw error;
 }
 
 /** Whether an agent this run can open, for `task` or for another, loads the project .env. */
