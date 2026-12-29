@@ -6,6 +6,7 @@
   type GitStatus,
   type RpcParams,
   type RpcResult,
+  type Thread,
 } from "@chorus/core";
 
 import type { DiffOptions, WorkspaceGit } from "@/domain/git/workspaceGit.js";
@@ -21,14 +22,14 @@ const COMMIT_SHA = /^[0-9a-f]{4,64}$/i;
 
 export interface ThreadGitActionsDeps {
   store: StoreReader;
-  projects: ProjectServicePort;
+  projects: Pick<ProjectServicePort, "resolveCwd">;
   git: WorkspaceGit;
 }
 
 /** Git status, diff, commit, push, PR, and branch operations scoped to a project or thread. */
 export class ThreadGitActions {
   private readonly store: StoreReader;
-  private readonly projects: ProjectServicePort;
+  private readonly projects: ThreadGitActionsDeps["projects"];
   private readonly git: WorkspaceGit;
 
   constructor(deps: ThreadGitActionsDeps) {
@@ -46,18 +47,22 @@ export class ThreadGitActions {
     const thread = this.store.getThread(params.threadId);
     if (thread === null) throw new NotFoundError("Thread", params.threadId);
 
-    const cwd = this.projects.resolveCwd(thread.projectId, thread.id);
-    if (!(await this.git.isRepository(cwd))) {
+    const folder = this.projects.resolveCwd(thread.projectId, thread.id);
+    const isThere = await this.git.isRepository(folder);
+    if (!isThere && (thread.worktree === null || params.scope === "uncommitted")) {
       return { baseRef: null, files: [] };
     }
 
+    const cwd = isThere ? folder : this.projects.resolveCwd(thread.projectId);
     const options: DiffOptions = params.hideWhitespace === true ? { hideWhitespace: true } : {};
+    if (params.scope === "commit") return this.diffCommit(cwd, commitShaOf(params), options);
+    const now = isThere ? "worktree" : await this.lastCommitOf(thread, cwd);
     const runs = listAllRunsAscending(this.store, thread.id);
 
     switch (params.scope) {
       case "uncommitted": {
         const head = (await this.git.headCommit(cwd)) ?? EMPTY_TREE;
-        return this.git.diff(cwd, head, "worktree", options);
+        return this.git.diff(cwd, head, now, options);
       }
       case "changes": {
         const base =
@@ -65,10 +70,8 @@ export class ThreadGitActions {
           (await this.git.baseBranchRef(cwd)) ??
           (await this.git.headCommit(cwd));
         if (base === null || base === "") return { baseRef: null, files: [] };
-        return this.git.diff(cwd, base, "worktree", options);
+        return this.git.diff(cwd, base, now, options);
       }
-      case "commit":
-        return this.diffCommit(cwd, commitShaOf(params), options);
       case "run": {
         const index =
           params.runId !== undefined
@@ -80,10 +83,11 @@ export class ThreadGitActions {
         }
         const targetRun = runs[index];
         if (targetRun === undefined || targetRun.checkpointRef === null) {
-          return { baseRef: null, files: [] };
+          if (isThere) return { baseRef: null, files: [] };
+          throw new ConflictError("Uriel has no copy of the files from before this turn any more.");
         }
         const nextCheckpoint = runs.slice(index + 1).find((run) => run.checkpointRef !== null);
-        const to = nextCheckpoint?.checkpointRef ?? "worktree";
+        const to = nextCheckpoint?.checkpointRef ?? now;
         return this.git.diff(cwd, targetRun.checkpointRef, to, options);
       }
       case "thread": {
@@ -97,7 +101,7 @@ export class ThreadGitActions {
         if (from === null) {
           return { baseRef: null, files: [] };
         }
-        return this.git.diff(cwd, from, "worktree", options);
+        return this.git.diff(cwd, from, now, options);
       }
     }
   }
@@ -174,6 +178,24 @@ export class ThreadGitActions {
   async gitBranches(params: RpcParams<"git.branches">): Promise<RpcResult<"git.branches">> {
     const cwd = this.projects.resolveCwd(params.projectId);
     return this.git.branches(cwd);
+  }
+
+  /**
+   * The last commit of a thread whose folder is gone: its branch or, when that was deleted after a
+   * merge, the commit its team run merged.
+   */
+  private async lastCommitOf({ worktree, team }: Thread, projectPath: string): Promise<string> {
+    const branch = worktree?.branch ?? "";
+    const merged = this.store
+      .listTeamTasks(team?.runId ?? "")
+      .find((task) => task.id === team?.taskId && task.branch === branch)?.reviewedCommit;
+    for (const commit of [branch, merged ?? ""]) {
+      const base = await this.git.mergeBase(projectPath, worktree?.baseRef ?? "", commit);
+      if (base !== null) return commit;
+    }
+    throw new ConflictError(
+      `The folder of this thread was removed and its branch ${branch} is gone, so its changes can't be shown.`,
+    );
   }
 
   /** A root commit has no parent, so its whole tree is compared against the empty tree. */

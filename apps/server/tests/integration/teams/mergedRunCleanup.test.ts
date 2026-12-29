@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanUpMergedRun } from "@/domain/teams/mergedRunCleanup.js";
 import { keepLeftFiles } from "@/domain/teams/taskFolders.js";
+import { ThreadGitActions } from "@/domain/threads/threadGitActions.js";
 import { aProject, aRun, aTeamRun, aTeamTask, aThread } from "@tests/support/entities.js";
 import {
   createRepo,
@@ -196,6 +197,21 @@ describe("finishing a run", () => {
     left.write(".uriel-removed", "");
 
     await h.service.finish({ runId: id, action });
+
+    const { store } = h.rig;
+    const pathOf = (threadId: string): string => store.getThread(threadId)?.worktree?.path ?? "";
+    const actions = new ThreadGitActions({
+      store,
+      git: h.git,
+      projects: { resolveCwd: (_, threadId) => (threadId ? pathOf(threadId) : h.repo.dir) },
+    });
+    const workers = h.createdThreads.filter(({ team }) => team?.role === "worker");
+    expect(workers).toHaveLength(2);
+    for (const { id: threadId } of workers) {
+      expect(existsSync(pathOf(threadId))).toBe(false);
+      const { files } = await actions.gitDiff({ threadId, scope: "thread" });
+      expect(files.map(({ path }) => path)).toEqual(["alpha.txt"]);
+    }
 
     const after = branches(h.repo);
     if (action === "keep_branch") {

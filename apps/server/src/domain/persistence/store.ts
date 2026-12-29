@@ -35,7 +35,13 @@ import type {
   WorkflowRunFilter,
 } from "./storeQueries.js";
 
-export type StreamKey = "shell" | `thread:${string}` | `team:${string}` | "automation";
+export type StreamKey =
+  | "shell"
+  | `thread:${string}`
+  | `team:${string}`
+  | "automation"
+  /** Holds no events: a change is sent as a new snapshot. */
+  | "preferences";
 
 /** One row of the change feed. `payload` is the whole event object (e.g. a ThreadEvent). */
 export interface StoredEvent {

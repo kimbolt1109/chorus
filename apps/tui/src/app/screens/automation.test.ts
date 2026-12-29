@@ -1,6 +1,7 @@
+import { RpcMethods, type ProviderEntry } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
-import { openWorkbench } from "@/app/workbench.fixtures.js";
+import { CLAUDE, openWorkbench } from "@/app/workbench.fixtures.js";
 import { createAutomationStore } from "./automationStore.js";
 import { createCouncilsScreen } from "./councils.js";
 import { createLayersScreen } from "./layers.js";
@@ -83,6 +84,41 @@ describe("scheduled tasks and workflows", () => {
     app.event("automation", { type: "schedule.removed", taskId: "one" });
     expect(app.screen()).not.toContain("Brief one");
     expect(app.screen()).toContain("Brief two");
+  });
+});
+
+describe("a schedule made in the terminal", () => {
+  const tool = (id: string, change: Partial<ProviderEntry["status"] & object>, modes: string[]) =>
+    ({
+      ...CLAUDE,
+      profile: { ...CLAUDE.profile, id, label: id },
+      capabilities: { ...CLAUDE.capabilities, permissionModes: modes },
+      status: { ...CLAUDE.status, profileId: id, ...change },
+    }) as ProviderEntry;
+
+  async function created(...providers: ProviderEntry[]) {
+    const app = await openWorkbench({ shell: { providers } });
+    await app.type("/schedules");
+    await app.press("return");
+    app.push("automation", automation({}));
+    await app.type("n");
+    await app.type("Nightly");
+    for (let field = 0; field < 3; field += 1) await app.press("return");
+    const [params] = app.sent("schedules.save");
+    return RpcMethods["schedules.save"].params.parse(params).task;
+  }
+
+  it("names a tool that can work, with a model of its own", async () => {
+    const signedOut = tool("codex", { signedIn: "no" }, ["plan", "ask"]);
+    expect(await created(signedOut, CLAUDE)).toMatchObject({
+      name: "Nightly",
+      modelRef: { profileId: "claude", model: "opus-5" },
+      mode: "ask",
+    });
+  });
+
+  it("runs in a mode the tool has", async () => {
+    expect((await created(tool("opencode", {}, ["auto", "plan"]))).mode).toBe("plan");
   });
 });
 

@@ -250,6 +250,38 @@ describe("renderTranscript", () => {
     expect(text).toContain("4s");
     expect(text).toContain("older turns are loaded");
   });
+
+  it("says why a turn failed, and when its limit resets", () => {
+    const resetsAt = "2026-12-21T18:00:00.000Z";
+    const failure = {
+      class: "usage_limit" as const,
+      message: "You've hit your session limit · resets 11pm",
+      retryable: true,
+      resetsAt,
+    };
+    const failed = { ...snapshot, runs: [{ ...run, status: "failed" as const, failure }] };
+    const rows = plain(renderTranscript(failed, options({ width: 100 })));
+    const summary = rows.findIndex((row) => row.includes("✗ failed"));
+
+    expect(rows.slice(summary + 1)).toEqual([
+      "  You've hit your session limit · resets 11pm",
+      `  resets ${new Date(resetsAt).toLocaleString()}`,
+    ]);
+  });
+
+  it("does not repeat a reason that an error item of the turn already gives", () => {
+    const failure = { class: "provider_error" as const, message: "It crashed.", retryable: false };
+    const failed: ThreadSnapshot = {
+      ...snapshot,
+      runs: [{ ...run, status: "failed", failure }],
+      items: [
+        { runId: "r1", item: { id: "e1", type: "error", status: "failed", failure } },
+        ...snapshot.items,
+      ],
+    };
+    const text = plain(renderTranscript(failed, options({ width: 100 }))).join("\n");
+    expect(text.split("It crashed.")).toHaveLength(2);
+  });
 });
 
 describe("colour off", () => {

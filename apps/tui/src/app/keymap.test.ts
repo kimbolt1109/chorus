@@ -1,6 +1,9 @@
+import { emitKeypressEvents } from "node:readline";
+import { PassThrough } from "node:stream";
+
 import { describe, expect, it } from "vitest";
 
-import { nextFocus, resolveKey, type KeyContext } from "./keymap.js";
+import { nextFocus, resolveKey, type KeyContext, type KeyStroke } from "./keymap.js";
 
 function context(overrides: Partial<KeyContext> = {}): KeyContext {
   return {
@@ -13,6 +16,48 @@ function context(overrides: Partial<KeyContext> = {}): KeyContext {
     ...overrides,
   };
 }
+
+/** The key press Node reports when the terminal sends these bytes. */
+function pressOf(bytes: string): Promise<KeyStroke> {
+  const input = new PassThrough();
+  emitKeypressEvents(input);
+  const press = new Promise<KeyStroke>((resolve) => {
+    input.once("keypress", (_text: string | undefined, key: KeyStroke) => resolve(key));
+  });
+  input.write(bytes);
+  return press;
+}
+
+describe("the Esc key as a terminal sends it", () => {
+  it("does what the screen says it does", async () => {
+    const escape = await pressOf("\x1b");
+    const command = (overrides: Partial<KeyContext>) => resolveKey(escape, context(overrides));
+
+    expect(command({ dockKind: "approval" })).toEqual({ kind: "dock", action: "decline" });
+    expect(command({ dockKind: "question" })).toEqual({ kind: "dock", action: "skip" });
+    expect(command({ screen: true })).toEqual({ kind: "closeScreen" });
+    expect(command({ focus: "transcript" })).toEqual({ kind: "focus", delta: 1 });
+    expect(command({ busy: true })).toEqual({ kind: "interrupt" });
+    expect(command({})).toEqual({ kind: "edit", op: "clear" });
+    expect(command({ modal: { kind: "help", offset: 0 } })).toEqual({
+      kind: "modal",
+      action: "cancel",
+    });
+  });
+
+  it("denies a waiting approval, and does not stop the turn, while a message is being written", async () => {
+    const writing = context({ dockKind: "approval", typing: true, busy: true });
+    expect(resolveKey(await pressOf("\x1b"), writing)).toEqual({
+      kind: "dock",
+      action: "decline",
+    });
+  });
+
+  it("is not a letter pressed with Alt", async () => {
+    const dock = context({ dockKind: "approval" });
+    expect(resolveKey(await pressOf("\x1by"), dock)).toEqual({ kind: "ignore" });
+  });
+});
 
 describe("keymap", () => {
   it("opens help on ? when the composer is empty, but types it into a draft", () => {

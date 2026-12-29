@@ -54,7 +54,17 @@ async function mountConfirmed(confirmed: Preferences = DEFAULT_PREFERENCES) {
     act(async () => {
       fixture.socket().receive({ t: "err", id: request.id, error: { code: "INTERNAL", message } });
     });
-  return { ...fixture, updates, confirm, reject };
+  const topic = fixture.frames.find(
+    (frame) => frame.t === "sub" && frame.topic.kind === "preferences",
+  );
+  /** What the server sends to every window when the settings change. */
+  const stream = (data: Preferences) =>
+    act(async () => {
+      const sub = topic?.t === "sub" ? topic.id : -1;
+      fixture.socket().receive({ t: "snap", sub, seq: 0, data });
+      fixture.socket().receive({ t: "sync", sub, seq: 0 });
+    });
+  return { ...fixture, updates, confirm, reject, stream };
 }
 
 beforeEach(() => {
@@ -248,5 +258,60 @@ describe("PreferencesProvider.updatePreferences", () => {
     await waitFor(() => expect(current().ready).toBe(true));
     expect(current().preferences.sendKey).toBe("enter");
     expect(current().preferences.panelMotionMs).toBe(75);
+  });
+});
+
+describe("settings changed in another window", () => {
+  const unbound = { ...DEFAULT_PREFERENCES, keybindings: { "usage.open": null } };
+
+  it("show here at once, theme and all", async () => {
+    const rig = await mountConfirmed();
+    await rig.stream({ ...DEFAULT_PREFERENCES, terminalJoin: true, colorblindDiff: true });
+    expect(current().preferences.terminalJoin).toBe(true);
+    expect(document.documentElement.dataset.colorblindDiff).toBe("true");
+  });
+
+  it("are shown when a change made here meanwhile was refused", async () => {
+    const rig = await mountConfirmed();
+    let saving: Promise<unknown> | undefined;
+    act(() => {
+      saving = current()
+        .updatePreferences({ sendKey: "mod-enter" })
+        .catch(() => undefined);
+    });
+    await waitFor(() => expect(rig.updates()).toHaveLength(1));
+    await rig.stream(unbound);
+    expect(current().preferences.sendKey).toBe("mod-enter");
+
+    await rig.reject(rig.updates()[0] as Request, "disk is full");
+    await saving;
+    expect(current().preferences).toEqual(unbound);
+  });
+
+  it("stay when the answer to an older change made here comes after them", async () => {
+    const rig = await mountConfirmed();
+    act(() => {
+      void current().updatePreferences({ sendKey: "mod-enter" });
+    });
+    await waitFor(() => expect(rig.updates()).toHaveLength(1));
+    const mine = { ...DEFAULT_PREFERENCES, sendKey: "mod-enter" as const };
+    await rig.stream(mine);
+    await rig.stream({ ...unbound, sendKey: "mod-enter" });
+
+    await rig.confirm(rig.updates()[0] as Request, mine);
+    expect(current().preferences).toEqual({ ...unbound, sendKey: "mod-enter" });
+  });
+
+  it("are not undone by settings that were asked for before them", async () => {
+    const rig = await mountConfirmed();
+    act(() => void current().reload());
+    const asked = await waitFor(() => {
+      const request = requests(rig.frames, "preferences.get")[1];
+      if (request === undefined) throw new Error("preferences.get was not sent again");
+      return request;
+    });
+    await rig.stream(unbound);
+    await rig.confirm(asked, DEFAULT_PREFERENCES);
+    expect(current().preferences).toEqual(unbound);
   });
 });

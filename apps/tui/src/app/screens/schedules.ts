@@ -1,4 +1,11 @@
-import type { AutomationSnapshot, ScheduleDelivery, ScheduledTask } from "@chorus/core";
+import {
+  PERMISSION_MODE_ORDER,
+  type AutomationSnapshot,
+  type ScheduleDelivery,
+  type ScheduledTask,
+} from "@chorus/core";
+
+import { chooseDefaultProvider } from "@/app/launch.js";
 
 import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
@@ -139,24 +146,26 @@ export function createSchedulesScreen(host: ScreenHost, store: AutomationStore):
         key: "n",
         label: "New schedule",
         async run(screenHost) {
-          const projectId = screenHost.state().shell.projects[0]?.id ?? "";
-          if (projectId === "") {
+          const { shell, preferredProfileId } = screenHost.state();
+          const [project] = shell.projects;
+          if (project === undefined) {
             screenHost.toast("danger", "Add a project first.");
             return;
           }
-          const model = screenHost
-            .state()
-            .shell.providers.flatMap((entry) =>
-              (entry.status?.models ?? []).map((info) => ({ entry, info })),
-            )
-            .find(({ entry }) => entry.profile.enabled);
-          if (model === undefined) {
+          const entry = chooseDefaultProvider(shell.providers, preferredProfileId, null);
+          const model = entry?.status?.models[0]?.id;
+          if (entry === undefined || model === undefined) {
             screenHost.toast("danger", "No provider reports a model yet.");
             return;
           }
+          const profileId = entry.profile.id;
+          const modes = entry.capabilities.permissionModes;
+          const mode = modes.includes("ask")
+            ? "ask"
+            : (PERMISSION_MODE_ORDER.find((candidate) => modes.includes(candidate)) ?? "ask");
           dialogs.ask({
             title: "New scheduled task",
-            command: `create:${projectId}:${model.entry.profile.id}:${model.info.id}`,
+            command: `create:${project.id}:${profileId}:${model}`,
             about: "new",
             fields: [
               { key: "name", label: "Name", kind: "text", hint: "what this schedule is for" },
@@ -175,11 +184,11 @@ export function createSchedulesScreen(host: ScreenHost, store: AutomationStore):
               await screenHost.client.request("schedules.save", {
                 task: {
                   name: values.name?.trim() || "Scheduled task",
-                  projectId,
+                  projectId: project.id,
                   prompt:
                     values.prompt?.trim() || "Check the project and report anything that needs me.",
-                  modelRef: { model: model.info.id },
-                  mode: "ask",
+                  modelRef: { profileId, model },
+                  mode,
                   schedule: scheduleFor(values.when ?? "daily 09:00"),
                   destination: "new_thread",
                   enabled: true,

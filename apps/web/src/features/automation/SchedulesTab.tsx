@@ -1,4 +1,4 @@
-import type { Project, ProviderEntry, ScheduleDelivery, ScheduledTask } from "@chorus/core";
+import type { Project, ProviderEntry, ScheduleDelivery, ScheduledTask, Thread } from "@chorus/core";
 import { useEffect, useState } from "react";
 
 import { Link } from "@/features/routing/Link";
@@ -7,12 +7,14 @@ import { Button } from "@/ui/controls/Button";
 import { Switch } from "@/ui/controls/Switch";
 import { Badge } from "@/ui/display/Badge";
 import { EmptyState } from "@/ui/display/EmptyState";
+import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
 import { ConfirmActionDialog } from "./ConfirmActionDialog";
 import {
   deliveryStatusTone,
   destinationLabel,
+  lastRunFailure,
   scheduleSummary,
   whenLabel,
 } from "./automationModel";
@@ -23,6 +25,7 @@ type Notify = ReturnType<typeof useToast>;
 export function SchedulesTab({
   schedules,
   deliveries,
+  threads,
   projects,
   providers,
   client,
@@ -30,6 +33,7 @@ export function SchedulesTab({
 }: {
   schedules: readonly ScheduledTask[];
   deliveries: readonly ScheduleDelivery[];
+  threads: readonly Thread[];
   projects: readonly Project[];
   providers: readonly ProviderEntry[];
   client: RpcClient;
@@ -115,6 +119,7 @@ export function SchedulesTab({
           {schedules.map((task) => {
             const project = projects.find((entry) => entry.id === task.projectId);
             const isExpanded = expanded === task.id;
+            const failure = lastRunFailure(task.id, deliveries, threads);
             return (
               <article className="automation-card" key={task.id}>
                 <div className="automation-card__head">
@@ -135,6 +140,15 @@ export function SchedulesTab({
                   Last run {task.lastRunAt === null ? "never" : whenLabel(task.lastRunAt)} · Next{" "}
                   {whenLabel(task.nextRunAt)}
                 </p>
+                {failure !== null && (
+                  <div className="notice notice--danger">
+                    <Icon name="alert-triangle" />
+                    <p>Last run failed: {failure.message}</p>
+                    {failure.threadId !== null && (
+                      <Link href={`/t/${encodeURIComponent(failure.threadId)}`}>Open thread</Link>
+                    )}
+                  </div>
+                )}
                 <div className="automation-card__actions">
                   <Switch
                     id={`schedule-${task.id}-enabled`}

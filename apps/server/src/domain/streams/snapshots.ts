@@ -1,12 +1,15 @@
-import type {
-  AutomationSnapshot,
-  ProviderEntry,
-  RequestState,
-  ScheduleDelivery,
-  ShellSnapshot,
-  TeamSnapshot,
-  ThreadItem,
-  ThreadSnapshot,
+import {
+  DEFAULT_PREFERENCES,
+  PreferencesSchema,
+  type AutomationSnapshot,
+  type Preferences,
+  type ProviderEntry,
+  type RequestState,
+  type ScheduleDelivery,
+  type ShellSnapshot,
+  type TeamSnapshot,
+  type ThreadItem,
+  type ThreadSnapshot,
 } from "@chorus/core";
 
 import type { StoreReader, StreamKey } from "@/domain/persistence/store.js";
@@ -34,7 +37,7 @@ export interface SnapshotOptions {
 export interface StreamSnapshot {
   /** The stream's head seq when the snapshot was read; resume with events after it. */
   seq: number;
-  data: ShellSnapshot | ThreadSnapshot | TeamSnapshot | AutomationSnapshot;
+  data: ShellSnapshot | ThreadSnapshot | TeamSnapshot | AutomationSnapshot | Preferences;
 }
 
 /** Null when the thread or team run behind the stream does not exist. */
@@ -50,6 +53,8 @@ export function readSnapshot(
       return { seq, data: readShell(store, options) };
     case "automation":
       return { seq, data: readAutomation(store) };
+    case "preferences":
+      return { seq, data: store.getValue("preferences", PreferencesSchema) ?? DEFAULT_PREFERENCES };
     case "thread": {
       const data = readThread(store, key.id, options);
       return data === null ? null : { seq, data };
