@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   applyCouncilEvent,
   ConflictError,
+  COUNCIL_PAGE_SIZE,
   NotFoundError,
   ValidationError,
   type Council,
@@ -18,6 +19,7 @@ import type {
   CouncilEventSink,
   CouncilModelResolver,
   CouncilPage,
+  CouncilListRequest,
   CouncilPageRequest,
   CouncilRunOptions,
   CouncilRunResult,
@@ -83,6 +85,13 @@ export class InMemoryCouncilStore implements CouncilStore {
   listEvents(councilId: string): CouncilEvent[] {
     return [...(this.events.get(councilId) ?? [])];
   }
+}
+
+interface RoundLaunch extends Pick<CouncilRunOptions, "withoutWriteAccess"> {
+  startRound: number;
+  previousDecisionSummary: string | null;
+  externalSignal?: AbortSignal;
+  cleanupListener?: () => void;
 }
 
 interface ActiveExecution {
@@ -163,6 +172,7 @@ export class CouncilService implements CouncilServicePort {
     this.launchExecution(councilId, {
       startRound: 1,
       previousDecisionSummary: null,
+      withoutWriteAccess: options.withoutWriteAccess,
       externalSignal: options.signal,
       cleanupListener: unsubscribe,
     });
@@ -235,6 +245,7 @@ export class CouncilService implements CouncilServicePort {
     this.launchExecution(councilId, {
       startRound: nextRound,
       previousDecisionSummary,
+      withoutWriteAccess: options.withoutWriteAccess,
       externalSignal: options.signal,
       cleanupListener: unsubscribe,
     });
@@ -265,8 +276,14 @@ export class CouncilService implements CouncilServicePort {
     return this.store.getCouncil(councilId);
   }
 
-  list(page: CouncilPageRequest): CouncilPage {
-    return this.store.listCouncilSummaries(page);
+  list(request: CouncilListRequest): CouncilPage {
+    if (request.limit === undefined && request.cursor === undefined) {
+      return { councils: this.store.listCouncils(request.projectId), nextCursor: null };
+    }
+    return this.store.listCouncilSummaries({
+      ...request,
+      limit: request.limit ?? COUNCIL_PAGE_SIZE,
+    });
   }
 
   listEvents(councilId: string): CouncilEvent[] {
@@ -314,15 +331,7 @@ export class CouncilService implements CouncilServicePort {
     }
   }
 
-  private launchExecution(
-    councilId: string,
-    params: {
-      startRound: number;
-      previousDecisionSummary: string | null;
-      externalSignal?: AbortSignal;
-      cleanupListener?: () => void;
-    },
-  ): ActiveExecution {
+  private launchExecution(councilId: string, params: RoundLaunch): ActiveExecution {
     const controller = new AbortController();
     const usage: MutableTokenUsage = { inputTokens: 0, outputTokens: 0 };
     const exec: ActiveExecution = {
@@ -352,12 +361,7 @@ export class CouncilService implements CouncilServicePort {
     let settled = false;
     const runAsync = async (): Promise<CouncilRunResult> => {
       try {
-        return await this.executeLifecycle(
-          councilId,
-          exec,
-          params.startRound,
-          params.previousDecisionSummary,
-        );
+        return await this.executeLifecycle(councilId, exec, params);
       } finally {
         settled = true;
         if (onExternalAbort !== undefined && params.externalSignal !== undefined) {
@@ -381,8 +385,7 @@ export class CouncilService implements CouncilServicePort {
   private async executeLifecycle(
     councilId: string,
     exec: ActiveExecution,
-    startRound: number,
-    previousDecisionSummary: string | null,
+    { startRound, previousDecisionSummary, withoutWriteAccess }: RoundLaunch,
   ): Promise<CouncilRunResult> {
     const isCancelled = (): boolean => exec.cancelRequested || exec.controller.signal.aborted;
     try {
@@ -390,7 +393,7 @@ export class CouncilService implements CouncilServicePort {
       await executeCouncilFormat(
         {
           councilId,
-          turnRunner: recordingUsage(this.deps.turnRunner, (spent) => {
+          turnRunner: recordingUsage(this.turnRunnerFor(withoutWriteAccess === true), (spent) => {
             this.emit(councilId, {
               type: "council.usage.recorded",
               ...spent,
@@ -423,6 +426,15 @@ export class CouncilService implements CouncilServicePort {
       });
       return { council: this.requireCouncil(councilId), usage: toTokenUsage(exec.usage) };
     }
+  }
+
+  private turnRunnerFor(withoutWriteAccess: boolean): CouncilTurnRunner {
+    const { turnRunner } = this.deps;
+    if (!withoutWriteAccess) return turnRunner;
+    return {
+      canResume: (model) => turnRunner.canResume?.(model) === true,
+      runTurn: (request) => turnRunner.runTurn({ ...request, withoutWriteAccess }),
+    };
   }
 
   private finalizeCancelled(councilId: string, exec: ActiveExecution): CouncilRunResult {

@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   applyMigrations,
@@ -10,6 +10,7 @@ import {
 
 import { fileBackend, memoryBackend, type StoreBackend } from "@tests/support/backends.js";
 import { aProject, aRun, anAssistantItem, aThread } from "@tests/support/entities.js";
+import { onFullDisk } from "@tests/support/smallDisk.js";
 import { appErrorFrom } from "@tests/support/thrown.js";
 
 function withRawDatabase<T>(path: string, fn: (db: DatabaseSync) => T): T {
@@ -85,6 +86,44 @@ describe("file database", () => {
     const mode = withRawDatabase(backend.path, (db) => db.prepare("PRAGMA journal_mode").get());
     expect(mode).toEqual({ journal_mode: "wal" });
     backend.close(store);
+  });
+
+  describe("whose disk is full when it is opened", () => {
+    const indexes = () =>
+      withRawDatabase(backend.path, (db) =>
+        db.prepare("SELECT name FROM sqlite_master WHERE name LIKE '%_unfinished'").all(),
+      );
+
+    it("opens a database from before the indexes without them, and adds them once there is room", () => {
+      const first = backend.open();
+      const running = aRun({ status: "running" });
+      first.transaction((tx) => {
+        tx.putProject(aProject());
+        tx.putThread(aThread());
+        tx.putRun(running);
+      });
+      backend.close(first);
+      withRawDatabase(backend.path, (db) => {
+        db.exec("DROP INDEX runs_unfinished; DROP INDEX items_unfinished; VACUUM");
+      });
+      const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
+      const store = onFullDisk(() => backend.open());
+
+      const warnings = stderr.mock.calls.map(([line]) => String(line));
+      stderr.mockRestore();
+      expect(warnings).toEqual([expect.stringMatching(/"level":"warn".*disk is full/)]);
+      expect(store.listUnfinishedRuns()).toEqual([running]);
+      backend.close(store);
+      expect(indexes()).toEqual([]);
+
+      backend.close(backend.open());
+      expect(indexes()).toHaveLength(2);
+    });
+
+    it("does not open a new database, which would have no tables", () => {
+      expect(() => onFullDisk(() => backend.open())).toThrow(/full/);
+    });
   });
 
   it("refuses a database written by a newer build", () => {

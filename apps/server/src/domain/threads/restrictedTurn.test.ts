@@ -65,6 +65,15 @@ describe("what a device without write access may drive", () => {
     expect(instructionRefusal(lookup("full"), "thread-1")).toBe("drive an agent above ask mode");
   });
 
+  it("refuses to instruct a light thread, but not to stop one", () => {
+    const light = aThread({ mode: "ask", team: null, light: true });
+
+    expect(instructionRefusal({ ...lookup("ask"), getThread: () => light }, "thread-1")).toBe(
+      "drive a light thread, which runs without the owner's hooks",
+    );
+    expect(threadRefusal(light)).toBeNull();
+  });
+
   it("counts only an answer that allows more than this once as a standing one", () => {
     expect(isStandingGrant(answered("allow_always"))).toBe(true);
     expect(isStandingGrant(answered("allow_once"))).toBe(false);

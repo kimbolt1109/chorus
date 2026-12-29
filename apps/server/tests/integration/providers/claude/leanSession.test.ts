@@ -15,6 +15,8 @@ let home: string;
 let cwd: string;
 /** What a settings file held when the CLI would have started; it is deleted after that. */
 let settingsFile: string | undefined;
+/** The environment the CLI would have started with. */
+let startEnv: Record<string, string | undefined>;
 let logs: LogEntry[];
 
 beforeEach(() => {
@@ -47,6 +49,7 @@ async function argsFor(
     env: { USERPROFILE: home, HOME: home },
     spawn: (launch) => {
       args = launch.args;
+      startEnv = launch.env ?? {};
       const settings = args[args.indexOf("--settings") + 1] ?? "";
       if (existsSync(settings)) settingsFile = readFileSync(settings, "utf8");
       throw new Error("no process in this test");
@@ -63,18 +66,213 @@ const settingsOf = (args: string[]) => {
   return JSON.parse(settingsFile ?? args[at + 1] ?? "") as Record<string, object>;
 };
 
+/** The rules that count when no allow rule may; undefined while all of them do. */
+const policyOf = (args: string[]) => {
+  const at = args.indexOf("--managed-settings");
+  return at === -1 ? undefined : (JSON.parse(args[at + 1] ?? "") as Record<string, object>);
+};
+const policyWith = (rules: { ask?: string[]; deny?: string[] }) => ({
+  allowManagedPermissionRulesOnly: true,
+  permissions: { ask: [], deny: [], ...rules },
+});
+
 describe("a lean Claude session that keeps the user's settings", () => {
-  const SEAT = { lean: true, disableHooks: true, keepUserSettings: true };
+  const REVIEWER = { lean: true, disableHooks: true, keepUserSettings: true };
 
   // Their permission rules, and the backend "Use everywhere" writes, are in the settings.
   it("loads them, without the user's plugins, hooks and MCP servers", async () => {
-    const args = await argsFor(SEAT);
+    const args = await argsFor(REVIEWER);
 
     expect(args).not.toContain("--setting-sources");
     expect(args).toContain("--strict-mcp-config");
     expect(settingsOf(args)).toEqual({
       disableAllHooks: true,
       enabledPlugins: { "tools@shop": false },
+    });
+    expect(policyOf(args)).toBeUndefined();
+  });
+
+  describe("when a hook can stop a tool", () => {
+    const WORKER = { lean: true, keepUserSettings: true };
+    const SEAT = { ...WORKER, keepGuardHooks: true };
+    const GUARD = { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [] }] } };
+    const OTHER = { hooks: { Stop: [{ hooks: [] }] } };
+    const allow = ["Bash(git tag:*)"];
+    const inProject = (settings: object, file = "settings.json") => {
+      mkdirSync(join(cwd, ".claude"), { recursive: true });
+      writeFileSync(join(cwd, ".claude", file), JSON.stringify(settings));
+    };
+
+    const LIGHT = { ...WORKER, keepProjectServers: true };
+    /** Installs a plugin that brings such a hook. */
+    const installGuard = () => {
+      const installPath = join(home, "guard");
+      mkdirSync(join(installPath, "hooks"), { recursive: true });
+      writeFileSync(join(installPath, "hooks", "hooks.json"), JSON.stringify(GUARD));
+      const plugins = { "guard@shop": [{ scope: "user", installPath }] };
+      writeUserFile("plugins/installed_plugins.json", JSON.stringify({ version: 2, plugins }));
+      return { enabledPlugins: { "guard@shop": true, "tools@shop": true } };
+    };
+
+    describe.each([
+      ["a council seat", SEAT, {}],
+      ["a light thread", LIGHT, { disableClaudeAiConnectors: true }],
+    ])("%s", (_who, options, always) => {
+      it.each<[string, object, () => void]>([
+        ["the owner's settings", GUARD, () => undefined],
+        ["the project's settings", OTHER, () => inProject(GUARD)],
+        ["the project's local settings", OTHER, () => inProject(GUARD, "settings.local.json")],
+      ])("runs the hooks while %s name it", async (_where, own, prepare) => {
+        writeUserFile("settings.json", JSON.stringify({ ...own, permissions: { allow } }));
+        prepare();
+
+        const args = await argsFor(options);
+
+        expect(args).not.toContain("--setting-sources");
+        expect(settingsOf(args) ?? {}).toEqual(always);
+        expect(policyOf(args)).toBeUndefined();
+      });
+
+      it("keeps the plugin that brings it, and no other", async () => {
+        writeUserFile("settings.json", JSON.stringify({ ...installGuard(), ...OTHER }));
+
+        const args = await argsFor(options);
+
+        expect(settingsOf(args)).toEqual({ ...always, enabledPlugins: { "tools@shop": false } });
+        expect(policyOf(args)).toBeUndefined();
+      });
+    });
+
+    it("a council seat still runs no hooks that stop nothing", async () => {
+      writeUserFile("settings.json", JSON.stringify({ ...OTHER, permissions: { allow } }));
+
+      const args = await argsFor(SEAT);
+
+      expect(args).toContain("--strict-mcp-config");
+      expect(settingsOf(args)).toEqual({ disableAllHooks: true });
+    });
+
+    it.each([
+      ["a worker, which runs the project's hooks only", WORKER, {}],
+      ["a reviewer, which runs none", REVIEWER, { disableAllHooks: true }],
+    ])("counts every rule but the allow rules for %s", async (_who, options, hooks) => {
+      const rules = { ask: ["Bash(git push:*)"], deny: ["Read(/keys/**)", "Read(./.env)"] };
+      const env = { ANTHROPIC_BASE_URL: "https://backend.test", ANTHROPIC_AUTH_TOKEN: "secret-1" };
+      const own = { ...GUARD, permissions: { allow, ...rules }, env, claudeMdExcludes: ["x.md"] };
+      writeUserFile("settings.json", JSON.stringify(own));
+      inProject({ permissions: { allow, deny: ["Bash(git log:*)"] } });
+
+      const args = await argsFor(options);
+
+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("project,local");
+      const folder = join(home, ".claude").replaceAll("\\", "/");
+      const rooted = `//${folder.replace(/^([A-Z]):/i, (_all, drive: string) => drive.toLowerCase()).replace(/^\//, "")}`;
+      expect(settingsOf(args)).toEqual({
+        ...hooks,
+        claudeMdExcludes: ["x.md"],
+        permissions: { ask: rules.ask, deny: [`Read(${rooted}/keys/**)`, "Read(./.env)"] },
+      });
+      // The project's allow rules may let through what the owner's hook stops as well.
+      const deny = [`Read(${rooted}/keys/**)`, "Read(./.env)", "Bash(git log:*)"];
+      expect(policyOf(args)).toEqual(policyWith({ ask: rules.ask, deny }));
+      expect(startEnv).toMatchObject(env);
+      expect(args.join(" ") + (settingsFile ?? "")).not.toContain("secret-1");
+    });
+
+    // Another program may hold the file for a moment, and Claude Code reads it right after that.
+    it.each([
+      ["a council seat", ".claude.json", SEAT],
+      ["a council seat", ".claude/settings.json", SEAT],
+      ["a worker", ".claude.json", WORKER],
+      ["a worker", ".claude/settings.json", WORKER],
+    ])("%s runs the hooks while %s cannot be opened", async (_who, name, options) => {
+      writeUserFile("settings.json", JSON.stringify({ ...GUARD, permissions: { allow } }));
+      rmSync(join(home, name), { force: true });
+      mkdirSync(join(home, name));
+
+      expect(settingsOf(await argsFor(options)) ?? {}).not.toHaveProperty("disableAllHooks");
+    });
+
+    it("counts no allow rules for a reviewer while .claude.json cannot be opened", async () => {
+      writeUserFile("settings.json", JSON.stringify({ ...GUARD, permissions: { allow } }));
+      mkdirSync(join(home, ".claude.json"));
+
+      const args = await argsFor(REVIEWER);
+
+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("project,local");
+      expect(settingsOf(args)).toEqual({ permissions: {}, disableAllHooks: true });
+    });
+
+    it("counts no allow rules for a reviewer while the owner's settings cannot be opened", async () => {
+      rmSync(join(home, ".claude", "settings.json"));
+      mkdirSync(join(home, ".claude", "settings.json"));
+
+      const args = await argsFor(REVIEWER);
+
+      expect(args).not.toContain("--setting-sources");
+      expect(settingsOf(args)).toMatchObject({ disableAllHooks: true });
+      expect(policyOf(args)).toEqual(policyWith({}));
+    });
+
+    it.each([
+      ["a worker", WORKER, {}],
+      ["a reviewer", REVIEWER, { disableAllHooks: true }],
+    ])("counts no allow rules for %s without the owner's plugin", async (_who, options, hooks) => {
+      const own = { ...installGuard(), permissions: { allow } };
+      writeUserFile("settings.json", JSON.stringify(own));
+
+      const args = await argsFor(options);
+
+      const enabledPlugins = { "guard@shop": false, "tools@shop": false };
+      expect(settingsOf(args)).toEqual({ ...hooks, enabledPlugins, permissions: {} });
+      expect(policyOf(args)).toEqual(policyWith({}));
+    });
+
+    // Only the owner's other hooks are left out, and the one that limits the rules still runs.
+    it("counts the allow rules for a worker while only the project's hooks can", async () => {
+      writeUserFile("settings.json", JSON.stringify({ ...OTHER, permissions: { allow } }));
+      inProject(GUARD);
+
+      const args = await argsFor(WORKER);
+
+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("project,local");
+      expect(settingsOf(args)).toEqual({ permissions: { allow } });
+      expect(policyOf(args)).toBeUndefined();
+    });
+
+    it("counts no allow rules for a reviewer without the project's hook", async () => {
+      writeUserFile("settings.json", "{}");
+      inProject({ ...GUARD, permissions: { allow } });
+
+      expect(policyOf(await argsFor(REVIEWER))).toEqual(policyWith({}));
+    });
+
+    // Its reviewers run without hooks as well, and read the owner's file themselves.
+    it("counts no allow rules without hooks when lean team agents are off", async () => {
+      const permissions = { allow, deny: ["Bash(rm:*)"] };
+      writeUserFile("settings.json", JSON.stringify({ ...GUARD, permissions }));
+
+      const args = await argsFor({ disableHooks: true });
+
+      expect(args).not.toContain("--setting-sources");
+      expect(settingsOf(args)).toEqual({ disableAllHooks: true });
+      expect(policyOf(args)).toEqual(policyWith({ deny: ["Bash(rm:*)"] }));
+      expect(policyOf(await argsFor({}))).toBeUndefined();
+    });
+
+    it("counts no allow rules in a lean profile, which never runs the owner's hook", async () => {
+      const permissions = { allow, deny: ["Bash(git log:*)"] };
+      const policy = policyWith({ deny: ["Bash(git log:*)"] });
+      const start = (options: Partial<OpenSessionOptions>) => argsFor(options, { lean: true });
+      writeUserFile("settings.json", JSON.stringify(OTHER));
+      inProject({ ...GUARD, permissions });
+      expect(policyOf(await start(SEAT))).toBeUndefined();
+      expect(policyOf(await start(REVIEWER))).toEqual(policy);
+
+      writeUserFile("settings.json", JSON.stringify(GUARD));
+      for (const options of [{}, SEAT, WORKER]) {
+        expect(policyOf(await start(options))).toEqual(policy);
+      }
     });
   });
 
@@ -184,7 +382,7 @@ describe("a lean Claude session that keeps the user's settings", () => {
       inProject("settings.local.json", { enabledPlugins: { local: true, dropped: false } });
 
       expect(switches(await argsFor(LIGHT))).toEqual({ mine: false, dropped: false });
-      expect(switches(await argsFor(SEAT))).toEqual({
+      expect(switches(await argsFor(REVIEWER))).toEqual({
         mine: false,
         shared: false,
         local: false,
@@ -227,7 +425,7 @@ describe("a lean Claude session that keeps the user's settings", () => {
   });
 
   it("still leaves them out when the owner made the whole profile lean", async () => {
-    for (const options of [SEAT, { ...SEAT, keepProjectServers: true }]) {
+    for (const options of [REVIEWER, { ...REVIEWER, keepProjectServers: true }]) {
       const args = await argsFor(options, { lean: true });
 
       expect(args[args.indexOf("--setting-sources") + 1]).toBe("project,local");

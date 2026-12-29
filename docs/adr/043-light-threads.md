@@ -20,6 +20,17 @@ and that session resumes the conversation. Forks keep the choice, and a schedule
 for the threads it starts. A team's threads follow the team's rule. An approval given "for this
 session" ends with the old session.
 
+A paired device without write access can neither start a light thread nor send words into one,
+because the owner's hooks may be what stops an agent, and a light thread can run without them. It can
+stop one.
+
+**Hooks that can stop a tool stay (2026-12-29).** The owner's allow rules count in a light thread, so
+the hooks that may limit them have to run. As soon as the owner's settings, one of their plugins or
+the project's settings bring a `PreToolUse` hook, a light thread keeps all hooks, and the plugin that
+brings one with all its skills, so such an owner saves less. The same when a settings file cannot be
+opened. On Codex the rule is the same
+([ADR 032](032-memory-usage-prices-and-what-was-left.md)).
+
 A command or an agent that still runs in the background would end with the old session too. The
 switch waits for it: messages go to the old session until that work is done, and the notice after the
 switch says so. A change to or from full access does not wait, as before.
@@ -44,7 +55,7 @@ their plugins, skills and commands. New for light threads:
   name would bring it back.
 
 **Codex: everything goes, the project's too.** Its lean arguments turn off hooks, plugins, apps and all
-MCP servers, and Codex has no switch for only the owner's.
+MCP servers, and Codex has no switch for only the owner's. The hooks stay when one can stop a tool.
 
 **The provider says which of the two it does** (`lightThreads` in its capabilities). Without it, and in
 a profile that is lean for every session, the switch is not shown and the stored choice has no effect.
@@ -74,8 +85,8 @@ conversation went from full to light and back with its history and its native se
 
 ## Limits
 
-- Claude Code can only turn off all hooks at once. When the owner's settings name any, the project's
-  hooks do not run in a light thread either.
+- Claude Code can only turn off all hooks at once. When the owner's settings name any, and none can
+  stop a tool, the project's hooks do not run in a light thread either.
 - The owner's own agents (`~/.claude/agents`) and their `CLAUDE.md` are still loaded.
 - The servers of a plugin that the project switches on start with the session, not at their first call.
 - If Codex cannot say which servers are configured, the session starts in full and the log says so.

@@ -9,10 +9,11 @@ import {
 
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import { ClaudeMcpHandover } from "@/infrastructure/providers/claudeMcp/claudeMcpHandover.js";
+import { mergeEnv } from "@/infrastructure/providers/claudeMcp/claudeServerEnv.js";
 
 import { ClaudeConnection, readInitialization } from "./claudeConnection.js";
 import { claudeFailure } from "./claudeFailure.js";
-import { readKeptSettings } from "./claudeKeptSettings.js";
+import { readLaunchSettings } from "./claudeKeptSettings.js";
 import {
   CLAUDE_CAPABILITIES,
   claudeEnv,
@@ -177,16 +178,20 @@ export function createClaudeAdapter(
               sessionId: () => session?.nativeSessionId() ?? null,
             });
       cleanup = async () => mcp?.close();
-      const kept = keepsUserSettings(profile.lean, options)
-        ? await readKeptSettings(env, options.cwd, projectOnly)
-        : undefined;
+      const { kept, policy } = await readLaunchSettings(env, options, {
+        isLean: lean,
+        keepsUserSettings: keepsUserSettings(profile.lean, options),
+        isLight: projectOnly,
+      });
       if (projectOnly && kept?.servers === undefined) {
         deps.logger.warn(
           "the owner's Claude Code settings could not be read, so this light session gets only the MCP servers that Uriel hands it",
         );
       }
+      const ownEnv = kept?.standIn ? mergeEnv(process.platform, env, kept.standIn.env) : env;
       const launch = await prepareSessionArgs(options, lean, deps.dataDir, {
         kept,
+        policy,
         ownerServers: mcp?.entries,
       });
       cleanup = async () => {
@@ -201,7 +206,7 @@ export function createClaudeAdapter(
           command,
           args: launch.args,
           cwd: options.cwd,
-          env: sessionEnv(env, options),
+          env: sessionEnv(ownEnv, options),
         }),
         cleanup,
         timeouts,

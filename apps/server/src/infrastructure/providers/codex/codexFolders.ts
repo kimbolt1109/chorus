@@ -31,6 +31,10 @@ export function codexEnv(env: Environment): Environment {
   return { ...env, [key]: join(home, codexHome.slice(1)) };
 }
 
+export function codexHome(env: Environment): string {
+  return readEnv(codexEnv(env), "CODEX_HOME") ?? join(userHome(env) ?? "", ".codex");
+}
+
 /** The folders Codex reads project files from: the repository's root down to `cwd`, or only `cwd`. */
 export function projectFolders(cwd: string): string[] {
   const folders = [cwd];
@@ -57,7 +61,7 @@ export function hasOnlyClaudeRules(cwd: string): boolean {
  * and it refuses to start when told to turn off a server it does not know (seen on 0.180.0).
  */
 export function configurationKey(env: Environment, cwd: string): string {
-  const home = readEnv(codexEnv(env), "CODEX_HOME") ?? join(userHome(env) ?? "", ".codex");
+  const home = codexHome(env);
   const own = projectFolders(cwd)
     .map((folder) => fileStamp(join(folder, ".codex", "config.toml")))
     .filter((stamp) => stamp !== null);

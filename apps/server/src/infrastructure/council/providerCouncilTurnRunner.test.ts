@@ -156,7 +156,7 @@ describe("ProviderCouncilTurnRunner with the replay adapter", () => {
     expect(spy.opened[0]?.resume).toBeUndefined();
   });
 
-  it("starts lean and without hooks while the switch is on, resumed sessions included", async () => {
+  it("starts lean while the switch is on, resumed sessions included, but for a device without write access", async () => {
     const { adapter, spy } = spyOn(
       createReplayAdapter(PROFILE, depsStub(), { stepDelayMs: 0, scenarios: [ANSWER_SCENARIO] }),
     );
@@ -165,19 +165,23 @@ describe("ProviderCouncilTurnRunner with the replay adapter", () => {
 
     await runner.runTurn(aRequest());
     await runner.runTurn(aRequest({ threadId: "native-seat-session" }));
+    await runner.runTurn(aRequest({ withoutWriteAccess: true }));
     lean = false;
     await runner.runTurn(aRequest());
 
-    const asked = ({ lean, disableHooks, keepUserSettings }: OpenSessionOptions) => [
-      lean,
-      disableHooks,
-      keepUserSettings,
+    const asked = (options: OpenSessionOptions) => [
+      options.lean,
+      options.keepUserSettings,
+      options.keepGuardHooks,
+      options.disableHooks,
     ];
-    // The owner's settings stay: they hold the permission rules and the backend a seat must follow.
+    // The owner's settings stay: they hold the permission rules and the backend a seat must follow,
+    // and with those rules come the hooks that limit them.
     expect(spy.opened.map(asked)).toEqual([
-      [true, true, true],
-      [true, true, true],
-      [undefined, undefined, undefined],
+      [true, true, true, undefined],
+      [true, true, true, undefined],
+      [undefined, undefined, undefined, undefined],
+      [undefined, undefined, undefined, undefined],
     ]);
   });
 

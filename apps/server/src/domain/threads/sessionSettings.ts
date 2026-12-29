@@ -58,6 +58,12 @@ export function pinnedSettingsKey(capabilities: ProviderCapabilities, thread: Th
   ]);
 }
 
+/** Whether a live session was opened light; its thread may have been switched back since. */
+export function isPinnedLight(pinnedKey: string): boolean {
+  const [, , isLight] = JSON.parse(pinnedKey) as unknown[];
+  return isLight === true;
+}
+
 /**
  * Whether a live session can take the next turn of its thread. Work it still runs in the background
  * would end with it, so a switch to or from light waits until that is done.

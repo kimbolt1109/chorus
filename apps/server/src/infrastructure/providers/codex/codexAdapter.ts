@@ -15,10 +15,12 @@ import { z } from "zod";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
 import { codexFailure, redactText } from "./codexFailure.js";
+import { readCodexGuardHooks } from "./codexGuardHooks.js";
 import { LeanMcpServers } from "./codexLeanServers.js";
 import { codexCapabilities, permissionSettings } from "./codexOptions.js";
 import {
   CodexProcess,
+  type CodexFeature,
   DISCOVERY_TIMEOUT_MS,
   readCodexVersion,
   resolveCodexBinary,
@@ -230,9 +232,9 @@ async function closeDiscovery(
 }
 
 /**
- * What a lean start needs, or undefined for a normal one. A Codex that knows fewer features refuses
- * to start lean. The owner can ask for lean in the profile, and then that is an error; for a team
- * it only saves memory, so the work goes on without it.
+ * The names of the MCP servers a lean start turns off, or undefined for a normal one. A Codex that
+ * knows fewer features refuses to start lean. The owner can ask for lean in the profile, and then
+ * that is an error; for a team it only saves memory, so the work goes on without it.
  */
 async function leanStart(
   profile: ProviderProfile,
@@ -240,10 +242,10 @@ async function leanStart(
   options: OpenSessionOptions,
   leanServers: LeanMcpServers,
   binary: string,
-): Promise<{ userMcpNames: readonly string[] } | undefined> {
+): Promise<readonly string[] | undefined> {
   if (!profile.lean && options.lean !== true) return undefined;
   try {
-    return { userMcpNames: await leanServers.forSession(binary, options.cwd, options.signal) };
+    return await leanServers.forSession(binary, options.cwd, options.signal);
   } catch (error) {
     if (profile.lean || options.signal?.aborted) throw error;
     deps.logger.warn(
@@ -252,6 +254,21 @@ async function leanStart(
     );
     return undefined;
   }
+}
+
+/**
+ * What a session leaves on although it is lean or was asked to run no hooks. Where another agent
+ * wrote to the folder, only the owner's own hooks count.
+ */
+async function keptFeatures(
+  profile: ProviderProfile,
+  deps: AdapterDeps,
+  options: OpenSessionOptions,
+): Promise<CodexFeature[]> {
+  if (!profile.lean && options.lean !== true && options.disableHooks !== true) return [];
+  const guards = await readCodexGuardHooks(deps.env, options.cwd);
+  if (guards.plugins) return ["hooks", "plugins"];
+  return guards.owner || (guards.project && options.disableHooks !== true) ? ["hooks"] : [];
 }
 
 async function open(
@@ -272,9 +289,13 @@ async function open(
     });
   let session: CodexSession | undefined;
   try {
-    const lean = await leanStart(profile, deps, options, leanServers, binary);
+    const [userMcpNames, keepFeatures] = await Promise.all([
+      leanStart(profile, deps, options, leanServers, binary),
+      keptFeatures(profile, deps, options),
+    ]);
     if (options.signal?.aborted) throw startupAborted();
-    session = new CodexSession(binary, profile, deps, options, lean, timeouts);
+    const start = { userMcpNames, keepFeatures };
+    session = new CodexSession(binary, profile, deps, options, start, timeouts);
     await session.initialize();
     return session;
   } catch (error) {

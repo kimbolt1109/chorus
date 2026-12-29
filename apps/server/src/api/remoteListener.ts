@@ -12,6 +12,7 @@ import {
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { createHttpServer, type HttpServerDeps, type HttpServerHandle } from "./httpServer.js";
+import { isLoopbackAddress } from "./teamMcpRoute.js";
 
 type RemoteAccessConfig = Preferences["remote"];
 
@@ -199,12 +200,16 @@ export function buildPairingUrls(input: PairingUrlsInput): string[] {
   return [`${trimTrailingSlashes(input.publicUrl)}/pair`];
 }
 
-/** Computes the loopback MCP base URL from a listening HTTP server, or null while unbound. */
+/**
+ * Where the CLIs on this computer reach Uriel's MCP routes. Null while unbound, and on an address of
+ * its own: nothing listens on loopback then, and those routes take loopback callers only.
+ */
 export function getBridgeBaseUrl(server: Server | null): string | null {
-  if (server === null || !server.listening) return null;
-  const addr = server.address();
-  if (addr === null || typeof addr === "string") return null;
-  return addr.address === "::1" ? `http://[::1]:${addr.port}` : `http://127.0.0.1:${addr.port}`;
+  const bound = getBoundAddress(server);
+  if (bound === null) return null;
+  if (bound.host === "::1") return `http://[::1]:${bound.port}`;
+  const hasLoopback = isWildcardHost(bound.host) || isLoopbackAddress(bound.host);
+  return hasLoopback ? `http://127.0.0.1:${bound.port}` : null;
 }
 
 export function getBoundAddress(server: Server | null): BoundAddress | null {

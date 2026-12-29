@@ -92,13 +92,18 @@ score, usage cutoff, approvals, check command) sit under **More options**. See
 **Settings → Data and maintenance** has a **Lean team agents** switch, on by default. Workers,
 reviewers, judges, council seats and the playbook's own turns on Claude Code and Codex then start
 without your hooks, plugins and MCP servers (on Claude Code also without your personal skills), up
-to 500 MB less each; the Conductor and your own full threads keep them. On Claude Code they still follow
-the permission rules and the backend in your settings, so a rule that asks can stop a worker until
-you answer. Claude Code can only turn off all hooks at once: if your settings have hooks, the
-project's hooks do not run in these sessions either. Turn the switch off and all of them start with
-everything.
-Whatever the switch says, team agents and council members do not use the notes that Claude Code and
-Codex keep for themselves about a repository. See
+to 500 MB less each; the Conductor and your own full threads keep them. On Claude Code they still
+follow the permission rules and the backend in your settings, so a rule that asks can stop a worker
+until you answer. Claude Code can only turn off all hooks at once: if your settings have hooks, the
+project's hooks do not run in these sessions either. A hook that can stop a tool (`PreToolUse`) is
+different: with one in your settings, a plugin of yours or the project's settings, council seats,
+the playbook's turns and workers on Codex keep all hooks. Team agents on Claude Code leave yours
+out, and then no allow rule counts for them, yours or the project's, so they ask or go without.
+Reviewers and judges run no hooks and count no allow rules then, also with the switch off; on Codex,
+which cannot leave allow rules out, they keep your own hooks of that kind. Turn the switch off and
+all of them start with everything, as the seats of a council that a paired device without write
+access starts always do. Whatever the switch says, team agents and council members do not use the
+notes that Claude Code and Codex keep for themselves about a repository. See
 [ADR 032](docs/adr/032-memory-usage-prices-and-what-was-left.md).
 
 **Start MCP servers only when they are used**, in the same place and on by default, keeps your MCP
@@ -112,8 +117,9 @@ has started it once. See [ADR 041](docs/adr/041-mcp-servers-start-when-used.md).
 it counts from the next message, or once background work is done, and the conversation goes on. Your
 permission rules and backend still count. On Claude Code the project's own servers, skills and
 agents stay, and so do its hooks unless you have hooks of your own. On Codex the project's hooks and
-servers are left out too. On Claude Code it saves little unless you have many skills or plugins, or
-let MCP servers start with every session. See [ADR 043](docs/adr/043-light-threads.md).
+servers are left out too. If a hook can stop a tool (`PreToolUse`), all hooks stay, and so does all
+of the plugin that brings it. On Claude Code it saves little unless you have many skills or plugins,
+or let MCP servers start with every session. See [ADR 043](docs/adr/043-light-threads.md).
 
 Projects can configure a check command for team integration. Pull requests require GitHub CLI
 sign-in and a Git remote. Approvals that arise during a team task are available in the worker's

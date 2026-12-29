@@ -75,6 +75,25 @@ function setUp() {
 const voicePrompt = (calls: readonly CouncilTurnRequest[], question: string) =>
   calls.find((call) => call.role === "voice" && call.prompt.includes(question))?.prompt ?? "";
 
+describe("a round asked for by a device without write access", () => {
+  const isRestricted = (request: CouncilTurnRequest) => request.withoutWriteAccess === true;
+
+  it("says so in every turn of that round, and in no turn of the owner's next one", async () => {
+    const { service, calls, ask } = setUp();
+    const { council } = await ask("Which store?");
+    expect(calls.some(isRestricted)).toBe(false);
+    calls.length = 0;
+
+    await service.followUp(council.id, "And for backups?", { withoutWriteAccess: true });
+    expect(calls.length).toBeGreaterThan(2);
+    expect(calls.every(isRestricted)).toBe(true);
+    calls.length = 0;
+
+    await service.followUp(council.id, "And in the cloud?");
+    expect(calls.some(isRestricted)).toBe(false);
+  });
+});
+
 describe("a follow-up after the tools dropped their sessions", () => {
   it("is decided on new sessions, with one extra turn for each seat", async () => {
     const { service, store, calls, state, ask } = setUp();

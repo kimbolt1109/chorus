@@ -84,6 +84,7 @@ describe("Council list", () => {
         .map((link) => link.getAttribute("href"));
     const lastCall = () => room.requests("councils.list").at(-1)?.params;
 
+    expect(lastCall()).toEqual({ limit: 50 });
     await room.respond("councils.list", { councils: [live], nextCursor: "wal-live" });
     expect(links()).toEqual(["/council/wal-live"]);
 

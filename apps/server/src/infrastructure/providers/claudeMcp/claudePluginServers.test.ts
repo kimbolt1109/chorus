@@ -31,7 +31,9 @@ const files = (enabledPlugins: object): ClaudeConfigFiles => ({
   global: {},
   userSettings: { enabledPlugins },
   isComplete: true,
+  areSettingsKnown: true,
   projectSettings: [],
+  mainLocalSettings: {},
   mcpFiles: [],
 });
 

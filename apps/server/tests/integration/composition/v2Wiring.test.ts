@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import {
+  CouncilSchema,
   UsageSummarySchema,
   type Council,
   type Group,
@@ -13,6 +14,7 @@ import {
   type UsageSummary,
 } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import type {
   AuthLaunchResult,
@@ -20,6 +22,7 @@ import type {
   CommandRunner,
 } from "@/domain/backends/backendPorts.js";
 import type { TokenVault } from "@/domain/backends/tokenVault.js";
+import { summarizeCouncil } from "@/domain/council/councilSummary.js";
 import type { AdapterFactory } from "@/domain/providers/providerPorts.js";
 import type {
   MessageDispatcherPort,
@@ -534,8 +537,13 @@ describe("councils and the gateway through createChorusApp", () => {
     expect(decided.answers).toHaveLength(2);
     expect(decided.decision?.block.recommendation).toBe("Persist the cache to disk");
 
-    const listed = await rig.rpc.call("councils.list", {});
-    expect(listed.councils.map((council) => council.id)).toContain(started.id);
+    const { councils } = await rig.rpc.call("councils.list", { limit: 50 });
+    expect(councils).toEqual([summarizeCouncil(decided)]);
+    // A 0.2.11 page asks for no page and refuses an answer in which one council is not whole.
+    const answerFor0211 = z.object({ councils: z.array(CouncilSchema) });
+    expect(answerFor0211.parse(await rig.rpc.call("councils.list", {}))).toEqual({
+      councils: [decided],
+    });
     await expect(rig.rpc.call("councils.get", { councilId: "no-such-council" })).rejects.toThrow(
       "not_found",
     );
@@ -552,7 +560,7 @@ describe("councils and the gateway through createChorusApp", () => {
     }
   });
 
-  it("opens every council seat lean and without hooks, until the switch is off", async () => {
+  it("opens every council seat lean, but never without the hooks that can stop a tool", async () => {
     const rig = await startRig();
     await saveGroup(rig);
     const ask = async (): Promise<unknown[]> => {
@@ -564,14 +572,15 @@ describe("councils and the gateway through createChorusApp", () => {
       );
       return rig.opened.map((options) => [
         options.lean === true,
-        options.disableHooks === true,
         options.keepUserSettings === true,
+        options.keepGuardHooks === true,
+        options.disableHooks === true,
       ]);
     };
 
-    expect(await ask()).toEqual(Array(3).fill([true, true, true]));
+    expect(await ask()).toEqual(Array(3).fill([true, true, true, false]));
     await rig.rpc.call("preferences.update", { patch: { leanTeamAgents: false } });
-    expect(await ask()).toEqual(Array(3).fill([false, false, false]));
+    expect(await ask()).toEqual(Array(3).fill([false, false, false, false]));
   });
 
   it("ends a council the last server left unfinished", async () => {

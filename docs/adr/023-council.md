@@ -63,6 +63,12 @@ Still open:
   server and its agents peaked at 289 to 301 MB instead of 517 to 530 MB, and started 0 MCP servers
   instead of 24. A seat still loads the owner's Claude Code settings, unlike a lean team agent:
   without them it read files the owner had denied, and skipped the backend set with "Use everywhere".
+- **Hooks that can stop a tool stay (2026-12-28).** With the owner's settings came their allow rules,
+  while the hooks that limit those rules were off. In a probe with the real Claude Code, a paired
+  device without write access started a council, and a seat ran `git tag` past the owner's
+  `PreToolUse` hook. A seat now keeps all hooks as soon as the owner's settings, one of their plugins
+  or the project's settings bring a `PreToolUse` hook, and such a plugin stays on. In a round that
+  such a device asked for no seat is lean.
 - **Ranking.** Voices are ordered by points per ballot, so a lost ballot no longer favours its author.
   Ties are shown as ties, and there is no ranking for fewer than three answers. The server, the
   terminal and the web page use the same function (`voiceRanking.ts` in core).

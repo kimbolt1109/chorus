@@ -126,6 +126,28 @@ describe("a light thread", () => {
     }
   });
 
+  it("takes no words from a device without write access while its light session lives on", async () => {
+    const { rig, thread, send, opened, background } = await openThread(true);
+    background.tasks = 1;
+    await send(thread.id);
+    await rig.threads.update({ threadId: thread.id, patch: { light: false } });
+    const fromPhone = async () => {
+      const message = { threadId: thread.id, text: "ping", attachments: [] };
+      const { runId } = await rig.threads.send(
+        { ...message, delivery: "queue" },
+        { withoutWriteAccess: true },
+      );
+      await rig.waitFor(() => /completed|interrupted/.test(rig.store.getRun(runId)?.status ?? ""));
+      return rig.store.getRun(runId)?.status;
+    };
+
+    expect(await fromPhone()).toBe("interrupted");
+    background.tasks = 0;
+    await send(thread.id);
+    expect(await fromPhone()).toBe("completed");
+    expect(opened()).toEqual([LIGHT, FULL]);
+  });
+
   it("does not hold back a change to full access with it", async () => {
     const { rig, thread, send, opened, background } = await openThread(false);
     background.tasks = 1;

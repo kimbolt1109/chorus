@@ -1,4 +1,4 @@
-import type { CouncilSummary, RpcResult } from "@chorus/core";
+import { COUNCIL_PAGE_SIZE, type CouncilSummary, type RpcResult } from "@chorus/core";
 import { useCallback, useEffect, useState } from "react";
 
 import { Link } from "@/features/routing/Link";
@@ -27,7 +27,7 @@ async function readPages(client: RpcClient, pages: number): Promise<LoadedCounci
   for (let read = 0; read < pages; read += 1) {
     const page: RpcResult<"councils.list"> = await client.call(
       "councils.list",
-      cursor === null ? {} : { cursor },
+      cursor === null ? { limit: COUNCIL_PAGE_SIZE } : { limit: COUNCIL_PAGE_SIZE, cursor },
     );
     councils.push(...page.councils);
     cursor = page.nextCursor ?? null;

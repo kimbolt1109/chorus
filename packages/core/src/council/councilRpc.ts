@@ -35,6 +35,9 @@ export const CouncilStartParamsSchema = z.object({
 });
 export type CouncilStartParams = z.infer<typeof CouncilStartParamsSchema>;
 
+/** The most councils one page of the list holds. */
+export const COUNCIL_PAGE_SIZE = 50;
+
 /** One line of the council list; `councils.get` has the answers and the decision. */
 export const CouncilSummarySchema = z.object({
   id: councilId,
@@ -50,10 +53,14 @@ export type CouncilSummary = z.infer<typeof CouncilSummarySchema>;
 /** The council RPC methods, as [params, result] schema pairs registered by `protocol/rpc.ts`. */
 export const CouncilRpc = {
   "councils.start": [CouncilStartParamsSchema, CouncilSchema],
+  /**
+   * A caller that sends `limit` or `cursor` gets a page of summaries. Clients up to 0.2.11 send
+   * neither and accept whole councils only, so without both the answer is every council, whole.
+   */
   "councils.list": [
     z.object({
       projectId: z.string().min(1).nullable().optional(),
-      limit: z.number().int().min(1).max(50).default(50),
+      limit: z.number().int().min(1).max(COUNCIL_PAGE_SIZE).optional(),
       /** The `nextCursor` of the page before; the newest councils when left out. */
       cursor: councilId.optional(),
     }),

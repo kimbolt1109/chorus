@@ -19,6 +19,7 @@ const methodsWhere = (
 interface StubThread {
   mode: PermissionMode;
   team?: { runId: string } | null;
+  light?: boolean;
 }
 
 /** Records every service call, so a refused request can be shown to have reached nothing. */
@@ -40,12 +41,14 @@ function recordingRouter(
     new Proxy(
       {},
       {
-        get: (_target, method) => (params: unknown, how: unknown) => {
-          calls.push(`${name}.${String(method)}`);
-          received.push(params);
-          carried.push(how);
-          return {};
-        },
+        get:
+          (_target, method) =>
+          (params: unknown, how: unknown, ...more: unknown[]) => {
+            calls.push(`${name}.${String(method)}`);
+            received.push(params);
+            carried.push(how, ...more);
+            return {};
+          },
       },
     );
   const answeredRequests = (threadId: string) =>
@@ -265,6 +268,7 @@ describe("agent conversations without write access", () => {
     edits: { mode: "edits" },
     full: { mode: "full" },
     conductor: { mode: "plan", team: { runId: "run-1" } },
+    light: { mode: "ask", light: true },
   };
 
   it.each<[string, RpcMethod, unknown]>([
@@ -278,6 +282,7 @@ describe("agent conversations without write access", () => {
       { ...send("ask"), attachments: attached("/uploads/a1") },
     ],
     ["stopping an ask thread", "threads.interrupt", { threadId: "ask" }],
+    ["stopping a light thread", "threads.interrupt", { threadId: "light" }],
     [
       "declining a request on a full thread",
       "threads.respond",
@@ -304,6 +309,12 @@ describe("agent conversations without write access", () => {
     ["a new full thread", "threads.create", create("full")],
     ["a new git worktree", "threads.create", create("plan", { branch: "feat/x" })],
     ["a new thread without the owner's hooks", "threads.create", { ...create("ask"), light: true }],
+    ["a message to a thread without the owner's hooks", "threads.send", send("light")],
+    [
+      "answering a question in such a thread",
+      "threads.respond",
+      { threadId: "light", requestId: "r1", decision: { type: "answers", answers: {} } },
+    ],
     ["a message to an edits thread", "threads.send", send("edits")],
     ["a message to a full thread", "threads.send", send("full")],
     ["a message to a team agent", "threads.send", send("conductor")],
@@ -462,6 +473,24 @@ describe("agent conversations without write access", () => {
     expect(viewer.carried).toEqual([{ withoutWriteAccess: true }]);
     expect(writer.carried).toEqual([{ fromOwner: true }, { fromOwner: true }]);
   });
+
+  // Its agents read the project, so what the owner set up to stop them has to run.
+  it.each<[RpcMethod, unknown, unknown[]]>([
+    ["councils.start", { question: "Which?" }, []],
+    ["councils.followUp", { councilId: "c1", question: "Why?" }, ["Why?"]],
+  ])(
+    "tells the council when %s comes from a device without write access",
+    async (method, p, how) => {
+      const viewer = recordingRouter();
+      const writer = recordingRouter({ write: true });
+
+      await viewer.router.dispatch(method, p, VIEWER);
+      await writer.router.dispatch(method, p, WRITER);
+
+      expect(viewer.carried).toEqual([...how, { withoutWriteAccess: true }]);
+      expect(writer.carried.filter((value) => value !== undefined)).toEqual(how);
+    },
+  );
 
   it("does not take a message for the owner's words that a client put together", async () => {
     const { router, carried } = recordingRouter({ threads });

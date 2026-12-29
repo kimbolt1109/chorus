@@ -368,6 +368,12 @@ describe("councils screen", () => {
     expect(both).toContain("Which runtime?");
     expect(both).toContain("Which database?");
     expect(both).not.toContain("o older councils");
+    const listed = fake.calls.filter(({ method }) => method === "councils.list");
+    expect(listed.map(({ params }) => params)).toEqual([
+      { limit: 50 },
+      { limit: 50 },
+      { limit: 50, cursor: "c1" },
+    ]);
     expect(
       opened().every(({ params }) => (params as { councilId: string }).councilId === "c1"),
     ).toBe(true);

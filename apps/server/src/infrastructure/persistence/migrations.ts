@@ -3,6 +3,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { AppError } from "@chorus/core";
 
 import { UNFINISHED_RUN_STATUSES } from "@/domain/persistence/storeQueries.js";
+import { getLogger, type Logger } from "@/lib/logger.js";
+
+import { refusalReason } from "./refusedWrites.js";
 
 /**
  * Forward-only. Entry `i` upgrades a database from `user_version` i to i + 1. Never edit a
@@ -285,8 +288,14 @@ const INDEXES = `
     WHERE ${ITEM_IS_UNFINISHED};
 `;
 
-export function ensureIndexes(db: DatabaseSync): void {
-  db.exec(INDEXES);
+/** The indexes only make a start faster, so a full disk leaves them for a later one. */
+export function ensureIndexes(db: DatabaseSync, logger: Logger = getLogger("store")): void {
+  try {
+    db.exec(INDEXES);
+  } catch (error) {
+    if (refusalReason(error) !== "full") throw error;
+    logger.warn("the disk is full; starting is slower until the database's indexes fit", { error });
+  }
 }
 
 export function readSchemaVersion(db: DatabaseSync): number {

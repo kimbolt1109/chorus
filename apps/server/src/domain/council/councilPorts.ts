@@ -19,6 +19,8 @@ export interface CouncilTurnRequest {
   /** Optional prior thread id for continuing a seat across rounds or repair retries. */
   readonly threadId?: string | null;
   readonly signal?: AbortSignal;
+  /** Asked for by a paired device that may not write, so all the owner's hooks have to run. */
+  readonly withoutWriteAccess?: boolean;
 }
 
 /** Output returned from a single isolated read-only council turn. */
@@ -46,6 +48,10 @@ export interface CouncilPageRequest {
   /** The `nextCursor` of the page before. */
   readonly cursor?: string;
 }
+
+/** Without `limit` and `cursor` it asks for no page but for every council, whole. */
+export type CouncilListRequest = Omit<CouncilPageRequest, "limit"> &
+  Partial<Pick<CouncilPageRequest, "limit">>;
 
 export interface CouncilPage {
   /** Newest first. */
@@ -103,6 +109,8 @@ export interface CouncilTokenUsage {
 
 export interface CouncilRunOptions {
   readonly signal?: AbortSignal;
+  /** Asked for by a paired device that may not write; counts for the round it starts. */
+  readonly withoutWriteAccess?: boolean;
   readonly onEvent?: (event: CouncilEvent, state: Council) => void;
 }
 
@@ -122,7 +130,7 @@ export interface CouncilServicePort {
   followUp(councilId: string, question: string, options?: CouncilRunOptions): Promise<Council>;
   cancel(councilId: string): Promise<Council>;
   get(councilId: string): Council | null;
-  list(page: CouncilPageRequest): CouncilPage;
+  list(request: CouncilListRequest): CouncilPage;
   listEvents(councilId: string): CouncilEvent[];
   listGroups(): Group[];
   subscribe(councilId: string, listener: (event: CouncilEvent, state: Council) => void): () => void;
