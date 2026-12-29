@@ -44,13 +44,14 @@ export interface OpenSessionOptions {
   keepProjectServers?: boolean;
   /**
    * With `keepUserSettings`: leave the hooks on when one of them can stop a tool. Without it such a
-   * hook may be left out, and then the user's allow rules do not count either. An adapter that
-   * cannot leave those rules out keeps such a hook without being asked.
+   * hook may be left out, and then no allow rule counts either. An adapter that cannot leave those
+   * rules out keeps such a hook without being asked.
    */
   keepGuardHooks?: boolean;
   /**
-   * Run no hooks, because the folder may hold settings another agent wrote. Adapters with no hooks
-   * ignore it.
+   * Run no hooks, because the folder may hold settings another agent wrote. No allow rule counts
+   * then that a hook may have limited; an adapter that cannot leave those rules out still runs the
+   * user's own hooks that can stop a tool. Adapters with no hooks ignore it.
    */
   disableHooks?: boolean;
   /**

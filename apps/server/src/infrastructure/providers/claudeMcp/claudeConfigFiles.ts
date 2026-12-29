@@ -23,8 +23,12 @@ export interface ClaudeConfigFiles {
   userSettings: JsonObject;
   /** False when one of the two above is there and could not be opened. */
   isComplete: boolean;
+  /** False when a settings file, the user's or the project's, is there and could not be opened. */
+  areSettingsKnown: boolean;
   /** `.claude/settings.json` and `settings.local.json` of the folder, the stronger one last. */
   projectSettings: JsonObject[];
+  /** `settings.local.json` of a worktree's main repository, which counts too except on Windows. */
+  mainLocalSettings: JsonObject;
   /** The `.mcp.json` files of the folder and those above it, the nearest first. */
   mcpFiles: JsonObject[];
 }
@@ -55,10 +59,14 @@ export async function readFilesBesideRules(
     findProject(folder),
     readGlobalConfig(configDir, chosen || home),
     openJsonObject(join(configDir, "settings.json")),
-    readJsonObject(join(folder, ".claude", "settings.json")),
-    readJsonObject(join(folder, ".claude", "settings.local.json")),
+    openJsonObject(join(folder, ".claude", "settings.json")),
+    openJsonObject(join(folder, ".claude", "settings.local.json")),
     Promise.all(foldersUpFrom(folder).map((above) => readJsonObject(join(above, ".mcp.json")))),
   ]);
+  const hasMainLocal = platform !== "win32" && relative(project.projectRoot, folder) !== "";
+  const mainLocal = hasMainLocal
+    ? await openJsonObject(join(project.projectRoot, ".claude", "settings.local.json"))
+    : {};
   return {
     folder,
     configDir,
@@ -68,7 +76,9 @@ export async function readFilesBesideRules(
     global: global ?? {},
     userSettings: userSettings ?? {},
     isComplete: global !== null && userSettings !== null,
-    projectSettings: [shared, local],
+    areSettingsKnown: ![userSettings, shared, local, mainLocal].includes(null),
+    projectSettings: [shared ?? {}, local ?? {}],
+    mainLocalSettings: mainLocal ?? {},
     mcpFiles,
   };
 }
@@ -112,7 +122,7 @@ async function readJsonObject(path: string): Promise<JsonObject> {
  * Null when the file is there and cannot be opened. One that is not JSON counts as empty, because
  * Claude Code takes nothing from it either.
  */
-async function openJsonObject(path: string): Promise<JsonObject | null> {
+export async function openJsonObject(path: string): Promise<JsonObject | null> {
   let bytes: Buffer;
   try {
     bytes = await readFile(path);
@@ -191,7 +201,7 @@ export async function foldersWithProjectSkills(folder: string, home: string): Pr
 }
 
 /** The repository the folder belongs to; for a worktree the main one. Without git the folder. */
-async function findProject(folder: string): Promise<{ projectRoot: string; place: string }> {
+export async function findProject(folder: string): Promise<{ projectRoot: string; place: string }> {
   for (const above of foldersUpFrom(folder)) {
     const git = join(above, ".git");
     const found = await stat(git).catch(() => null);

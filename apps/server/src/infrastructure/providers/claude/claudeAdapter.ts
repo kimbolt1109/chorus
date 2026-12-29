@@ -13,7 +13,7 @@ import { mergeEnv } from "@/infrastructure/providers/claudeMcp/claudeServerEnv.j
 
 import { ClaudeConnection, readInitialization } from "./claudeConnection.js";
 import { claudeFailure } from "./claudeFailure.js";
-import { readKeptSettings } from "./claudeKeptSettings.js";
+import { readLaunchSettings } from "./claudeKeptSettings.js";
 import {
   CLAUDE_CAPABILITIES,
   claudeEnv,
@@ -178,9 +178,11 @@ export function createClaudeAdapter(
               sessionId: () => session?.nativeSessionId() ?? null,
             });
       cleanup = async () => mcp?.close();
-      const kept = keepsUserSettings(profile.lean, options)
-        ? await readKeptSettings(env, options, projectOnly)
-        : undefined;
+      const { kept, policy } = await readLaunchSettings(env, options, {
+        isLean: lean,
+        keepsUserSettings: keepsUserSettings(profile.lean, options),
+        isLight: projectOnly,
+      });
       if (projectOnly && kept?.servers === undefined) {
         deps.logger.warn(
           "the owner's Claude Code settings could not be read, so this light session gets only the MCP servers that Uriel hands it",
@@ -189,6 +191,7 @@ export function createClaudeAdapter(
       const ownEnv = kept?.standIn ? mergeEnv(process.platform, env, kept.standIn.env) : env;
       const launch = await prepareSessionArgs(options, lean, deps.dataDir, {
         kept,
+        policy,
         ownerServers: mcp?.entries,
       });
       cleanup = async () => {

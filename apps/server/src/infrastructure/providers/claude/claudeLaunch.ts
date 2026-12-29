@@ -21,7 +21,7 @@ import type {
 import { findOnPath, npmGlobalRoot } from "@/infrastructure/process/findExecutable.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
-import { settingsOverrides, type KeptSettings } from "./claudeKeptSettings.js";
+import { settingsOverrides, type KeptSettings, type LaunchSettings } from "./claudeKeptSettings.js";
 
 const STREAM_ARGS = [
   "-p",
@@ -239,6 +239,7 @@ export interface LaunchParts {
   settings?: string;
   /** What a lean session keeps of the user's settings; absent when it reads none of them. */
   kept?: KeptSettings;
+  policy?: LaunchSettings["policy"];
 }
 
 function leanArgs(kept: KeptSettings | undefined): string[] {
@@ -249,7 +250,7 @@ function leanArgs(kept: KeptSettings | undefined): string[] {
 export function sessionArgs(
   options: OpenSessionOptions,
   lean: boolean,
-  { prompt, mcp, settings, kept }: LaunchParts = {},
+  { prompt, mcp, settings, kept, policy }: LaunchParts = {},
 ): string[] {
   const overrides = settings ?? settingsOverrides(options.disableHooks === true);
   const args = [...STREAM_ARGS, "--model", options.model.model];
@@ -263,6 +264,8 @@ export function sessionArgs(
   args.push("--forward-subagent-text");
   if (lean) args.push(...leanArgs(kept));
   if (overrides !== null) args.push("--settings", overrides);
+  // Claude Code 2.1.358 takes this one only as JSON and passes over the path of a file.
+  if (policy !== undefined) args.push("--managed-settings", JSON.stringify(policy));
   if (prompt !== undefined) args.push("--append-system-prompt-file", prompt);
   if (mcp !== undefined) args.push("--mcp-config", mcp);
   return args;
@@ -276,9 +279,7 @@ export function mcpConfig(servers: McpServerSpec[]) {
   };
 }
 
-export interface SessionExtras {
-  /** What a lean session keeps of the user's settings. */
-  kept?: KeptSettings;
+export interface SessionExtras extends LaunchSettings {
   /** Entries for the MCP file that replace servers the owner set up, by name. */
   ownerServers?: Readonly<Record<string, unknown>>;
 }
@@ -287,7 +288,7 @@ export async function prepareSessionArgs(
   options: OpenSessionOptions,
   lean: boolean,
   dataDir: string,
-  { kept, ownerServers = {} }: SessionExtras = {},
+  { kept, policy, ownerServers = {} }: SessionExtras = {},
 ) {
   const overrides = settingsOverrides(options.disableHooks === true, kept) ?? undefined;
   const hasPrompt = options.systemPromptAppend !== undefined && options.systemPromptAppend !== "";
@@ -295,7 +296,7 @@ export async function prepareSessionArgs(
   const servers = { ...ownerServers, ...mcpServers };
   const needsMcp = lean || Object.keys(servers).length > 0;
   if (!hasPrompt && !needsMcp) {
-    const args = sessionArgs(options, lean, { settings: overrides, kept });
+    const args = sessionArgs(options, lean, { settings: overrides, kept, policy });
     return { args, cleanup: async () => {} };
   }
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
@@ -327,7 +328,8 @@ export async function prepareSessionArgs(
       overrides !== undefined && (isPrivate || overrides.length > MAX_INLINE_SETTINGS)
         ? await put("settings.json", overrides)
         : overrides;
-    return { args: sessionArgs(options, lean, { prompt, mcp, settings, kept }), cleanup };
+    const parts = { prompt, mcp, settings, kept, policy };
+    return { args: sessionArgs(options, lean, parts), cleanup };
   } catch (error) {
     await cleanup();
     throw error;

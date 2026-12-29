@@ -18,35 +18,52 @@ const LEFT_OUT = new Set(["env", "hooks", "enabledPlugins", "extraKnownMarketpla
 const ROOTED_RULE = /^(Read|Edit|Write|NotebookEdit|Glob|Grep)\(\/(?!\/)/;
 
 /**
- * Whether a hook may refuse a tool that an allow rule lets through. Claude Code 2.1.358 asks only
- * PreToolUse hooks about such a tool, and no PermissionRequest hook.
+ * Claude Code has no switch for only the user's hooks. Where the project's hooks have to run without
+ * them, the user's file is not read at all, and this takes its place.
  */
-export function canStopTools(settings: JsonObject): boolean {
-  const entries = objectIn(settings, "hooks")["PreToolUse"];
-  return entries !== undefined && (!Array.isArray(entries) || entries.length > 0);
+export function standInFor(
+  userSettings: JsonObject,
+  configDir: string,
+  { withAllowRules }: { withAllowRules: boolean },
+): StandInSettings {
+  const kept = Object.entries(userSettings).filter(([name]) => !LEFT_OUT.has(name));
+  const lists = Object.entries(objectIn(userSettings, "permissions"))
+    .filter(([name]) => withAllowRules || name !== "allow")
+    .map(([name, value]) => [name, anchoredRules(value, configDir)]);
+  return {
+    settings: { ...Object.fromEntries(kept), permissions: Object.fromEntries(lists) },
+    env: settingsEnv(userSettings),
+  };
+}
+
+/** Settings of the user or the project, and the folder that a file rule with one slash starts at. */
+export interface RuleSource {
+  settings: JsonObject;
+  folder: string;
 }
 
 /**
- * Claude Code adds the allow rules of every settings file it reads and has no switch for only the
- * user's hooks. So without these hooks their file is not read at all, and this takes its place.
+ * Policy under which no allow rule counts, whichever file it is in, and the ask and deny rules of
+ * `sources` do. Under it Claude Code obeys no rule of any settings file, so it has to repeat them.
  */
-export function withoutAllowRules(userSettings: JsonObject, configDir: string): StandInSettings {
-  const kept = Object.entries(userSettings).filter(([name]) => !LEFT_OUT.has(name));
-  const lists = Object.entries(objectIn(userSettings, "permissions")).filter(
-    ([name]) => name !== "allow",
-  );
-  const folder = rulePath(configDir);
-  const anchored = (rule: unknown): unknown =>
-    typeof rule === "string"
-      ? rule.replace(ROOTED_RULE, (_all, tool) => `${tool}(${folder}/`)
-      : rule;
-  const permissions = Object.fromEntries(
-    lists.map(([name, value]) => [name, Array.isArray(value) ? value.map(anchored) : value]),
-  );
+export function policyWithoutAllowRules(sources: readonly RuleSource[]): JsonObject {
+  const rules = (list: "ask" | "deny") =>
+    sources.flatMap(({ settings, folder }) => {
+      const own = anchoredRules(objectIn(settings, "permissions")[list], folder);
+      return Array.isArray(own) ? own : [];
+    });
   return {
-    settings: { ...Object.fromEntries(kept), permissions },
-    env: settingsEnv(userSettings),
+    allowManagedPermissionRulesOnly: true,
+    permissions: { ask: rules("ask"), deny: rules("deny") },
   };
+}
+
+function anchoredRules(list: unknown, folder: string): unknown {
+  if (!Array.isArray(list)) return list;
+  const root = rulePath(folder);
+  return list.map((rule: unknown) =>
+    typeof rule === "string" ? rule.replace(ROOTED_RULE, (_all, tool) => `${tool}(${root}/`) : rule,
+  );
 }
 
 /** An absolute path as a rule wants it: `//c/Users/me/.claude` for `C:\Users\me\.claude`. */

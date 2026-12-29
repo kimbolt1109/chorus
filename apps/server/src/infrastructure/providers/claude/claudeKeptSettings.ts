@@ -5,10 +5,16 @@ import {
   objectIn,
   readFilesBesideRules,
   type ClaudeConfigFiles,
+  type JsonObject,
 } from "@/infrastructure/providers/claudeMcp/claudeConfigFiles.js";
 import { userServerNames } from "@/infrastructure/providers/claudeMcp/claudeOwnedServers.js";
 
-import { canStopTools, withoutAllowRules, type StandInSettings } from "./claudeStandInSettings.js";
+import { readGuardHooks } from "./claudeGuardHooks.js";
+import {
+  policyWithoutAllowRules,
+  standInFor,
+  type StandInSettings,
+} from "./claudeStandInSettings.js";
 import { hasUserHooks, readUserPlugins } from "./claudeUserSettings.js";
 import { readUserSkills } from "./claudeUserSkills.js";
 
@@ -18,10 +24,7 @@ export interface KeptSettings {
   skills: readonly string[];
   /** Claude Code can only turn off all hooks, so the project's go with the user's. */
   hooksOff: boolean;
-  /**
-   * Takes the place of the user's settings file where a hook that can stop a tool is left out: what
-   * their allow rules let through may be just what that hook stops, so those do not count then.
-   */
+  /** Takes the place of the user's settings file where only their hooks have to be left out. */
   standIn?: StandInSettings;
   /**
    * The user's own MCP servers, when the session still gets the project's. Those are left to Claude
@@ -31,38 +34,76 @@ export interface KeptSettings {
   servers?: readonly string[];
 }
 
-export async function readKeptSettings(
+export interface LaunchSettings {
+  /** Absent for a session that reads all of the user's settings, or none of them. */
+  kept?: KeptSettings;
+  /**
+   * Set where a hook that can stop a tool is left out. What an allow rule lets through may be just
+   * what that hook stops, so no allow rule counts there, whichever file it is in.
+   */
+  policy?: JsonObject;
+}
+
+export interface SessionKind {
+  isLean: boolean;
+  keepsUserSettings: boolean;
+  /** A light thread, which keeps the project's MCP servers and plugins. */
+  isLight: boolean;
+}
+
+export async function readLaunchSettings(
   env: AdapterDeps["env"],
   options: Pick<OpenSessionOptions, "cwd" | "disableHooks" | "keepGuardHooks">,
-  isLight: boolean,
-): Promise<KeptSettings> {
-  const [plugins, skills, hasHooks, files] = await Promise.all([
+  { isLean, keepsUserSettings, isLight }: SessionKind,
+): Promise<LaunchSettings> {
+  const disableHooks = options.disableHooks === true;
+  if (!isLean && !disableHooks) return {};
+  const [files, named] = await Promise.all([
+    readFilesBesideRules(options.cwd, env),
     readUserPlugins(env),
+  ]);
+  const guards = await readGuardHooks(files);
+  const hasGuard = guards.inUserSettings || guards.inProjectSettings || guards.plugins.length > 0;
+  // What a file says that cannot be opened now may still count once Claude Code opens it.
+  const mayHaveGuard = hasGuard || !files.areSettingsKnown;
+  const theirs = keepsUserSettings && !isLight ? new Set<string>() : projectPlugins(files);
+  const plugins = named.filter((name) => !theirs.has(name));
+  const losesOwnGuard =
+    guards.inUserSettings || guards.plugins.some((name) => plugins.includes(name));
+
+  if (!keepsUserSettings) {
+    const losesGuard = disableHooks ? hasGuard : losesOwnGuard;
+    return losesGuard || !files.areSettingsKnown ? { policy: policyFor(files, !isLean) } : {};
+  }
+  const [skills, hasHooks] = await Promise.all([
     readUserSkills(env, options.cwd),
     hasUserHooks(env),
-    readFilesBesideRules(options.cwd, env),
   ]);
-  const disableHooks = options.disableHooks === true;
-  const hasGuard = [files.userSettings, ...files.projectSettings].some(canStopTools);
-  const keepsHooks =
-    (hasGuard && options.keepGuardHooks === true) ||
-    // What a file says that cannot be opened now may still count once Claude Code opens it.
-    (!isLight && !files.isComplete);
-  const hooksOff = disableHooks || (hasHooks && !keepsHooks);
-  if (isLight) {
-    // The owner chose this for the thread, and the switch says that their hooks are left out.
-    const theirs = projectPlugins(files);
-    return {
-      plugins: plugins.filter((name) => !theirs.has(name)),
-      skills,
-      hooksOff,
-      ...(files.isComplete ? { servers: userServerNames(files) } : {}),
-    };
+  const servers = isLight && files.isComplete ? { servers: userServerNames(files) } : {};
+  const kept = { plugins, skills, hooksOff: disableHooks || hasHooks, ...servers };
+  if (!mayHaveGuard) return { kept };
+  const keepsGuards = isLight || options.keepGuardHooks === true || !files.areSettingsKnown;
+  if (keepsGuards && !disableHooks) {
+    const others = plugins.filter((name) => !guards.plugins.includes(name));
+    return { kept: { ...kept, plugins: others, hooksOff: false } };
   }
-  if (!hooksOff || !hasGuard) return { plugins, skills, hooksOff };
-  const standIn = withoutAllowRules(files.userSettings, files.configDir);
+  const losesGuard = disableHooks || losesOwnGuard;
+  if (!losesGuard && !hasHooks) return { kept };
+  const policy = losesGuard ? { policy: policyFor(files, true) } : {};
+  // Without the user's file a light thread loses the project's servers, and nothing stands in for a
+  // file that could not be read.
+  if (isLight || !files.areSettingsKnown) return { kept, ...policy };
+  const standIn = standInFor(files.userSettings, files.configDir, { withAllowRules: !losesGuard });
   // Their skills and hooks go with the file, so the project's hooks can run.
-  return { plugins, skills: [], hooksOff: disableHooks, standIn };
+  return { kept: { plugins, skills: [], hooksOff: disableHooks, standIn }, ...policy };
+}
+
+function policyFor(files: ClaudeConfigFiles, withUserRules: boolean): JsonObject {
+  return policyWithoutAllowRules([
+    ...(withUserRules ? [{ settings: files.userSettings, folder: files.configDir }] : []),
+    ...files.projectSettings.map((settings) => ({ settings, folder: files.folder })),
+    { settings: files.mainLocalSettings, folder: files.projectRoot },
+  ]);
 }
 
 /** The plugins the project itself switches on, where its local settings count above the shared ones. */
