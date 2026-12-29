@@ -1,7 +1,13 @@
 import { EventEmitter } from "node:events";
 import type { IncomingMessage } from "node:http";
 
-import { PROTOCOL_VERSION, ValidationError, type ServerFrame, type ShellEvent } from "@chorus/core";
+import {
+  DEFAULT_PREFERENCES,
+  PROTOCOL_VERSION,
+  ValidationError,
+  type ServerFrame,
+  type ShellEvent,
+} from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LiveOutputHub, outputKey, terminalKey } from "@/domain/streams/liveOutput.js";
@@ -126,6 +132,22 @@ describe("attachWsSession", () => {
       mayWrite: overrides?.mayWrite,
     });
   }
+
+  it("sends a client that comes back the settings again, as no event told it of a change", () => {
+    const socket = new FakeSocket();
+    const session = createSession(socket);
+    rig.store.transaction((tx) => {
+      tx.setValue("preferences", { ...DEFAULT_PREFERENCES, boringSidebar: true });
+    });
+
+    socket.receive({ t: "sub", id: 4, topic: { kind: "preferences" }, afterSeq: 0 });
+
+    expect(socket.sent).toMatchObject([
+      { t: "snap", sub: 4, data: { boringSidebar: true } },
+      { t: "sync", sub: 4 },
+    ]);
+    session.dispose();
+  });
 
   it("answers ping with pong and dispatches req frames", async () => {
     const socket = new FakeSocket();

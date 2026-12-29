@@ -251,6 +251,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     files: createWorkspaceFiles(),
     clock,
     newId,
+    refreshStream: (stream) => streamHub.refresh(stream),
   });
 
   const launcherPath = nativeProgram("uriel-launcher.exe");

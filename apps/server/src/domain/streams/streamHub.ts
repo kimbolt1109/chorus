@@ -183,6 +183,7 @@ export class StreamHub {
     switch (key.kind) {
       case "shell":
       case "automation":
+      case "preferences":
         return true;
       case "thread":
         return this.deps.store.getThread(key.id) !== null;

@@ -1,4 +1,4 @@
-import type { ThreadItem } from "@chorus/core";
+import { DEFAULT_PREFERENCES, type ThreadItem } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
@@ -80,6 +80,14 @@ describe("readSnapshot", () => {
         seq: 0,
         data: { projects: [], threads: [], teamRuns: [], providers: [] },
       });
+    });
+  });
+
+  describe("preferences", () => {
+    it("holds the saved settings, and the defaults before any were saved", () => {
+      expect(snapshotOf("preferences").data).toEqual(DEFAULT_PREFERENCES);
+      write((tx) => tx.setValue("preferences", { ...DEFAULT_PREFERENCES, theme: "dark" }));
+      expect(snapshotOf("preferences").data).toMatchObject({ theme: "dark" });
     });
   });
 

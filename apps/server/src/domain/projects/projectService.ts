@@ -17,7 +17,7 @@ import {
 } from "@chorus/core";
 
 import type { RpcCallerContext } from "@/domain/auth/authPort.js";
-import type { Store } from "@/domain/persistence/store.js";
+import type { Store, StreamKey } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 
 import type { ProjectServicePort, WorkspaceFilesPort } from "./projectPorts.js";
@@ -35,6 +35,8 @@ export interface ProjectServiceDeps {
   files: WorkspaceFilesPort;
   clock?: () => string;
   newId?: () => string;
+  /** Sends a stream's snapshot again to everybody who follows it. */
+  refreshStream?: (stream: StreamKey) => void;
 }
 
 /** Manages registered workspace projects, workspace file lookups, and user preferences. */
@@ -44,6 +46,7 @@ export class ProjectService implements ProjectServicePort {
   private readonly files: WorkspaceFilesPort;
   private readonly clock: () => string;
   private readonly newId: () => string;
+  private readonly refreshStream: (stream: StreamKey) => void;
 
   constructor(deps: ProjectServiceDeps) {
     this.store = deps.store;
@@ -51,6 +54,7 @@ export class ProjectService implements ProjectServicePort {
     this.files = deps.files;
     this.clock = deps.clock ?? (() => new Date().toISOString());
     this.newId = deps.newId ?? (() => crypto.randomUUID());
+    this.refreshStream = deps.refreshStream ?? (() => undefined);
   }
 
   async addProject(params: RpcParams<"projects.add">): Promise<Project> {
@@ -275,12 +279,14 @@ export class ProjectService implements ProjectServicePort {
   }
 
   updatePreferences(params: RpcParams<"preferences.update">): Preferences {
-    return this.unitOfWork.run((tx) => {
+    const updated = this.unitOfWork.run((tx) => {
       const current = tx.getValue(PREFERENCES_KEY, PreferencesSchema) ?? cloneDefaultPreferences();
       const next = mergePreferencesPatch(current, params.patch);
       tx.setValue(PREFERENCES_KEY, next);
       return next;
     });
+    this.refreshStream("preferences");
+    return updated;
   }
 }
 

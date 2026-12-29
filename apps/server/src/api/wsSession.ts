@@ -293,6 +293,10 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
       case "automation":
         subscribeStream(subId, "automation", afterSeq);
         return;
+      case "preferences":
+        // This stream has no events to replay, so a client that comes back needs the snapshot.
+        subscribeStream(subId, "preferences", null);
+        return;
       case "output":
         subscribeLive(subId, outputKey(topic.threadId, topic.itemId));
         return;
