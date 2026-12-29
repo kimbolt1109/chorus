@@ -80,6 +80,7 @@ export class TeamVariantRunner {
     };
     this.deps.variants.set(group.task.id, tracker);
     if (first.oneAtATime === true) {
+      tracker.isInTurn = true;
       pool.increment("workers", first.assignee.profileId);
       const later = actions.slice(1).map(({ assignee }) => pool.reserve(assignee.profileId));
       pool.track(this.runInTurn(group, actions, later, tracker, onSettled));
@@ -95,6 +96,19 @@ export class TeamVariantRunner {
         }),
       );
     }
+  }
+
+  /** How many attempts at a task have begun and are not over. */
+  underWay(taskId: string): number {
+    const tracker = this.deps.variants.get(taskId);
+    if (tracker === undefined) return 0;
+    const left = tracker.expectedCount - tracker.settledCount;
+    return tracker.isInTurn ? Math.min(left, 1) : left;
+  }
+
+  callOff(taskId: string): void {
+    const tracker = this.deps.variants.get(taskId);
+    if (tracker !== undefined) tracker.isCalledOff = true;
   }
 
   /**
@@ -117,7 +131,9 @@ export class TeamVariantRunner {
     }
     for (const [index, action] of actions.entries()) {
       try {
-        await this.runAttempt(group, action, tracker, ready[index] ?? null);
+        const attempt = ready[index] ?? null;
+        if (tracker.isCalledOff) await this.leaveOut(group, action, tracker, attempt);
+        else await this.runAttempt(group, action, tracker, attempt);
       } finally {
         const next = group.signal.aborted ? undefined : actions[index + 1];
         if (next === undefined) {
@@ -132,6 +148,16 @@ export class TeamVariantRunner {
       }
       if (group.signal.aborted) return;
     }
+  }
+
+  private async leaveOut(
+    { project }: VariantGroup,
+    { variant }: StartWorkerAction,
+    tracker: VariantTracker,
+    ready: OpenedAttempt | null,
+  ): Promise<void> {
+    if (variant !== null) tracker.errors.push(`${labelOf(variant)}: not started`);
+    if (ready !== null) await this.discard(project, ready);
   }
 
   private async openAttempt(
@@ -281,10 +307,13 @@ export class TeamVariantRunner {
 
   /** An attempt that something other than its own reply ended is no contestant in a trial. */
   private forgetExposure(runId: string, taskId: string, threadId: string): void {
-    this.deps.persistence.updateTask(runId, taskId, (current) => ({
-      ...current,
-      lessons: current.lessons?.filter((entry) => entry.threadId !== threadId),
-    }));
+    const { persistence } = this.deps;
+    persistence.note(() =>
+      persistence.updateTask(runId, taskId, (current) => ({
+        ...current,
+        lessons: current.lessons?.filter((entry) => entry.threadId !== threadId),
+      })),
+    );
   }
 
   private finish({ run, task, signal }: VariantGroup, tracker: VariantTracker): void {
@@ -302,10 +331,7 @@ export class TeamVariantRunner {
           runId,
           `Every attempt at "${task.planned.id}" ended (${tracker.errors.join("; ")}). They start again when their accounts have quota.`,
         );
-        this.deps.persistence.updateTask(runId, taskId, (current) => ({
-          ...current,
-          status: "ready",
-        }));
+        this.deps.pool.endPhase(runId, taskId, (current) => ({ ...current, status: "ready" }));
         return;
       }
       this.deps.pool.escalateTask(
@@ -322,7 +348,7 @@ export class TeamVariantRunner {
         runId,
         `Only attempt ${sole.label} completed for task "${taskId}"; sending it directly to review.`,
       );
-      this.deps.persistence.updateTask(runId, taskId, (current) => ({
+      this.deps.pool.endPhase(runId, taskId, (current) => ({
         ...current,
         activeThreadId: sole.threadId,
         branch: sole.branch,
@@ -332,7 +358,7 @@ export class TeamVariantRunner {
       }));
       return;
     }
-    this.deps.persistence.updateTask(runId, taskId, (current) => ({
+    this.deps.pool.endPhase(runId, taskId, (current) => ({
       ...current,
       status: "awaiting_judge",
       candidateProfileIds: [...new Set(tracker.candidates.map((c) => c.assignee.profileId))],

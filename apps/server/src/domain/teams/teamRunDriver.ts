@@ -12,6 +12,7 @@ import {
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
+import { StoreRefusedError } from "@/domain/persistence/storeRefused.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { FolderRestores } from "@/domain/threads/folderRestores.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
@@ -104,6 +105,8 @@ export class TeamRunDriver {
   private readonly logger: Logger;
   private readonly lessons: LessonGuidePort;
   private readonly controller = new AbortController();
+  /** Aborted by `stop` alone, while `controller` also ends what a failed run was doing. */
+  private readonly stopping = new AbortController();
   private readonly unregisterAsk: () => void;
   private readonly phases = new Set<Promise<void>>();
   private stopped = false;
@@ -114,6 +117,8 @@ export class TeamRunDriver {
   private prepared = false;
   private scheduling = false;
   private scheduleRequested = false;
+  /** A pass of the scheduler that the store refused is made again, and one is enough. */
+  private isPassKept = false;
   private integrating = false;
   private readonly memoryCap: RunMemoryCap;
   private readonly quotaWaits: QuotaWaits;
@@ -128,6 +133,8 @@ export class TeamRunDriver {
     this.pool = new TeamSessionPool({
       ...deps,
       logger: this.logger,
+      signal: this.controller.signal,
+      onLateEnd: () => this.kickScheduler(),
       hasRoom: (profileId) => this.hasRoom(profileId),
       onSeatLeft: () => {
         this.kickScheduler();
@@ -157,9 +164,23 @@ export class TeamRunDriver {
     this.workers.clearVariant(taskId);
   }
 
-  /** Ends the review of a task that only waits for reviewers; false when one of them is at work. */
-  leaveReview(taskId: string): boolean {
-    return this.reviews.leave(taskId);
+  /** How many agents of a task in flight are at work, or wait for a provider that does not answer. */
+  agentsOf(taskId: string): number {
+    return this.reviews.reviewersOf(taskId) || this.workers.attemptsOf(taskId) || 1;
+  }
+
+  /** Has no more attempts at a task begin. Those under way go on. */
+  callOffAttempts(taskId: string): void {
+    this.workers.callOffAttempts(taskId);
+  }
+
+  /** Whether the review of a task only waits for reviewers, and none of them is at work. */
+  canLeaveReview(taskId: string): boolean {
+    return this.reviews.canLeave(taskId);
+  }
+
+  leaveReview(taskId: string): void {
+    this.reviews.leave(taskId);
   }
 
   async closeTaskThreads(threadIds: readonly string[]): Promise<void> {
@@ -209,7 +230,18 @@ export class TeamRunDriver {
       this.scheduleRequested = true;
       return;
     }
-    this.drainSchedule(hasLookedForRoom);
+    if (this.isPassKept) return;
+    this.isPassKept = true;
+    const pass = (): void => {
+      this.isPassKept = false;
+      try {
+        this.drainSchedule(hasLookedForRoom);
+      } catch (error) {
+        this.isPassKept = error instanceof StoreRefusedError;
+        throw error;
+      }
+    };
+    this.trackPhase(this.deps.persistence.insist(pass, this.controller.signal));
   }
 
   /** Stops the driver cleanly without mutating persisted run/task status (used on shutdown). */
@@ -217,6 +249,7 @@ export class TeamRunDriver {
     if (this.stopped) return;
     this.stopped = true;
     this.controller.abort();
+    this.stopping.abort();
     this.memoryCap.stopLooking();
     this.quotaWaits.stop();
     this.unregisterAsk();
@@ -249,17 +282,20 @@ export class TeamRunDriver {
         return;
       }
       const nextStatus = ctx.run.options.requirePlanApproval ? "awaiting_plan_approval" : "running";
-      this.deps.persistence.applyPlan(
-        ctx.run.id,
-        outcome.value,
-        (current) => ({
-          ...current,
-          status: nextStatus,
-          failure: null,
-          summary: nextStatus === "running" ? null : current.summary,
-        }),
-        { preserveMerged },
-      );
+      const { persistence } = this.deps;
+      const applyPlan = () =>
+        persistence.applyPlan(
+          ctx.run.id,
+          outcome.value,
+          (current) => ({
+            ...current,
+            status: nextStatus,
+            failure: null,
+            summary: nextStatus === "running" ? null : current.summary,
+          }),
+          { preserveMerged },
+        );
+      await persistence.insist(applyPlan, this.controller.signal);
       this.restConductor();
       if (nextStatus === "running") await this.prepareAndKickScheduler(false);
     } catch (error) {
@@ -286,11 +322,15 @@ export class TeamRunDriver {
     const why = /[.!?]$/.test(reason) ? reason : `${reason}.`;
     const next =
       "Your feedback is kept. Finish with what is merged, or send feedback to try again.";
-    persistence.updateRun(runId, (current) => ({
+    const endPlanning = (current: TeamRun): TeamRun => ({
       ...current,
       status: "awaiting_final_approval",
       failure: runFailure(`${why.slice(0, 3000)} ${next}`, cause),
-    }));
+    });
+    await persistence.insist(
+      () => persistence.updateRun(runId, endPlanning),
+      this.controller.signal,
+    );
     this.restConductor();
   }
 
@@ -310,8 +350,11 @@ export class TeamRunDriver {
       this.loadActiveContext("running") !== null &&
       this.deps.persistence.listTasks(run.id).every((task) => DONE_TASK_STATUSES.has(task.status));
     if (!isStillOver) return;
-    if (hasMergedWork) this.integrate(run.id);
-    else this.failRun(reason, UNKNOWN_CAUSE);
+    if (!hasMergedWork) {
+      this.failRun(reason, UNKNOWN_CAUSE);
+      return;
+    }
+    await this.deps.persistence.insist(() => this.integrate(run.id), this.controller.signal);
   }
 
   private integrate(runId: string): void {
@@ -547,21 +590,25 @@ export class TeamRunDriver {
       });
       if (this.isAborted()) return;
 
-      // Read again: a fixer may have weakened a test during the check above.
-      const held = this.deps.persistence.getRun(ctx.run.id)?.heldForOwner ?? [];
-      const nextStatus =
-        ctx.run.options.requireFinalApproval || held.length > 0
-          ? "awaiting_final_approval"
-          : "completed";
-      this.deps.persistence.updateRun(ctx.run.id, (current) => ({
-        ...current,
-        summary: withApprovalNotes(summary, held),
-        status: nextStatus,
-        failure: null,
-      }));
+      const { persistence } = this.deps;
+      const endRun = (current: TeamRun): TeamRun => {
+        // Read here: a fixer may have weakened a test during the check above.
+        const held = current.heldForOwner ?? [];
+        const needsOwner = current.options.requireFinalApproval || held.length > 0;
+        return {
+          ...current,
+          summary: withApprovalNotes(summary, held),
+          status: needsOwner ? "awaiting_final_approval" : "completed",
+          failure: null,
+        };
+      };
+      const ended = await persistence.insist(
+        () => persistence.updateRun(ctx.run.id, endRun),
+        this.controller.signal,
+      );
       this.restConductor();
       this.learnFromRun();
-      if (nextStatus === "completed") await this.cleanupOnTerminal({ removeWorktrees: false });
+      if (ended?.status === "completed") await this.cleanupOnTerminal({ removeWorktrees: false });
     } catch (error) {
       const reason = `Integration failed: ${describeError(error)}`;
       if (!this.isAborted()) this.failRun(reason, causeOf(error));
@@ -621,13 +668,19 @@ export class TeamRunDriver {
   private failRun(reason: string, cause: FailureCause): void {
     if (this.controller.signal.aborted) return;
     this.controller.abort();
-    this.deps.persistence.updateRun(this.deps.runId, (current) => asFailed(current, reason, cause));
-    this.learnFromRun();
-    this.trackPhase(
-      this.cleanupOnTerminal({ removeWorktrees: true }).catch((error: unknown) => {
-        this.logger.warn("team run failure cleanup failed", { runId: this.deps.runId, error });
-      }),
+    this.trackPhase(this.endAsFailed(reason, cause));
+  }
+
+  private async endAsFailed(reason: string, cause: FailureCause): Promise<void> {
+    const { runId, persistence } = this.deps;
+    await persistence.insist(
+      () => persistence.updateRun(runId, (current) => asFailed(current, reason, cause)),
+      this.stopping.signal,
     );
+    this.learnFromRun();
+    await this.cleanupOnTerminal({ removeWorktrees: true }).catch((error: unknown) => {
+      this.logger.warn("team run failure cleanup failed", { runId, error });
+    });
   }
 
   private async cleanupOnTerminal(opts: { removeWorktrees: boolean }): Promise<void> {
@@ -653,7 +706,13 @@ export class TeamRunDriver {
   }
 
   private trackPhase(promise: Promise<void>): void {
-    const wrapped = promise.catch(() => undefined);
+    const wrapped = promise.catch((error: unknown) => {
+      if (this.isAborted()) return;
+      this.logger.error("a step of a team run ended in an error", {
+        runId: this.deps.runId,
+        error,
+      });
+    });
     this.phases.add(wrapped);
     void wrapped.finally(() => {
       this.phases.delete(wrapped);

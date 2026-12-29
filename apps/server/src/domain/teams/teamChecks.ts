@@ -27,7 +27,10 @@ const STORED_CHECK_CHARS = 4_000;
 
 export interface TeamChecksDeps {
   git: WorkspaceGit;
-  persistence: Pick<TeamPersistence, "getRun" | "updateRun" | "postSystem" | "idGenerator">;
+  persistence: Pick<
+    TeamPersistence,
+    "getRun" | "idGenerator" | "insist" | "postSystem" | "updateRun"
+  >;
   folderSettings: Pick<FolderSettings, "given">;
   worktreesDir: string;
   /** Turns that would begin in a folder wait while its files are put back. */
@@ -229,10 +232,11 @@ export class TeamChecks {
         const check: BaseCheck = { ...kept, command, durationMs, commit };
         const isThis = (other: BaseCheck) => other.commit === commit && other.command === command;
         const taken = persistence.getRun(run.id)?.baseChecks?.some(isThis) === true;
-        persistence.updateRun(run.id, (current) => ({
+        const note = (current: TeamRun): TeamRun => ({
           ...current,
           baseChecks: [...(current.baseChecks ?? []).filter((other) => !isThis(other)), check],
-        }));
+        });
+        await persistence.insist(() => persistence.updateRun(run.id, note), signal);
         if (!check.passed && !taken) {
           persistence.postSystem(
             run.id,

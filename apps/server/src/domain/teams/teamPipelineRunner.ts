@@ -92,7 +92,7 @@ export class TeamPipelineRunner {
     const stages = task.planned.stages ?? [];
     const stage = stages[action.stageIndex];
     if (stage === undefined || stage.id !== action.stageId) {
-      this.deps.pool.escalateTask(
+      this.deps.pool.escalateInPass(
         run.id,
         task.id,
         `Pipeline stage ${action.stageIndex + 1} (${action.stageId}) is not in the plan`,
@@ -206,6 +206,7 @@ export class TeamPipelineRunner {
         freshBranch: worktree.branch !== task.branch,
         // What a failed stage leaves uncommitted is reset before the next one starts.
         measure: "commit",
+        signal,
       });
       const merged = await this.deps.pool.mergedWork(run.id, task, worktree.path);
       // The folder was reset above, so nothing of a failed stage's own work is in it. What a stage
@@ -306,7 +307,7 @@ export class TeamPipelineRunner {
       const latest = this.deps.persistence.listTasks(run.id).find((entry) => entry.id === task.id);
       const completedStages = [...(latest?.pipeline?.completedStages ?? []), record];
       const final = action.stageIndex + 1 >= stages.length;
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      this.deps.pool.endPhase(run.id, task.id, (current) => ({
         ...current,
         status: final ? "awaiting_review" : "ready",
         attempts: 0,

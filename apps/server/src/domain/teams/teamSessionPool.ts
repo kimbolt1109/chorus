@@ -3,7 +3,6 @@ import { join } from "node:path";
 import {
   ConflictError,
   UnsupportedError,
-  type EscalationCode,
   type McpServerSpec,
   type ModelRef,
   type PermissionMode,
@@ -32,6 +31,11 @@ import type { TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import type { ActiveRoleCounts, TeamPersistence } from "./teamPersistence.js";
 
+type EscalationMarks = Pick<
+  TeamTask,
+  "escalationCode" | "freshRetry" | "mergeGap" | "reviewGap" | "reviewPanel" | "unmergeable"
+>;
+
 export interface TeamSessionPoolDeps {
   runId: string;
   store: Store;
@@ -48,6 +52,10 @@ export interface TeamSessionPoolDeps {
   hasRoom?: (profileId: string) => boolean;
   /** An agent that waits long gave up its place. */
   onSeatLeft?: () => void;
+  /** Aborted when the run stops: what the store has not taken by then is not written any more. */
+  signal?: AbortSignal;
+  /** A phase of a task had ended, and only now the store took that. */
+  onLateEnd?: () => void;
   logger?: Logger;
 }
 
@@ -224,7 +232,10 @@ export class TeamSessionPool {
   }
 
   track(promise: Promise<void>): void {
-    const wrapped = promise.catch(() => undefined);
+    const wrapped = promise.catch((error: unknown) => {
+      if (this.deps.signal?.aborted === true) return;
+      this.logger.error("work of a team run ended in an error", { runId: this.deps.runId, error });
+    });
     this.inFlight.add(wrapped);
     void wrapped.finally(() => {
       this.inFlight.delete(wrapped);
@@ -342,26 +353,52 @@ export class TeamSessionPool {
     return mergedWorkFor(this.deps.git, this.deps.persistence.listTasks(runId), task, cwd);
   }
 
-  escalateTask(runId: string, taskId: string, reason: string, code?: EscalationCode): void {
-    this.deps.persistence.updateTask(runId, taskId, (current) => ({
-      ...current,
-      status: "escalated",
-      escalation: reason,
-      escalationCode: code,
-    }));
+  /** Hands a task to its owner. `marks` say what a retry of it is to do. */
+  escalateTask(runId: string, taskId: string, reason: string, marks: EscalationMarks = {}): void {
+    this.endPhase(runId, taskId, (current) => escalated(current, reason, marks));
+  }
+
+  /**
+   * The same within a pass of the scheduler. A pass that the store refuses is made again as a whole;
+   * a task that is only going to change would have it look at the same thing for ever.
+   */
+  escalateInPass(runId: string, taskId: string, reason: string): void {
+    this.deps.persistence.updateTask(runId, taskId, (current) => escalated(current, reason));
+  }
+
+  /**
+   * Writes what became of a task at the end of a turn, a round or a merge. Without that the task is
+   * in the hands of nobody, so on a full disk it is written later, and the scheduler looks again.
+   */
+  endPhase(runId: string, taskId: string, mutate: (task: TeamTask) => TeamTask): void {
+    const { persistence, signal, onLateEnd } = this.deps;
+    const endedAs = persistence.listTasks(runId).find(({ id }) => id === taskId)?.status;
+    let isMade = false;
+    const made = persistence.insist(() => {
+      persistence.updateTask(runId, taskId, (current) => {
+        // What the owner did with the task in the meantime stands.
+        return current.status === endedAs ? mutate(current) : current;
+      });
+      isMade = true;
+    }, signal);
+    if (!isMade) this.track(made.then(() => onLateEnd?.()));
   }
 
   /** Agent settings changed in the task's folder: no agent opens there again, on a retry neither. */
   refuseFolder(runId: string, task: TeamTask, reason: string): void {
-    const { persistence } = this.deps;
-    persistence.updateTask(runId, task.id, (current) => ({
-      ...current,
-      freshRetry: true,
-      reviewPanel: undefined,
-    }));
-    persistence.postSystem(runId, `Task "${task.planned.id}": ${reason}`);
-    this.escalateTask(runId, task.id, reason);
+    this.deps.persistence.postSystem(runId, `Task "${task.planned.id}": ${reason}`);
+    this.escalateTask(runId, task.id, reason, { freshRetry: true, reviewPanel: undefined });
   }
+}
+
+function escalated(task: TeamTask, reason: string, marks: EscalationMarks = {}): TeamTask {
+  return {
+    ...task,
+    status: "escalated",
+    escalation: reason,
+    escalationCode: undefined,
+    ...marks,
+  };
 }
 
 export async function commitIfDirty(

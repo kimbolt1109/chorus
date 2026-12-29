@@ -46,7 +46,7 @@ import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessio
 import { isOutOfQuota, runStructuredTurn } from "./teamStructuredTurn.js";
 import { TeamVariantRunner } from "./teamVariantRunner.js";
 import { resolveSoloAssignee, resolveVariantActions } from "./workerAssignment.js";
-import { openWorkerPlace } from "./workerPlace.js";
+import { canReopen, openWorkerPlace } from "./workerPlace.js";
 
 export interface TeamWorkerRunnerDeps {
   store: Store;
@@ -121,6 +121,14 @@ export class TeamWorkerRunner {
     this.variants.delete(taskId);
   }
 
+  attemptsOf(taskId: string): number {
+    return this.group.underWay(taskId);
+  }
+
+  callOffAttempts(taskId: string): void {
+    this.group.callOff(taskId);
+  }
+
   dispatchWorkerGroup(
     run: TeamRun,
     project: Project,
@@ -141,7 +149,7 @@ export class TeamWorkerRunner {
 
       const assignee = choice.assignee;
       const isOwn = task.assignee !== null && isSameModelRef(task.assignee, assignee);
-      if (task.cutOffThreadId !== undefined && !isOwn) {
+      if (task.cutOffThreadId !== undefined && !(isOwn && canReopen(this.deps.store, task))) {
         this.deps.handOver(run, task);
         return;
       }
@@ -259,6 +267,7 @@ export class TeamWorkerRunner {
         cwd: worktree.path,
         freshBranch: !continued,
         measure: "files",
+        signal: opts.signal,
       });
       const brief = withApproach(task.planned.brief, opts.approach);
       const outcome = await this.runResultTurn(
@@ -297,7 +306,7 @@ export class TeamWorkerRunner {
       }
       await commitIfDirty(this.deps.git, worktree.path, `team(${run.id}): ${task.planned.id}`);
       if (opts.signal.aborted) return;
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      this.deps.pool.endPhase(run.id, task.id, (current) => ({
         ...current,
         result: outcome.value,
         status: "awaiting_review",

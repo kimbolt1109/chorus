@@ -45,6 +45,10 @@ export interface VariantTracker {
   errors: string[];
   /** Whether a usage limit ended one of the attempts. */
   isCutOff?: boolean;
+  /** Set while one attempt begins only when the one before it is over. */
+  isInTurn?: true;
+  /** The owner wants something else done with the task, so no other attempt begins. */
+  isCalledOff?: true;
 }
 
 export interface ImplementerRequest {
@@ -155,22 +159,24 @@ export class TeamJudgeRunner {
           readOnlyHandoff(task, judge, "chair", `Judge candidates: ${task.planned.title}`),
         ) ?? null;
 
-      const seed = this.deps.persistence.idGenerator();
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-        ...current,
-        judgeSeed: seed,
-      }));
+      const { persistence } = this.deps;
+      const seed = persistence.idGenerator();
+      const noteSeed = (current: TeamTask): TeamTask => ({ ...current, judgeSeed: seed });
       const shown = seededOrder(tracker.candidates, seed, (c) => c.label);
-      const opened = this.deps.pool.openAgentThread({
-        runId: run.id,
-        projectId: project.id,
-        taskId: task.id,
-        role: "judge",
-        title: `Judge: ${task.planned.title}`,
-        modelRef: judge,
-        mode: "plan",
-        worktree: null,
-      });
+      // Every attempt is finished work, which a judge that cannot be opened now would throw away.
+      await persistence.insist(() => persistence.updateTask(run.id, task.id, noteSeed), signal);
+      const openJudge = () =>
+        this.deps.pool.openAgentThread({
+          runId: run.id,
+          projectId: project.id,
+          taskId: task.id,
+          role: "judge",
+          title: `Judge: ${task.planned.title}`,
+          modelRef: judge,
+          mode: "plan",
+          worktree: null,
+        });
+      const opened = await persistence.insist(openJudge, signal);
       judgeThreadId = opened.thread.id;
 
       const outcome = await runStructuredTurn({
@@ -208,7 +214,7 @@ export class TeamJudgeRunner {
       if (isOutOfQuota(outcome) && !signal.aborted) {
         // The candidates stay as they are, for another judge or for this one after the reset.
         sayOutOfQuota(this.deps.persistence, run.id, opened.thread.title, outcome.reason);
-        this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+        this.deps.pool.endPhase(run.id, task.id, (current) => ({
           ...current,
           status: "awaiting_judge",
         }));
@@ -237,12 +243,9 @@ export class TeamJudgeRunner {
         synthesis === ""
           ? `Judge selected ${winner.label} for "${task.planned.id}": ${block.reasons}`
           : `Judge selected ${winner.label} for "${task.planned.id}": ${block.reasons}\n\nSynthesis:\n${synthesis}`;
-      this.deps.persistence.postMessage(
-        run.id,
-        { role: "judge", label: opened.thread.title, threadId: opened.thread.id },
-        "all",
-        note,
-      );
+      const { thread } = opened;
+      const from = { role: "judge" as const, label: thread.title, threadId: thread.id };
+      persistence.note(() => persistence.postMessage(run.id, from, "all", note));
 
       if (mode === "best_of_n") {
         await this.takeAttempt(run.id, project.path, task.id, tracker.candidates, winner);
@@ -250,7 +253,7 @@ export class TeamJudgeRunner {
       }
 
       // The scheduler starts whoever carries it out, and a restart finds the decision on the task.
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      this.deps.pool.endPhase(run.id, task.id, (current) => ({
         ...current,
         status: "ready",
         assignee: winner.assignee,
@@ -307,7 +310,7 @@ export class TeamJudgeRunner {
     winner: CandidateRecord,
   ): Promise<void> {
     await this.cleanupLosingCandidates(projectPath, candidates, winner.threadId);
-    this.deps.persistence.updateTask(runId, taskId, (current) => ({
+    this.deps.pool.endPhase(runId, taskId, (current) => ({
       ...current,
       activeThreadId: winner.threadId,
       branch: winner.branch,

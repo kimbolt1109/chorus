@@ -6,7 +6,7 @@ import { getLogger } from "@/lib/logger.js";
 import { aProject, aProviderEntry, aTeamRun, aTeamTask, aThread } from "@tests/support/entities.js";
 import { folderSettingsFor } from "@tests/support/folderSettings.js";
 
-import { canResumeReview, keepFailedWork } from "./failedWork.js";
+import { canMergeAgain, canResumeReview, keepFailedWork } from "./failedWork.js";
 
 const WORKTREE = { path: "/wt/alpha", branch: "chorus/task/alpha", baseRef: "base" };
 
@@ -20,6 +20,10 @@ interface Setup {
   edited?: string[];
   /** The run's only agent loads the project .env. */
   readsEnv?: boolean;
+  /** The worker's thread was deleted. */
+  isDeleted?: boolean;
+  /** Where the task's branch left the run's; null when the branch is gone. */
+  parted?: string | null;
 }
 
 function setup(options: Setup = {}) {
@@ -37,10 +41,14 @@ function setup(options: Setup = {}) {
       ),
     commitAll,
     headCommit: async () => options.head ?? "seen",
+    mergeBase: async () => options.parted ?? null,
     diff: async () => ({ files: (options.edited ?? []).map((path) => ({ path })) }),
   } as unknown as WorkspaceGit;
   const thread = aThread({ id: "th", worktree: WORKTREE });
-  const store = { getThread: () => thread, listRuns: () => [] } as unknown as Store;
+  const store = {
+    getThread: () => (options.isDeleted === true ? null : thread),
+    listRuns: () => [],
+  } as unknown as Store;
   const entry = aProviderEntry();
   const capabilities = { ...entry.capabilities, readsProjectEnvFile: options.readsEnv === true };
   const providers = { getEntry: () => ({ ...entry, capabilities }) };
@@ -115,6 +123,19 @@ describe("keepFailedWork", () => {
     expect(commitAll).not.toHaveBeenCalled();
   });
 
+  it("keeps the branch of a worker whose thread was deleted, and says when that is gone too", async () => {
+    const keep = (parted: string | null) =>
+      keepFailedWork(setup({ isDeleted: true, parted }).deps, run, project, failedTask());
+
+    const kept = await keep("fork");
+    expect(kept.prior).toMatchObject({ branch: WORKTREE.branch, baseRef: "fork" });
+    expect(kept.lostBranch).toBeUndefined();
+
+    const lost = await keep(null);
+    expect(lost.prior.branch).toBeUndefined();
+    expect(lost.lostBranch).toBe(WORKTREE.branch);
+  });
+
   it("keeps the branch after a changed .env that no agent of the run loads", async () => {
     const { prior, unsaved } = await keepFailedWork(
       setup({ settings: [".env"] }).deps,
@@ -152,6 +173,17 @@ describe("keepFailedWork", () => {
     expect(skipped.prior.branch).toBeUndefined();
     expect(plain.commitAll).not.toHaveBeenCalled();
     expect(edited.commitAll).not.toHaveBeenCalled();
+  });
+});
+
+describe("canMergeAgain", () => {
+  it("is true only for finished work whose merge was cut short, and without a note", () => {
+    const cut = failedTask({ mergeGap: true });
+
+    expect(canMergeAgain(cut, "")).toBe(true);
+    expect(canMergeAgain(cut, "Use tabs")).toBe(false);
+    expect(canMergeAgain({ ...cut, branch: null }, "")).toBe(false);
+    expect(canMergeAgain(failedTask({ unmergeable: true }), "")).toBe(false);
   });
 });
 

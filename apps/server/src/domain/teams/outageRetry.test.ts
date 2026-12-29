@@ -319,6 +319,21 @@ describe("several turns on one account", () => {
     expect(rig.tries).toHaveLength(count);
   });
 
+  it("are known to wait, by themselves or in line, until they try again or are stopped", async () => {
+    const rig = setup((_, thread) => (thread === "a" || thread === "c" ? OVERLOADED : null));
+    void rig.start("a");
+    void rig.start("c");
+    await rig.clock.runTo(2 * SECOND);
+    expect(["a", "b", "c"].map((id) => rig.outages.isWaiting(id))).toEqual([true, false, true]);
+    await rig.clock.runTo(5 * SECOND);
+    await rig.start("b");
+    await rig.clock.runTo(2 * MINUTE);
+    expect(["a", "b", "c"].map((id) => rig.outages.isWaiting(id))).toEqual([true, false, true]);
+    rig.outages.giveUp(["a"]);
+    await rig.clock.runTo(2 * MINUTE + SECOND);
+    expect(["a", "b", "c"].map((id) => rig.outages.isWaiting(id))).toEqual([false, false, true]);
+  });
+
   it("start their first try only when the account answers again", async () => {
     const rig = setup(outFor(4 * MINUTE));
     void rig.start("a");

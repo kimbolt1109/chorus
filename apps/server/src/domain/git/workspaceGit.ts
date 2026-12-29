@@ -103,6 +103,8 @@ export interface WorkspaceGit {
    * name. False when either is not there.
    */
   isAncestor(cwd: string, commit: string, of: string): Promise<boolean>;
+  /** The commit at which two commits or branches parted; null when either is not there. */
+  mergeBase(cwd: string, one: string, other: string): Promise<string | null>;
   /** Whether a branch, here or as last fetched, or a tag holds the commit checked out in `cwd`. */
   isOnBranch(cwd: string): Promise<boolean>;
   /**

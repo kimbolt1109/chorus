@@ -36,6 +36,9 @@ describe("whole team runs under changing memory, busy accounts and quota that ru
         "park_task",
         "hand_over",
         "restart",
+        "go_on",
+        "carry_out",
+        "worn_out",
       ]) {
         expect(seen).toContain(type);
       }

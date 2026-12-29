@@ -24,7 +24,7 @@ import { overrideTeamTurns } from "./teamTurnOverride.js";
 
 export interface OwnerMessagesDeps {
   store: Pick<Store, "getThread" | "listThreads" | "listTeamMessages">;
-  persistence: Pick<TeamPersistence, "postMessage" | "updateMessages" | "requireRun">;
+  persistence: Pick<TeamPersistence, "note" | "postMessage" | "requireRun" | "updateMessages">;
   threads: Pick<ThreadServicePort, "steerTeamTurn">;
   logger: Logger;
 }
@@ -175,10 +175,16 @@ export class OwnerMessages {
 
   private setGiven(thread: Thread, messageIds: readonly string[], isGiven: boolean): void {
     if (thread.team === null || messageIds.length === 0) return;
-    this.deps.persistence.updateMessages(thread.team.runId, messageIds, (message): TeamMessage => {
+    const { runId } = thread.team;
+    const { persistence } = this.deps;
+    const mark = (message: TeamMessage): TeamMessage => {
       const others = withoutReader(message, thread.id);
       if (!isGiven) return others;
       return { ...others, deliveredTo: [...(others.deliveredTo ?? []), thread.id] };
+    };
+    // A turn neither fails nor loses its answer because this cannot be saved now.
+    persistence.note(() => {
+      persistence.updateMessages(runId, messageIds, mark);
     });
   }
 }

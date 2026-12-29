@@ -229,10 +229,12 @@ export const TeamTaskSchema = z.object({
   freshRetry: z.boolean().optional(),
   /** Set by a retry, for the worker it starts. */
   priorAttempt: PriorAttemptSchema.optional(),
-  /** The branch did not merge, so a retry starts a new one. */
+  /** A resolver could not merge the branch, so a retry starts a new one. */
   unmergeable: z.boolean().optional(),
   /** The last round lost a reviewer and nothing else, so a retry asks only for the missing ones. */
   reviewGap: z.boolean().optional(),
+  /** The work is done and only its merge was cut short, so a retry just merges it again. */
+  mergeGap: z.boolean().optional(),
   /** Present while a round is under way. */
   reviewPanel: ReviewPanelSchema.optional(),
   /** Present while an agent of the task waits for a provider that does not answer. */

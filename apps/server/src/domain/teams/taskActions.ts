@@ -19,8 +19,9 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import type { Logger } from "@/lib/logger.js";
 
-import { canResumeReview, keepFailedWork } from "./failedWork.js";
+import { canMergeAgain, canResumeReview, keepFailedWork } from "./failedWork.js";
 import type { FolderSettings } from "./folderSettings.js";
+import type { ProviderOutages } from "./providerOutages.js";
 import { OUT_OF_QUOTA } from "./quotaStops.js";
 import { canChangeHands } from "./quotaWaits.js";
 import type { TaskClaims } from "./taskClaims.js";
@@ -51,8 +52,8 @@ export interface TaskActionsDeps {
   /** The run's driver when it has one; the task's threads are then closed through it. */
   driverOf: (runId: string) => TeamRunDriver | undefined;
   startRunning: (runId: string) => void;
-  /** Has these threads stop waiting for a provider that does not answer. */
-  stopWaiting: (threadIds: readonly string[]) => void;
+  /** The agents that wait for a provider that does not answer. */
+  outages: Pick<ProviderOutages, "isWaiting" | "giveUp">;
   /** Has these accounts tried again, and all whose usage limit nobody knows the end of. */
   forgetLimits: (profileIds: readonly string[]) => void;
   /** Throws while the run is being finished or cancelled. */
@@ -78,6 +79,15 @@ const IN_FLIGHT_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([
   "merging",
 ]);
 
+/** What the scheduler takes up by itself, with the work that is there. */
+const GOES_ON_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([
+  "awaiting_judge",
+  "awaiting_review",
+  "reviewed",
+  "passed",
+  "merged",
+]);
+
 /** How long an agent may take to put its task down: it saves what is in the folder first. */
 const PUT_DOWN_MS = 10_000;
 
@@ -92,15 +102,15 @@ export class TaskActions {
     if (TERMINAL_RUN_STATUSES.has(run.status)) {
       throw new ConflictError(`Team run "${run.id}" is already ${run.status}`);
     }
-    const task = await this.withoutOutage(run.id, params.taskId);
     if (params.assignee !== null) {
+      const { planned } = persistence.requireTask(run.id, params.taskId);
       const provider = providers.getEntry(params.assignee.profileId);
       if (provider === null) throw new NotFoundError("Provider profile", params.assignee.profileId);
       if (!provider.profile.enabled) {
         throw new ValidationError(`Provider profile "${params.assignee.profileId}" is disabled`);
       }
       const project = this.deps.store.getProject(run.projectId);
-      const mode = startingMode(task.planned, project?.defaultMode);
+      const mode = startingMode(planned, project?.defaultMode);
       if (mode !== undefined && !provider.capabilities.permissionModes.includes(mode)) {
         const needs = mode === "plan" ? "this task needs" : "this project uses";
         throw new ValidationError(
@@ -108,6 +118,8 @@ export class TaskActions {
         );
       }
     }
+    // An agent that waits is only stopped once the account can take the task.
+    const task = await this.withoutOutage(run, params.taskId);
     const isWaiting = task.parked !== undefined && canChangeHands(task);
     if (!ASSIGNABLE_TASK_STATUSES.has(task.status) && !isWaiting) {
       throw new ConflictError(`Cannot reassign task "${task.id}" while status is "${task.status}"`);
@@ -140,16 +152,22 @@ export class TaskActions {
     this.deps.assertRunUnlocked(params.runId);
     const run = this.deps.persistence.requireRun(params.runId);
     if (run.status !== "running") throw new ConflictError(`Team run "${run.id}" is not running`);
-    const task = await this.withoutOutage(run.id, params.taskId);
-    this.deps.forgetLimits(accountsOf(run, task));
+    const before = this.deps.persistence.requireTask(run.id, params.taskId);
+    const task = await this.withoutOutage(run, params.taskId);
+    // Without the agent that waited, the task goes on with what the others have done.
+    const goesOn = before.outage !== undefined && GOES_ON_TASK_STATUSES.has(task.status);
+    if (goesOn) return { ok: true };
+    // A resolver may be of any account, so for a merge one that is without quota is still avoided.
+    const note = params.note?.trim() ?? "";
+    if (!canMergeAgain(task, note)) this.deps.forgetLimits(accountsOf(run, task));
     if (task.parked !== undefined) {
-      await this.goOnNow(run, task, params.note?.trim() ?? "");
+      await this.goOnNow(run, task, note);
       return { ok: true };
     }
     if (task.status !== "escalated" && task.status !== "failed") {
       throw new ConflictError(`Task "${task.id}" cannot be retried from status "${task.status}"`);
     }
-    await this.change(run, task, () => this.prepareRetry(run, task, params.note?.trim() ?? ""));
+    await this.change(run, task, () => this.prepareRetry(run, task, note));
     return { ok: true };
   }
 
@@ -159,10 +177,10 @@ export class TaskActions {
     if (TERMINAL_RUN_STATUSES.has(run.status)) {
       throw new ConflictError(`Team run "${run.id}" is already ${run.status}`);
     }
-    const task = await this.withoutOutage(run.id, params.taskId);
+    const task = await this.withoutOutage(run, params.taskId);
     const isInFlight =
       IN_FLIGHT_TASK_STATUSES.has(task.status) &&
-      (task.parked === undefined || this.deps.driverOf(run.id)?.leaveReview(task.id) !== true);
+      (task.parked === undefined || this.deps.driverOf(run.id)?.canLeaveReview(task.id) !== true);
     if (task.status === "merged" || task.status === "cancelled" || isInFlight) {
       throw new ConflictError(`Task "${task.id}" cannot be skipped from status "${task.status}"`);
     }
@@ -176,6 +194,7 @@ export class TaskActions {
         escalation: null,
         reviewPanel: undefined,
       }));
+      this.deps.driverOf(run.id)?.leaveReview(task.id);
       if (run.status === "running") this.deps.startRunning(run.id);
       await this.teardown(run, task);
     });
@@ -184,26 +203,40 @@ export class TaskActions {
 
   /**
    * The task, taken from an agent that only waits for its provider to answer: the owner wants
-   * something else done with it. It is then as any task whose agent failed.
+   * something else done with it. It is then as any task whose agent failed. While another agent is
+   * at work on it, nothing is stopped.
    */
-  private async withoutOutage(runId: string, taskId: string): Promise<TeamTask> {
-    const { persistence, stopWaiting } = this.deps;
-    const task = persistence.requireTask(runId, taskId);
+  private async withoutOutage(run: TeamRun, taskId: string): Promise<TeamTask> {
+    const { persistence, claims, outages } = this.deps;
+    const task = persistence.requireTask(run.id, taskId);
     if (task.outage === undefined || !IN_FLIGHT_TASK_STATUSES.has(task.status)) return task;
-    const threads = this.deps.store
-      .listThreads({ projectId: persistence.requireRun(runId).projectId, includeArchived: true })
-      .filter(({ team }) => team?.runId === runId && team.taskId === taskId);
-    stopWaiting(threads.map(({ id }) => id));
-    const until = Date.now() + PUT_DOWN_MS;
-    for (;;) {
-      const now = persistence.requireTask(runId, taskId);
-      if (!IN_FLIGHT_TASK_STATUSES.has(now.status)) return now;
-      if (Date.now() > until) {
-        throw new ConflictError(
-          `Another agent still works on task "${now.planned.id}". Try again when it is done`,
-        );
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20));
+    const stillAtWork = new ConflictError(
+      `Another agent still works on task "${task.planned.id}". Try again when it is done`,
+    );
+    const driver = this.deps.driverOf(run.id);
+    const waiting = this.deps.store
+      .listThreads({ projectId: run.projectId, includeArchived: true })
+      .filter(({ team }) => team?.runId === run.id && team.taskId === taskId)
+      .map(({ id }) => id)
+      .filter((id) => outages.isWaiting(id));
+    if (waiting.length < (driver?.agentsOf(taskId) ?? 1)) throw stillAtWork;
+    try {
+      // Claimed, so that the scheduler does not take up what is left before the owner's wish is done.
+      return await claims.hold(run.id, taskId, async () => {
+        driver?.callOffAttempts(taskId);
+        outages.giveUp(waiting);
+        const until = Date.now() + PUT_DOWN_MS;
+        for (;;) {
+          this.deps.assertRunUnlocked(run.id);
+          const now = persistence.requireTask(run.id, taskId);
+          if (!IN_FLIGHT_TASK_STATUSES.has(now.status)) return now;
+          if (Date.now() > until) throw stillAtWork;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      });
+    } finally {
+      // The caller goes on first. If it refuses, the scheduler still has to look at the task again.
+      setImmediate(() => this.deps.driverOf(run.id)?.kickScheduler());
     }
   }
 
@@ -236,11 +269,11 @@ export class TaskActions {
 
   /** Takes a task from the account that was cut off while it worked on it. */
   private async takeWork(run: TeamRun, task: TeamTask): Promise<void> {
-    if (task.planned.topology === "solo") {
+    if (task.planned.topology === "solo" || task.approach !== undefined) {
       await this.saveForAnother(run, task);
       return;
     }
-    // The next stage goes on in the same folder, and what a debate decided is on the task.
+    // The next stage goes on in the same folder.
     this.deps.persistence.updateTask(run.id, task.id, (current) => ({
       ...current,
       cutOffThreadId: undefined,
@@ -252,7 +285,11 @@ export class TaskActions {
       run,
       { ...task, escalation: OUT_OF_QUOTA },
       {
-        kept: { restarts: task.restarts, cutOffRound: task.cutOffRound },
+        kept: {
+          restarts: task.restarts,
+          cutOffRound: task.cutOffRound,
+          approach: task.approach,
+        },
         keepsReview: task.reviewRound > 0,
         still: () => this.assertUnchanged(run, task),
       },
@@ -261,7 +298,14 @@ export class TaskActions {
 
   private async prepareRetry(run: TeamRun, task: TeamTask, note: string): Promise<void> {
     const { persistence } = this.deps;
-    if (await canResumeReview(this.deps, task, note)) {
+    if (canMergeAgain(task, note)) {
+      this.assertUnchanged(run, task);
+      persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        status: "passed",
+        escalation: null,
+      }));
+    } else if (await canResumeReview(this.deps, task, note)) {
       this.assertUnchanged(run, task);
       // The same round again; reviewers who answered it are not asked twice.
       persistence.updateTask(run.id, task.id, (current) => ({
@@ -272,11 +316,15 @@ export class TaskActions {
         reviewGap: undefined,
       }));
     } else {
-      await this.startOver(run, task, { note, still: () => this.assertUnchanged(run, task) });
+      // One that lacked only quota is not debated again, and what its implementer left is kept.
+      const lackedQuota = task.escalationCode === "no_quota" || task.cutOffThreadId !== undefined;
+      const kept = lackedQuota ? { approach: task.approach } : {};
+      await this.startOver(run, task, { note, kept, still: () => this.assertUnchanged(run, task) });
     }
     if (note !== "") {
       const user = { role: "user" as const, label: "User", threadId: null };
-      persistence.postMessage(run.id, user, "all", `Retrying "${task.planned.id}": ${note}`);
+      const text = `Retrying "${task.planned.id}": ${note}`;
+      persistence.note(() => persistence.postMessage(run.id, user, "all", text));
     }
     this.deps.startRunning(run.id);
   }
@@ -307,6 +355,12 @@ export class TaskActions {
       persistence.postSystem(
         run.id,
         `Task "${task.planned.id}": the failed attempt's uncommitted work was not committed (${unsaved.error}), so its folder was kept: ${unsaved.path}`,
+      );
+    }
+    if (work?.lostBranch !== undefined) {
+      persistence.postSystem(
+        run.id,
+        `Task "${task.planned.id}" starts over: its branch ${work.lostBranch} is gone, and the work so far with it.`,
       );
     }
     const keepWorktrees = canKeepPipelineStages(task) || unsaved !== null;

@@ -66,7 +66,7 @@ export class TeamReviewMergeRunner {
     const threadId = task.activeThreadId;
     const assignee = task.assignee;
     if (threadId === null || assignee === null) {
-      this.deps.pool.escalateTask(
+      this.deps.pool.escalateInPass(
         run.id,
         task.id,
         "Cannot send review feedback back: missing worker thread",
@@ -98,12 +98,13 @@ export class TeamReviewMergeRunner {
     signal: AbortSignal,
     onSettled: () => void,
   ): void {
-    this.deps.pool.active.merging = true;
     this.deps.persistence.updateTask(run.id, task.id, (current) => ({
       ...current,
       status: "merging",
       escalation: null,
+      mergeGap: undefined,
     }));
+    this.deps.pool.active.merging = true;
 
     this.deps.pool.track(
       this.runMerge(run, project, task, signal, onSettled).finally(() => {
@@ -169,6 +170,7 @@ export class TeamReviewMergeRunner {
               cwd: workerThread.worktree.path,
               freshBranch: false,
               measure: "files",
+              signal,
             });
       await assertSafeToOpen(
         this.deps.folderSettings,
@@ -219,7 +221,7 @@ export class TeamReviewMergeRunner {
         );
       }
       if (signal.aborted) return;
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      this.deps.pool.endPhase(run.id, task.id, (current) => ({
         ...current,
         result: outcome.value,
         status: "awaiting_review",
@@ -254,7 +256,7 @@ export class TeamReviewMergeRunner {
         task.workerThreadIds.map((threadId) => this.deps.pool.closeThread(threadId)),
       );
       await this.deps.pool.cleanupTaskWorktrees(project.path, task.workerThreadIds);
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      this.deps.pool.endPhase(run.id, task.id, (current) => ({
         ...current,
         status: "merged",
         // A merge that weakened tests stays marked on the task until the owner approves the run.
@@ -268,17 +270,28 @@ export class TeamReviewMergeRunner {
       const { checks, integration } = this.deps;
       const merged = await integration.mergeAndCheck(run, project, task, checks, signal, settle);
       if (merged.ok || signal.aborted) return;
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-        ...current,
-        unmergeable: true,
-      }));
-      this.deps.pool.escalateTask(run.id, task.id, merged.reason);
+      if (merged.isUnresolved) {
+        this.deps.pool.escalateTask(run.id, task.id, merged.reason, { unmergeable: true });
+      } else {
+        this.leaveUnmerged(run, task, merged.reason);
+      }
     } catch (error) {
       if (isIn) {
         this.logger.warn("a step after a merge failed", { runId: run.id, taskId: task.id, error });
       } else if (!signal.aborted) {
-        this.deps.pool.escalateTask(run.id, task.id, `Merge failed: ${describeError(error)}`);
+        this.leaveUnmerged(run, task, `Merge failed: ${describeError(error)}`);
       }
     }
+  }
+
+  /** The merge did not get as far as a conflict that nobody can resolve, so it can be made again. */
+  private leaveUnmerged(run: TeamRun, task: TeamTask, reason: string): void {
+    const { pool } = this.deps;
+    if (task.branch === null) {
+      pool.escalateTask(run.id, task.id, reason);
+      return;
+    }
+    const what = `${reason.replace(/\.$/, "")}. The finished work stays on branch ${task.branch}, and a retry only merges it again.`;
+    pool.escalateTask(run.id, task.id, what, { mergeGap: true });
   }
 }
