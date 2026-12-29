@@ -1,4 +1,4 @@
-import type { PlannedTask, ReviewVerdict, TeamOptions } from "@chorus/core";
+import type { PlannedTask, ReviewVerdict, TeamOptions, TeamTask } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDirs } from "@tests/support/gitRepo.js";
@@ -6,7 +6,7 @@ import { aTeamRun, aTeamTask } from "@tests/support/entities.js";
 import { onSmallDisk } from "@tests/support/smallDisk.js";
 
 import { REJECT } from "./panelRig.js";
-import { AGY, CLAUDE, routedTo, startQuotaRun } from "./quotaRig.js";
+import { AGY, CLAUDE, CODEX, routedTo, startQuotaRun } from "./quotaRig.js";
 import { agents, ALPHA, failed, PASS, result, write, type Reply } from "./retryRig.js";
 import {
   cleanupTeamHarnesses,
@@ -284,6 +284,49 @@ describe("a team run on a disk that is full for a while", () => {
     await run.settle();
 
     expect(run.task().status).toBe("merged");
+  });
+
+  it("leaves a task with the account its owner picks after a hand-over found no room", async () => {
+    let start = (): void => undefined;
+    const isReady = new Promise<void>((resolve) => (start = resolve));
+    const accounts: string[] = [];
+    const disk = onSmallDisk(() =>
+      startQuotaRun({
+        plan: { brief: LONG },
+        options: { routing: routedTo([CLAUDE, CODEX]) },
+        worker: async (turn, limit) => {
+          await isReady;
+          accounts.push(turn.thread.profileId);
+          write(turn, "alpha.txt");
+          return accounts.length === 1 ? limit(3) : result();
+        },
+      }),
+    );
+    const run = await disk.opened;
+    const { git } = run.harness;
+    const handedOver = new Promise<void>((resolve) => {
+      const { listWorktrees } = git;
+      git.listWorktrees = (...args) => {
+        if (run.task().cutOffThreadId !== undefined) {
+          git.listWorktrees = listWorktrees;
+          disk.fill();
+          resolve();
+        }
+        return listWorktrees(...args);
+      };
+    });
+    start();
+    await handedOver;
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+
+    disk.makeRoom();
+    const { id } = run.task();
+    await run.service().assign({ runId: run.run.id, taskId: id, assignee: AGY });
+    const isOver = ({ status }: TeamTask) => status === "merged" || status === "escalated";
+    const task = await run.harness.waitForTask(run.run.id, "alpha", isOver, WAIT_FOR_MS);
+
+    expect(task).toMatchObject({ status: "merged", escalation: null });
+    expect(accounts).toEqual(["claude-main", "agy-main"]);
   });
 
   it("hands over a rejected task that has no worker to fix it", async () => {

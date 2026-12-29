@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import {
   ConflictError,
+  isSameModelRef,
   UnsupportedError,
   type McpServerSpec,
   type ModelRef,
@@ -378,12 +379,12 @@ export class TeamSessionPool {
    */
   endPhase(runId: string, taskId: string, mutate: (task: TeamTask) => TeamTask): void {
     const { persistence, signal, onLateEnd } = this.deps;
-    const endedAs = persistence.listTasks(runId).find(({ id }) => id === taskId)?.status;
+    const ended = persistence.listTasks(runId).find(({ id }) => id === taskId);
     let isMade = false;
     const made = persistence.insist(() => {
       persistence.updateTask(runId, taskId, (current) => {
         // What the owner did with the task in the meantime stands.
-        return current.status === endedAs ? mutate(current) : current;
+        return ended !== undefined && isInSameHands(current, ended) ? mutate(current) : current;
       });
       isMade = true;
     }, signal);
@@ -395,6 +396,16 @@ export class TeamSessionPool {
     this.deps.persistence.postSystem(runId, `Task "${task.planned.id}": ${reason}`);
     this.escalateTask(runId, task.id, reason, { freshRetry: true, reviewPanel: undefined });
   }
+}
+
+/** Whether nobody has moved the task on or given it to another account since `before`. */
+function isInSameHands(task: TeamTask, before: TeamTask): boolean {
+  const [now, then] = [task.assignee, before.assignee];
+  return (
+    task.status === before.status &&
+    task.cutOffThreadId === before.cutOffThreadId &&
+    (now === null || then === null ? now === then : isSameModelRef(now, then))
+  );
 }
 
 function escalated(task: TeamTask, reason: string, marks: EscalationMarks = {}): TeamTask {
