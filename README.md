@@ -117,9 +117,9 @@ has started it once. See [ADR 041](docs/adr/041-mcp-servers-start-when-used.md).
 it counts from the next message, or once background work is done, and the conversation goes on. Your
 permission rules and backend still count. On Claude Code the project's own servers, skills and
 agents stay, and so do its hooks unless you have hooks of your own. On Codex the project's hooks and
-servers are left out too. If a hook can stop a tool (`PreToolUse`), all hooks stay. On Claude Code
-it saves little unless you have many skills or plugins, or let MCP servers start with every session.
-See [ADR 043](docs/adr/043-light-threads.md).
+servers are left out too. If a hook can stop a tool (`PreToolUse`), all hooks stay, and so does all
+of the plugin that brings it. On Claude Code it saves little unless you have many skills or plugins,
+or let MCP servers start with every session. See [ADR 043](docs/adr/043-light-threads.md).
 
 Projects can configure a check command for team integration. Pull requests require GitHub CLI
 sign-in and a Git remote. Approvals that arise during a team task are available in the worker's

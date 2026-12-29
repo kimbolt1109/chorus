@@ -27,7 +27,8 @@ stop one.
 **Hooks that can stop a tool stay (2026-12-29).** The owner's allow rules count in a light thread, so
 the hooks that may limit them have to run. As soon as the owner's settings, one of their plugins or
 the project's settings bring a `PreToolUse` hook, a light thread keeps all hooks, and the plugin that
-brings one. The same when a settings file cannot be opened. On Codex the rule is the same
+brings one with all its skills, so such an owner saves less. The same when a settings file cannot be
+opened. On Codex the rule is the same
 ([ADR 032](032-memory-usage-prices-and-what-was-left.md)).
 
 A command or an agent that still runs in the background would end with the old session too. The
