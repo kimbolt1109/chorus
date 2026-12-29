@@ -227,6 +227,8 @@ export const TeamTaskSchema = z.object({
   changed: ChangedFilesSchema.optional(),
   /** The task folder holds settings no agent should load, so a retry starts over in a new one. */
   freshRetry: z.boolean().optional(),
+  /** The task folder holds what a check left there, so a retry commits nothing of it. */
+  checkLeft: z.boolean().optional(),
   /** Set by a retry, for the worker it starts. */
   priorAttempt: PriorAttemptSchema.optional(),
   /** A resolver could not merge the branch, so a retry starts a new one. */

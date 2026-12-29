@@ -33,7 +33,13 @@ import type { ActiveRoleCounts, TeamPersistence } from "./teamPersistence.js";
 
 type EscalationMarks = Pick<
   TeamTask,
-  "escalationCode" | "freshRetry" | "mergeGap" | "reviewGap" | "reviewPanel" | "unmergeable"
+  | "checkLeft"
+  | "escalationCode"
+  | "freshRetry"
+  | "mergeGap"
+  | "reviewGap"
+  | "reviewPanel"
+  | "unmergeable"
 >;
 
 export interface TeamSessionPoolDeps {

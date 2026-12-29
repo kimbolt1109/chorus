@@ -363,7 +363,9 @@ export class TaskActions {
         `Task "${task.planned.id}" starts over: its branch ${work.lostBranch} is gone, and the work so far with it.`,
       );
     }
-    const keepWorktrees = canKeepPipelineStages(task) || unsaved !== null;
+    // The next stage goes on in a new folder when a check left something in this one.
+    const keepsStageFolder = canKeepPipelineStages(task) && task.checkLeft !== true;
+    const keepWorktrees = keepsStageFolder || unsaved !== null;
     await this.teardown(run, task, { keepWorktrees });
     options.still?.();
     const keepsReview = options.keepsReview === true && work?.prior.branch !== undefined;

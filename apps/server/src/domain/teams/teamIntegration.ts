@@ -29,6 +29,7 @@ import { findUnresolvedConflicts, snapshotConflictedFiles } from "./teamConflict
 import type { CheckCommandRunner } from "./teamPorts.js";
 import { buildResolverPrompt, type FixerAttempt } from "./teamPrompts.js";
 import { commitIfDirty } from "./teamSessionPool.js";
+import type { Sleep } from "./transientRetry.js";
 
 export interface TeamIntegrationDeps extends IntegrationAgentDeps {
   checkRunner: CheckCommandRunner;
@@ -45,6 +46,8 @@ export interface TeamIntegrationDeps extends IntegrationAgentDeps {
   blames?: MergeBlames;
   /** Maximum fixer attempts when integration checks fail. Defaults to 2. */
   maxFixerAttempts?: number;
+  /** The wait before files that could not be put back are tried again; omitted means a real timer. */
+  sleep?: Sleep;
   logger?: Logger;
 }
 
@@ -214,6 +217,7 @@ export class TeamIntegration {
     // Before the merge's starting point is noted.
     await this.turns.discard(run, project.path);
     const cwd = await this.ensureIntegrationWorktree(run, project.path);
+    await this.checked.settle(cwd);
     const taskId = task.planned.id;
     return this.checked.checkMerge({ run, project, taskId, cwd, command, checks, signal }, merge);
   }
@@ -242,6 +246,7 @@ export class TeamIntegration {
     let previous: FixerAttempt | null = null;
     for (let attempt = 1; attempt <= this.maxFixerAttempts; attempt += 1) {
       if (isSignalAborted(signal)) break;
+      await this.checked.settle(worktreePath);
       this.deps.onNotice?.(
         run.id,
         `Integration check \`${command}\` failed (exit ${result.exitCode ?? "unknown"}). Spawning fixer attempt ${attempt}/${this.maxFixerAttempts}.`,

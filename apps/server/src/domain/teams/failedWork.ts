@@ -37,9 +37,9 @@ export interface KeptWork {
 
 /**
  * What a retry of a failed task starts from. The work of one that is alone at it keeps its branch,
- * with whatever was left uncommitted committed to it first. The task starts over when that branch
- * could not be merged, when its folder's agent settings changed, and when attempts compete, which
- * each start clean.
+ * with whatever was left uncommitted committed to it first, unless a check left that. The task starts
+ * over when that branch could not be merged, when its folder's agent settings changed, and when
+ * attempts compete, which each start clean.
  */
 export async function keepFailedWork(
   deps: FailedWorkDeps,
@@ -78,6 +78,7 @@ export async function keepFailedWork(
       const reason = `it is no longer on ${branch}`;
       return holdFolder(deps, project, kept.prior, worktree.path, reason);
     }
+    if (task.checkLeft === true) return kept;
     const envFile = runLoadsEnvFile(deps.providers, run, task);
     const edited = await deps.folderSettings.changed(run.id, worktree, envFile);
     if (edited.length > 0) {

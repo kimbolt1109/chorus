@@ -42,19 +42,27 @@ export interface StepRetryOptions {
 }
 
 /** Runs `step`, and once more a moment later when it fails, as git does while a file is in use. */
-export async function tryTwice<T>(
+export function tryTwice<T>(step: () => Promise<T>, options?: StepRetryOptions): Promise<T> {
+  return tryAgain(step, [STEP_RETRY_MS], options);
+}
+
+/** Runs `step`, and again after each of the `pauses`, in milliseconds, for as long as it fails. */
+export async function tryAgain<T>(
   step: () => Promise<T>,
+  pauses: readonly number[],
   { sleep = sleepUnlessAborted, signal, onRetry }: StepRetryOptions = {},
 ): Promise<T> {
-  try {
-    return await step();
-  } catch (error) {
-    if (isAborted(signal)) throw error;
-    onRetry?.(error);
-    await sleep(STEP_RETRY_MS, signal);
-    if (isAborted(signal)) throw error;
-    return await step();
+  for (const pause of pauses) {
+    try {
+      return await step();
+    } catch (error) {
+      if (isAborted(signal)) throw error;
+      onRetry?.(error);
+      await sleep(pause, signal);
+      if (isAborted(signal)) throw error;
+    }
   }
+  return step();
 }
 
 function isAborted(signal: AbortSignal | undefined): boolean {

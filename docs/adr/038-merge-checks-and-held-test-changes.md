@@ -45,6 +45,10 @@ so it could turn a run green by deleting a test.
   tip of the integration branch and holds both the branch as it was before the turn and the task's
   commit. Its changes to tests are looked at like any other. Whoever drops one of the two sides fails,
   also when the files look resolved.
+- What a check changed is put back before anything else is done in its folder. When git cannot, as on
+  a full disk, it is tried again for two minutes (since 2026-12-29). A task then stops with the reason,
+  and a retry goes on from its branch in a new folder. In the integration folder the next merge, check
+  or fixer tries once more, and does not start when it still cannot.
 - The integration folder is put back on the run's branch when a resolver, or the owner, left it on
   another one or on none; a merge there would be missing from the run. What was in the folder and on
   no branch is copied to a checkpoint first, and a line in the run names the commit.

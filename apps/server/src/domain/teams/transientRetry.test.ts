@@ -8,6 +8,7 @@ import {
   RETRY_BACKOFF_MS,
   sleepUnlessAborted,
   STEP_RETRY_MS,
+  tryAgain,
   tryTwice,
 } from "./transientRetry.js";
 
@@ -68,6 +69,23 @@ describe("tryTwice", () => {
     expect(step).toHaveBeenCalledTimes(1);
     await expect(tryTwice(step, { signal: controller.signal })).rejects.toBe(busy);
     expect(step).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("tryAgain", () => {
+  it("runs a step again after each pause until it works, or the pauses are over", async () => {
+    const slept: number[] = [];
+    const sleep = async (ms: number) => void slept.push(ms);
+    const busy = new Error("busy");
+    const step = vi.fn().mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
+    step.mockResolvedValueOnce("done").mockRejectedValue(busy);
+
+    await expect(tryAgain(step, [1, 2, 4], { sleep })).resolves.toBe("done");
+    expect(slept).toEqual([1, 2]);
+
+    await expect(tryAgain(step, [1, 2, 4], { sleep })).rejects.toBe(busy);
+    expect(slept).toEqual([1, 2, 1, 2, 4]);
+    expect(step).toHaveBeenCalledTimes(3 + 4);
   });
 });
 

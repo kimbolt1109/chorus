@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 
 import { pathsPutBack, tellOfLinks } from "@/domain/git/restoreLinks.js";
 import type { RestoreResult, WorkspaceGit } from "@/domain/git/workspaceGit.js";
@@ -6,9 +7,14 @@ import type { FolderRestores } from "@/domain/threads/folderRestores.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { ignoredAgentSettings, readAgentSettings } from "./agentSettings.js";
+import type { LeftByChecks } from "./leftByChecks.js";
 import { copySettings, putSettingsBack, type SettingsCopies } from "./settingsCopies.js";
 import { nameFiles } from "./taskFolders.js";
 import { pathsChangedSince } from "./teamHandoffs.js";
+import { tryAgain, type StepRetryOptions } from "./transientRetry.js";
+
+/** The pauses between the tries to put files back: two minutes, for a disk that is full for a while. */
+const PUT_BACK_PAUSES_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 60_000];
 
 export interface CheckScope {
   cwd: string;
@@ -25,6 +31,13 @@ export interface CheckScope {
   restores: Pick<FolderRestores, "run">;
 }
 
+interface CheckToRun<T> extends CheckScope, Pick<StepRetryOptions, "signal" | "sleep"> {
+  work: () => Promise<T>;
+  /** Told when the files could not be put back; it has to be settled before `cwd` is used again. */
+  left: Pick<LeftByChecks, "note">;
+  logger: Logger;
+}
+
 const beforeCheck = (scope: string): string => `${scope}/check`;
 /** There while the check runs in a folder that had ignored agent settings somebody wrote. */
 const hadSettings = (scope: string): string => `${scope}/check-settings`;
@@ -39,10 +52,7 @@ const hadSettings = (scope: string): string => `${scope}/check-settings`;
  * opened there would load them, and whoever worked there would be blamed for them. New ones go, and
  * those the project itself had put there are as they were again.
  */
-export async function runAndRestore<T>(
-  git: WorkspaceGit,
-  input: CheckScope & { work: () => Promise<T>; logger: Logger },
-): Promise<T> {
+export async function runAndRestore<T>(git: WorkspaceGit, input: CheckToRun<T>): Promise<T> {
   const { cwd, scope, given } = input;
   const tree = await git.createCheckpoint(cwd, beforeCheck(scope), "before the check");
   const found = await readAgentSettings(git, cwd, tree, { envFile: true });
@@ -59,11 +69,40 @@ export async function runAndRestore<T>(
   try {
     return await input.work();
   } finally {
-    try {
-      await putBack(git, input, { tree, settings, copies });
-    } catch (error) {
-      input.logger.warn("could not put the worktree back after the check", { cwd, error });
-    }
+    await putBackOrNote(git, input, { tree, settings, copies });
+  }
+}
+
+/** Tries for a while, in which nobody's turn begins in the folder. */
+async function putBackOrNote(
+  git: WorkspaceGit,
+  input: CheckToRun<unknown>,
+  before: BeforeCheck,
+): Promise<void> {
+  const { cwd, scope, left, logger, restores, signal, sleep } = input;
+  let hasTried = false;
+  let isTold = false;
+  const onReplaced = (note: string) => {
+    // A second try finds only what the first one left, so the first copy is the whole one.
+    if (!isTold) input.onReplaced(note);
+    isTold = true;
+  };
+  // Without its checkpoint all is back, and once the folder has moved on its files are newer work.
+  const isStillDue = async () =>
+    existsSync(cwd) && (await git.isAncestor(cwd, "HEAD", beforeCheck(scope)));
+  const attempt = async () => {
+    if (hasTried && !(await isStillDue())) return;
+    hasTried = true;
+    await putBackNow(git, { ...input, onReplaced }, before);
+  };
+  const onRetry = (error: unknown) =>
+    logger.warn("could not put the worktree back after the check; trying again", { cwd, error });
+  try {
+    const tries = () => tryAgain(attempt, PUT_BACK_PAUSES_MS, { sleep, signal, onRetry });
+    await restores.run(cwd, tries);
+  } catch (error) {
+    logger.warn("could not put the worktree back after the check", { cwd, error });
+    left.note(cwd, () => restores.run(cwd, attempt));
   }
 }
 
@@ -116,18 +155,16 @@ async function putBackNow(
   } finally {
     if (copy !== null) onReplaced(replacedNote(changed, copy, links));
   }
-  try {
-    if (copies !== undefined) await putSettingsBack(cwd, copies);
-    if (settings !== "unknown") {
-      const now = await ignoredAgentSettings(git, cwd, tree ?? (await git.snapshot(cwd)));
-      const made = now.filter((file) => !settings.includes(file));
-      if (made.length > 0) await git.deleteFiles(cwd, made);
-    }
-  } finally {
-    await git.deleteCheckpoints(cwd, before);
-    if (settings === "unknown" || settings.length > 0) {
-      await git.deleteCheckpoints(cwd, hadSettings(scope));
-    }
+  if (copies !== undefined) await putSettingsBack(cwd, copies);
+  if (settings !== "unknown") {
+    const now = await ignoredAgentSettings(git, cwd, tree ?? (await git.snapshot(cwd)));
+    const made = now.filter((file) => !settings.includes(file));
+    if (made.length > 0) await git.deleteFiles(cwd, made);
+  }
+  // Last, because another try starts from it.
+  await git.deleteCheckpoints(cwd, before);
+  if (settings === "unknown" || settings.length > 0) {
+    await git.deleteCheckpoints(cwd, hadSettings(scope));
   }
 }
 
