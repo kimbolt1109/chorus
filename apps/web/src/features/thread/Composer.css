@@ -121,7 +121,13 @@
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+}
+
+/* An icon has room around it within its button, so the buttons need none between them. */
+.composer__tools {
+  display: flex;
+  flex: none;
 }
 
 .composer__file-input {
@@ -255,11 +261,8 @@
 }
 
 @media (max-width: 767px) {
-  .composer__bar {
-    gap: 6px;
-  }
-
   /* One group fewer to wrap is one row fewer. */
+  .composer__tools,
   .composer__end {
     display: contents;
   }

@@ -230,7 +230,7 @@ export function RequestCard({
           {body.detail !== "" && !inlineDetail && (
             <pre className="snippet dock__detail">{body.detail}</pre>
           )}
-          {body.diff && <DiffPreview diff={body.diff} />}
+          {body.diff && <DiffPreview diff={body.diff} path={body.detail} />}
           <div className="dock__actions">
             {canTuckAlways && (
               <button

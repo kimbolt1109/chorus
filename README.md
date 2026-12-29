@@ -113,7 +113,7 @@ sessions, or started with every session as before. A server appears there after 
 has started it once. See [ADR 041](docs/adr/041-mcp-servers-start-when-used.md).
 
 **Light threads** start without your own hooks, plugins, skills and MCP servers. Choose it in the
-**New thread** window, with the **Light** button or `/light` in a thread, or for a scheduled task;
+**New thread** window, with the feather button or `/light` in a thread, or for a scheduled task;
 it counts from the next message, or once background work is done, and the conversation goes on. Your
 permission rules and backend still count. On Claude Code the project's own servers, skills and
 agents stay, and so do its hooks unless you have hooks of your own. On Codex the project's hooks and

@@ -184,6 +184,29 @@ describe("RequestCard", () => {
     expect(shown()).toBe(diff);
   });
 
+  it("names a changed file once", () => {
+    const path = "C:\\repo\\src\\a very long folder name\\ci.yml";
+    const named = path.replaceAll("\\", "/");
+    const show = (diff: string) => {
+      const request = { ...withDetail(path), diff } as RuntimeRequest;
+      const { unmount } = render(<Harness request={aState(request)} onDecide={() => undefined} />);
+      const text = screen.getByLabelText("Proposed changes").textContent;
+      unmount();
+      return text;
+    };
+    const change = "@@ -1 +1 @@\n-old\n+new";
+
+    expect(show(`--- a/${named}\n+++ b/${named}\n${change}\n`)).toBe(change);
+    expect(show(`--- ${path}\n+++ ${path}\n${change}\n`)).toBe(change);
+    // What the card does not say elsewhere stays: that a file is new, moves, or is another one.
+    const created = "@@ -0,0 +1 @@\n+new";
+    expect(show(`--- /dev/null\n+++ b/${named}\n${created}`)).toBe(`--- /dev/null\n${created}`);
+    const moved = `--- a/${named}\n+++ b/other.yml\n${change}`;
+    expect(show(moved)).toBe(moved);
+    const others = `--- a/x.yml\n+++ b/x.yml\n${change}\n--- a/${named}\n+++ b/${named}\n${change}`;
+    expect(show(others)).toBe(others);
+  });
+
   it.each(["also", "yes but", "now"])(
     "lets %j be typed into an empty message without answering the request",
     async (words) => {

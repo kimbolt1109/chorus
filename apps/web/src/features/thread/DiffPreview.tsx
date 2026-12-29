@@ -2,11 +2,15 @@ import { previewDiff } from "@chorus/core";
 import { useState } from "react";
 
 const DIFF_ROWS = 12;
+const FILE_NAMES = /^--- (.+)\n\+\+\+ (.+)\n/;
 
-/** The start of a diff, so the card shows what the approval actually changes, and the rest behind a click. */
-export function DiffPreview({ diff }: { diff: string }) {
+/**
+ * The start of a diff, so the card shows what the approval actually changes, and the rest behind a
+ * click. `path` is what the card already says above it.
+ */
+export function DiffPreview({ diff, path }: { diff: string; path: string }) {
   const [showAll, setShowAll] = useState(false);
-  const whole = diff.replace(/\n$/, "");
+  const whole = withoutPath(diff, path).replace(/\n$/, "");
   const lines = previewDiff(whole, DIFF_ROWS).split("\n");
   const hidden = lines.length - DIFF_ROWS;
   return (
@@ -26,4 +30,17 @@ export function DiffPreview({ diff }: { diff: string }) {
       )}
     </>
   );
+}
+
+/** Leaves out the lines that only repeat `path`; a long one would fill a phone's screen. */
+function withoutPath(diff: string, path: string): string {
+  const [header, from, to] = FILE_NAMES.exec(diff) ?? [];
+  if (header === undefined || from === undefined || to === undefined) return diff;
+  const isOwn = (name: string) => withSlashes(name.replace(/^[ab]\//, "")) === withSlashes(path);
+  if (!isOwn(to) || !(isOwn(from) || from === "/dev/null")) return diff;
+  return (isOwn(from) ? "" : `--- ${from}\n`) + diff.slice(header.length);
+}
+
+function withSlashes(path: string): string {
+  return path.trim().replaceAll("\\", "/");
 }

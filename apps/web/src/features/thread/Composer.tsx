@@ -681,50 +681,51 @@ export function Composer({
             )}
           />
 
-          {lightMode !== undefined && (
-            <Pill
-              aria-label="Light thread"
-              aria-pressed={light}
-              title={describeLightThread(lightMode)}
-              onClick={toggleLight}
-            >
-              Light
-            </Pill>
-          )}
+          <div className="composer__tools">
+            {lightMode !== undefined && (
+              <IconButton
+                icon="feather"
+                label="Light thread"
+                aria-pressed={light}
+                title={`Light thread. ${describeLightThread(lightMode)}`}
+                onClick={toggleLight}
+              />
+            )}
 
-          <IconButton
-            icon="plus"
-            label={draftFiles.uploading > 0 ? "Uploading attachment…" : "Attach file"}
-            disabled={sending || draftFiles.uploading > 0}
-            onClick={() => fileInputRef.current?.click()}
-          />
-          <IconButton
-            icon="at-sign"
-            label="Mention file or model"
-            title="Mention a file or model (@)"
-            disabled={sending}
-            onClick={() => triggerInsert("@")}
-          />
-          <IconButton
-            icon="slash"
-            label="Slash commands"
-            title="Slash commands (/)"
-            disabled={sending}
-            onClick={() => triggerInsert("/")}
-          />
-          <SendLaterButton
-            threadId={thread.id}
-            text={formatReferencesForMessage(references, text)}
-            preview={text}
-            remarks={sendLaterRemarks(references.length, draftFiles)}
-            disabled={sending || (text.trim() === "" && references.length === 0)}
-            returnFocus={() => innerRef.current?.focus()}
-            // Both are of the render in which Schedule was pressed, so what was scheduled.
-            onScheduled={() => {
-              removeFromDraft(thread.id, text);
-              removeSentReferences(thread.id, references);
-            }}
-          />
+            <IconButton
+              icon="plus"
+              label={draftFiles.uploading > 0 ? "Uploading attachment…" : "Attach file"}
+              disabled={sending || draftFiles.uploading > 0}
+              onClick={() => fileInputRef.current?.click()}
+            />
+            <IconButton
+              icon="at-sign"
+              label="Mention file or model"
+              title="Mention a file or model (@)"
+              disabled={sending}
+              onClick={() => triggerInsert("@")}
+            />
+            <IconButton
+              icon="slash"
+              label="Slash commands"
+              title="Slash commands (/)"
+              disabled={sending}
+              onClick={() => triggerInsert("/")}
+            />
+            <SendLaterButton
+              threadId={thread.id}
+              text={formatReferencesForMessage(references, text)}
+              preview={text}
+              remarks={sendLaterRemarks(references.length, draftFiles)}
+              disabled={sending || (text.trim() === "" && references.length === 0)}
+              returnFocus={() => innerRef.current?.focus()}
+              // Both are of the render in which Schedule was pressed, so what was scheduled.
+              onScheduled={() => {
+                removeFromDraft(thread.id, text);
+                removeSentReferences(thread.id, references);
+              }}
+            />
+          </div>
 
           <div className="composer__end">
             {contextUsage && (

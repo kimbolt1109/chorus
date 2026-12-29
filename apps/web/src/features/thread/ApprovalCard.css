@@ -139,6 +139,25 @@
   gap: 8px;
 }
 
+/* A long card scrolls under its answers, so that they are always in reach. */
+@media (min-height: 481px) {
+  .dock > .dock__actions {
+    position: sticky;
+    bottom: 0;
+    margin-bottom: -10px;
+    padding-bottom: 10px;
+    background: var(--surface);
+  }
+
+  .dock > .dock__actions::before {
+    content: "";
+    position: absolute;
+    inset: -12px 0 100%;
+    background: linear-gradient(transparent, var(--surface));
+    pointer-events: none;
+  }
+}
+
 /* What a lasting approval covers is in its label, so a label may take more than one line. */
 .dock__actions .btn {
   max-width: 100%;
