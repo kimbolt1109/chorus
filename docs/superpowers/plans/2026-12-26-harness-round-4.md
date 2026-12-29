@@ -122,7 +122,58 @@ running command says "Stop the turn" while its turn runs and "Stop background wo
 
 ### Wave 5: leftovers and a last look
 
-- [ ] L1 Folders: settings that the project's own git hook writes, and files behind links in a restore.
-- [ ] L2 Terminal: message ids, Stop for helpers of an idle chat, dialogs that open late.
-- [ ] L3 Server: a phone request that blocks the settings, questions of Codex helpers.
-- [ ] S1 to S3 Three reviewers of the merged code: one chat, a team run, starting and upgrading.
+- [x] L1 Folders: settings that the project's own git hook writes, and files behind links in a restore.
+- [x] L2 Terminal: message ids, Stop for helpers of an idle chat, dialogs that open late.
+- [x] L3 Server: a phone request that blocks the settings, questions of Codex helpers.
+- [x] S1 to S3 Three reviewers of the merged code: one chat, a team run, starting and upgrading.
+
+Built, reviewed, fixed and merged the same way. Build and lint clean, 10,150 tests pass (core 1,372, server
+6,117, web 1,878, terminal 783); five stay skipped, four of them live tests that spend quota. The worst
+finding came from this round itself: a phone without write access could start a council that ran without the
+owner's hooks while their allow rules still counted. No allow rule counts any more where the hook that limits
+it is left out, except the one Codex case under "Known limits". Merging L1 and S1 showed one more gap: a
+restore that broke off after it took a link away did not say where that link led.
+
+## Measured at the end
+
+Both builds on the same quiet PC, one after the other, with the real Claude Code 2.1.358, an empty home, a
+stand-in for the API and four stand-in MCP servers. Two runs each; they differed by at most 4 MB,
+but for one value of the old build (40 MB).
+
+| Whole process tree, private memory | Before round 4       | After               |
+| ---------------------------------- | -------------------- | ------------------- |
+| No chat open                       | 78 MB                | 82 MB               |
+| 1 idle chat                        | 446 MB, 16 processes | 248 MB, 5 processes |
+| 3 idle chats                       | 1,185 MB, 44         | 581 MB, 11          |
+| 5 idle chats                       | 1,916 MB, 72         | 915 MB, 17          |
+| 1 chat, after it called one server | 448 MB, 16           | 294 MB, 8           |
+| 3 chats, after each called one     | 1,172 MB, 44         | 716 MB, 20          |
+| 5 chats, after each called one     | 1,930 MB, 72         | 1,140 MB, 32        |
+
+What is left per idle chat, about 165 MB, is nearly all the CLI itself. The first request to the model has the same size as
+before (96,561 characters): in an ordinary chat this round saves memory and traffic, not input tokens.
+
+| One streamed answer | Sent to the screen before | After  | Stored before | After  |
+| ------------------- | ------------------------- | ------ | ------------- | ------ |
+| 3,000 characters    | 55 KB                     | 18 KB  | 48 KB         | 8 KB   |
+| 12,000 characters   | 707 KB                    | 54 KB  | 697 KB        | 31 KB  |
+| 20,000 characters   | 1,927 KB                  | 75 KB  | 1,915 KB      | 40 KB  |
+| 100,000 characters  | 11,774 KB                 | 342 KB | 11,760 KB     | 216 KB |
+
+One run each. The server's processor time went from 172 to 250 ms for the shortest of these answers and from
+921 to 656 ms for the longest.
+
+## Known limits
+
+- Nothing was checked against a live model, a real phone or a Mac.
+- Codex counts its exec rules in every session. Where only a hook of the project limits them, they still
+  count for Codex reviewers and judges (ADR 032).
+- A project whose git hook writes a settings file that git does not ignore cannot run a team.
+- A link that a team's check makes in a task folder stays and is named. Unless git ignores it, the next
+  commit there takes up the files behind it.
+- `threads.create` has no message id, so a client of the API that repeats it after a lost answer starts the
+  chat twice.
+- Archiving a chat ends its agents without a word when one of them waits for an answer after its turn.
+- With `APP_HOST` on an address of its own, team agents get no team tools.
+- The secret check goes by patterns, and Codex escalations without a reason get only a hint in the title.
+- Several files are far over the 400-line guide, `workbench.ts` with about 1,800 lines most of all.
