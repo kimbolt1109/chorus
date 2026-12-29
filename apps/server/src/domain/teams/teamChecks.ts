@@ -17,10 +17,12 @@ import { checkOutputOf } from "./checkOutputs.js";
 import { deservesSecondRun, RERUN_WITHIN_MS, unsteadyCheckNotice } from "./checkRerun.js";
 import { runAndRestore } from "./checkRestore.js";
 import type { FolderSettings } from "./folderSettings.js";
+import { LeftByChecks } from "./leftByChecks.js";
 import { removeWorktreeSafely } from "./taskFolders.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import type { CheckCommandRunner, CheckRunResult } from "./teamPorts.js";
 import { BASELINE_PREFIX } from "./runFolders.js";
+import type { Sleep } from "./transientRetry.js";
 
 /** Kept on tasks and put in prompts. */
 const STORED_CHECK_CHARS = 4_000;
@@ -37,6 +39,8 @@ export interface TeamChecksDeps {
   restores: Pick<FolderRestores, "run">;
   /** Omitted means nothing is checked. */
   checkRunner?: CheckCommandRunner;
+  /** The wait before files that could not be put back are tried again; omitted means a real timer. */
+  sleep?: Sleep;
   logger?: Logger;
 }
 
@@ -90,6 +94,7 @@ interface BaseRun {
 export class TeamChecks {
   private readonly logger: Logger;
   private readonly bases = new Map<string, Promise<BaseRun | null>>();
+  private readonly left = new LeftByChecks();
 
   constructor(private readonly deps: TeamChecksDeps) {
     this.logger = deps.logger ?? getLogger("teams.checks");
@@ -102,10 +107,16 @@ export class TeamChecks {
     return command === "" ? null : command;
   }
 
+  /** Throws while what a check changed in `cwd` cannot be put back; see `LeftByChecks`. */
+  settle(cwd: string): Promise<void> {
+    return this.left.settle(cwd);
+  }
+
   /**
-   * Runs the check in `cwd`, then puts its files back so nothing it wrote is ever committed. Null
-   * when it could not run or was cancelled. With `confirmFailure`, a failure that came quickly is run
-   * once more on the same files, and counts only when it comes back.
+   * Runs the check in `cwd`, then puts its files back so nothing it wrote is ever committed; `settle`
+   * throws when it could not. Null when the check could not run or was cancelled. With
+   * `confirmFailure`, a failure that came quickly is run once more on the same files, and counts only
+   * when it comes back.
    */
   async runIn(
     run: TeamRun,
@@ -130,8 +141,9 @@ export class TeamChecks {
     input: CheckInput,
     signal: AbortSignal,
   ): Promise<CheckRun | null> {
-    const { checkRunner, folderSettings, git, persistence, restores } = this.deps;
+    const { checkRunner, folderSettings, git, persistence, restores, sleep } = this.deps;
     if (checkRunner === undefined) return null;
+    await this.settle(input.cwd);
     try {
       const result = await runAndRestore(git, {
         cwd: input.cwd,
@@ -140,6 +152,9 @@ export class TeamChecks {
         work: () => checkRunner.run(input.cwd, input.command, signal),
         onReplaced: (note) => persistence.postSystem(run.id, `${input.label}: ${note}`),
         restores,
+        left: this.left,
+        signal,
+        sleep,
         logger: this.logger,
       });
       if (signal.aborted) return null;

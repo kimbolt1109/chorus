@@ -26,7 +26,7 @@ export interface RoundOpeningDeps {
   git: WorkspaceGit;
   folderSettings: Pick<FolderSettings, "changed">;
   /** Uriel's own runs of the check command. */
-  checks: Pick<TeamChecks, "commandFor" | "runIn" | "compareWithBase">;
+  checks: Pick<TeamChecks, "commandFor" | "runIn" | "settle" | "compareWithBase">;
   logger: Logger;
 }
 
@@ -186,6 +186,7 @@ async function runCheck(
     },
     signal,
   );
+  await checks.settle(cwd);
   if (result === null) return nothing;
   const { passed, tail, cut, stderrStart, durationMs, output } = result;
   const check: TaskCheck = { command, passed, tail, cut, stderrStart, durationMs, round };

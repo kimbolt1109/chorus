@@ -161,6 +161,17 @@ describe("keepFailedWork", () => {
     expect(unsaved?.error).toContain(WORKTREE.branch);
   });
 
+  it("keeps the branch and nothing of the folder when a check left something there", async () => {
+    const { deps, commitAll } = setup({ settings: [".env"], readsEnv: true });
+
+    const task = failedTask({ checkLeft: true });
+    const { prior, unsaved } = await keepFailedWork(deps, run, project, task);
+
+    expect(prior).toMatchObject({ branch: WORKTREE.branch, baseRef: "base" });
+    expect(unsaved).toBeNull();
+    expect(commitAll).not.toHaveBeenCalled();
+  });
+
   it("starts over when the branch did not merge, the folder's settings changed, or a retry must", async () => {
     const plain = setup();
     const edited = setup({ settings: [".claude/settings.json"] });

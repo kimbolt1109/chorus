@@ -40,10 +40,11 @@ export interface ActiveRoleCounts {
 /** A task that moves on waits for no quota any more, and no longer has the reason it escalated for. */
 function withoutOldMarks(before: TeamTask, after: TeamTask): TeamTask {
   if (after.status === before.status) return after;
-  const escalationCode = after.status === "escalated" ? after.escalationCode : undefined;
+  const { escalationCode, checkLeft } =
+    after.status === "escalated" ? after : { escalationCode: undefined, checkLeft: undefined };
   // Its owner wants it tried again, so its waits are counted anew.
   const parkCount = before.status === "escalated" ? undefined : after.parkCount;
-  return { ...after, parked: undefined, parkCount, escalationCode };
+  return { ...after, parked: undefined, parkCount, escalationCode, checkLeft };
 }
 
 /** A task nobody wants any more; it waits for nothing. */

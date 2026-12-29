@@ -18,6 +18,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import { FolderRefusedError } from "./folderGuard.js";
 import type { FolderSettings } from "./folderSettings.js";
 import { restartsAtRound } from "./interruptedTasks.js";
+import { LeftByCheckError } from "./leftByChecks.js";
 import { sayOutOfQuota } from "./quotaStops.js";
 import { askReviewer, ReviewerOutOfQuotaError } from "./reviewerTurn.js";
 import { openReviewRound, type RoundMaterial } from "./reviewRoundOpening.js";
@@ -416,11 +417,13 @@ export class TeamReviewRounds {
 
   private failRound(round: OpenRound, error: unknown): void {
     const { run, task, number } = round;
-    const reason = `Review round ${number} failed: ${describeError(error)}`;
+    const checkLeft = error instanceof LeftByCheckError || undefined;
+    const stays = checkLeft && task.branch ? `. The work stays on branch ${task.branch}` : "";
+    const reason = `Review round ${number} failed: ${describeError(error)}${stays}`;
     const facts = { runId: run.id, taskId: task.id, round: number, error };
     this.logger.warn("review round threw unexpectedly", facts);
     this.say(round, reason);
-    this.giveUp(round, reason);
+    this.giveUp(round, reason, { checkLeft });
   }
 
   /** Agent settings changed in the folder: no agent opens there again, a fixing worker included. */
@@ -429,7 +432,11 @@ export class TeamReviewRounds {
     this.deps.pool.refuseFolder(round.run.id, round.task, reason);
   }
 
-  private giveUp(round: OpenRound, reason: string, marks: Pick<TeamTask, "reviewGap"> = {}): void {
+  private giveUp(
+    round: OpenRound,
+    reason: string,
+    marks: Pick<TeamTask, "checkLeft" | "reviewGap"> = {},
+  ): void {
     this.end(round);
     const { run, task, isOutOfQuota } = round;
     const escalationCode = isOutOfQuota ? "no_quota" : undefined;

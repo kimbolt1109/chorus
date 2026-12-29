@@ -14,9 +14,11 @@ import { checkOutputOf } from "./checkOutputs.js";
 import { deservesSecondRun, RERUN_WITHIN_MS, unsteadyCheckNotice } from "./checkRerun.js";
 import { runAndRestore } from "./checkRestore.js";
 import type { FolderSettings } from "./folderSettings.js";
+import { LeftByChecks } from "./leftByChecks.js";
 import { mergeBlamesInMemory, type MergeBlames } from "./mergeBlames.js";
 import type { TeamChecks } from "./teamChecks.js";
 import type { CheckCommandRunner, CheckRunResult } from "./teamPorts.js";
+import type { Sleep } from "./transientRetry.js";
 
 /** A notice quotes this much of a failing check. */
 const QUOTED_CHECK_CHARS = 1_000;
@@ -27,6 +29,8 @@ export interface IntegrationCheckDeps {
   folderSettings: Pick<FolderSettings, "given">;
   /** Turns that would begin in a folder wait while its files are put back. */
   restores: Pick<FolderRestores, "run">;
+  /** The wait before files that could not be put back are tried again; omitted means a real timer. */
+  sleep?: Sleep;
   logger: Logger;
   onNotice?: (runId: string, text: string) => void;
   /** Omitted, they last as long as the process. */
@@ -73,6 +77,7 @@ interface MergePoint {
 export class IntegrationCheck {
   private readonly last = new Map<string, Checked>();
   private readonly blames: MergeBlames;
+  private readonly left = new LeftByChecks();
 
   constructor(private readonly deps: IntegrationCheckDeps) {
     this.blames = deps.blames ?? mergeBlamesInMemory();
@@ -83,16 +88,23 @@ export class IntegrationCheck {
     return this.blames.get(runId);
   }
 
+  /** Throws while what a check changed in `cwd` cannot be put back; see `LeftByChecks`. */
+  settle(cwd: string): Promise<void> {
+    return this.left.settle(cwd);
+  }
+
   /**
-   * Runs the check and puts the folder back as it was. With `reuse`, files just checked are not
-   * checked again; without it they are, since an agent's turn can change what git does not see.
+   * Runs the check and puts the folder back as it was, or else `settle` throws. With `reuse`, files
+   * just checked are not checked again; without it they are, since an agent's turn can change what git
+   * does not see.
    */
   async run(
     request: IntegrationCheckRequest,
     options: { reuse?: boolean } = {},
   ): Promise<CheckRunResult> {
     const { runId, cwd, command, signal } = request;
-    const { git, checkRunner, folderSettings, restores, logger, onNotice } = this.deps;
+    const { git, checkRunner, folderSettings, restores, sleep, logger, onNotice } = this.deps;
+    await this.settle(cwd);
     const tree = await git.snapshot(cwd);
     const kept = options.reuse === true ? this.previous(runId, tree, command) : null;
     if (kept !== null) return kept;
@@ -103,6 +115,9 @@ export class IntegrationCheck {
       work: () => checkRunner.run(cwd, command, signal),
       onReplaced: (note) => onNotice?.(runId, `Integration check: ${note}`),
       restores,
+      left: this.left,
+      signal,
+      sleep,
       logger,
     });
     // A run that was cut short says nothing about the files.

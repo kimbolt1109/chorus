@@ -33,6 +33,8 @@ export interface FixerScript {
   prepare?: (repo: TempRepo) => void;
   /** Which account's CLI loads the project .env: the fixer's, or one that comes after it. */
   envReader?: "claude-main" | "qwen-main";
+  /** The wait before what a check left is put back again; by default a real timer. */
+  sleep?: () => Promise<void>;
 }
 
 /** Has git itself put an ignored .env in every new worktree, as some projects do. */
@@ -100,6 +102,7 @@ export async function fixerRig(script: FixerScript) {
         return { command, exitCode: result.passed ? 0 : 1, tail, ...result };
       },
     },
+    sleep: script.sleep,
     onHeld: (_runId, reason) => held.push(reason),
     onNotice: (_runId, text) => notices.push(text),
   });

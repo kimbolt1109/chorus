@@ -1,4 +1,4 @@
-import { symlinkSync } from "node:fs";
+import { rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ import {
 
 import { readAgentSettings } from "./agentSettings.js";
 import { isCheckCutOff, runAndRestore, undoInterruptedCheck } from "./checkRestore.js";
+import { LeftByChecks } from "./leftByChecks.js";
 
 /** No turn is waiting. */
 const restores = { run: (_folder: string, restore: () => Promise<void>) => restore() };
@@ -23,6 +24,13 @@ const restores = { run: (_folder: string, restore: () => Promise<void>) => resto
 function setUp(changed: string[], copyFails = false, headAtCheck = true) {
   const steps: string[] = [];
   const notes: string[] = [];
+  const left = new LeftByChecks();
+  const cwd = createTempDir();
+  const stop = new AbortController();
+  const waited: number[] = [];
+  const sleep = vi.fn(async (ms: number): Promise<void> => {
+    waited.push(ms);
+  });
   const git = {
     createCheckpoint: vi.fn(async (_cwd: string, name: string) => {
       if (copyFails && name.includes("/replaced-")) throw new Error("disk full");
@@ -44,12 +52,15 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
   const logger = { warn: vi.fn() } as unknown as Logger;
   const run = () =>
     runAndRestore(git, {
-      cwd: "/task",
+      cwd,
       scope: "team/run/task",
       work: async () => "passed",
       onReplaced: (note) => void notes.push(note),
       given: new Map(),
       restores,
+      left,
+      sleep,
+      signal: stop.signal,
       logger,
     });
   const undo = () =>
@@ -60,7 +71,7 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
       given: new Map(),
       restores,
     });
-  return { run, undo, steps, notes, logger, git };
+  return { run, undo, cwd, steps, notes, logger, git, left, stop, waited, sleep };
 }
 
 describe("running a check and putting the files back", () => {
@@ -99,6 +110,7 @@ describe("running a check and putting the files back", () => {
       onReplaced: (note) => void notes.push(note),
       given: new Map(),
       restores,
+      left: new LeftByChecks(),
       logger: { warn: vi.fn() } as unknown as Logger,
     });
 
@@ -126,6 +138,7 @@ describe("running a check and putting the files back", () => {
           onReplaced: (note) => void notes.push(note),
           given: new Map(),
           restores,
+          left: new LeftByChecks(),
           logger: { warn: vi.fn() } as unknown as Logger,
         });
 
@@ -162,6 +175,115 @@ describe("running a check and putting the files back", () => {
   });
 });
 
+describe("files that cannot be put back after a check", () => {
+  afterEach(removeTempDirs);
+
+  const full = new Error("No space left on device");
+
+  it("are tried again until they can, and told of once", async () => {
+    const { run, cwd, notes, left, waited, git } = setUp(["a.log"]);
+    vi.mocked(git.restoreCheckpoint).mockRejectedValueOnce(full).mockRejectedValueOnce(full);
+
+    await run();
+
+    expect(waited).toEqual([1_000, 2_000]);
+    expect(git.restoreCheckpoint).toHaveBeenCalledTimes(3);
+    expect(notes).toEqual([expect.stringContaining("a.log")]);
+    await expect(left.settle(cwd)).resolves.toBeUndefined();
+    expect(git.restoreCheckpoint).toHaveBeenCalledTimes(3);
+  });
+
+  it("hold the folder back after two minutes, until they are put back after all", async () => {
+    const { run, cwd, steps, left, waited, git } = setUp([]);
+    vi.mocked(git.deleteCheckpoints).mockRejectedValue(full);
+
+    await expect(run()).resolves.toBe("passed");
+
+    expect(waited.reduce((sum, ms) => sum + ms)).toBe(120_000);
+    await expect(left.settle(cwd)).rejects.toThrow(`${cwd} could not be put back (No space`);
+
+    vi.mocked(git.deleteCheckpoints).mockResolvedValue([]);
+    steps.length = 0;
+    await left.settle(cwd);
+    expect(steps).toEqual(["restore"]);
+  });
+
+  it("are not waited for once the run is stopped", async () => {
+    const { run, git, sleep, stop } = setUp([]);
+    vi.mocked(git.restoreCheckpoint).mockRejectedValue(full);
+    sleep.mockImplementation(async () => stop.abort());
+
+    await run();
+
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(git.restoreCheckpoint).toHaveBeenCalledTimes(1);
+  });
+
+  it("are not waited for when the whole folder was deleted during the check", async () => {
+    const repo = createRepo();
+    const cwd = join(createTempDir(), "task");
+    const git = createWorkspaceForTests();
+    await git.createWorktree(repo.dir, { path: cwd, branch: "task", baseRef: "HEAD" });
+    const left = new LeftByChecks();
+    const sleep = vi.fn(async () => undefined);
+
+    await runAndRestore(git, {
+      cwd,
+      scope: "team/run/task",
+      work: async () => rmSync(cwd, { recursive: true, force: true }),
+      onReplaced: vi.fn(),
+      given: new Map(),
+      restores,
+      left,
+      sleep,
+      logger: { warn: vi.fn() } as unknown as Logger,
+    });
+
+    expect(sleep).toHaveBeenCalledTimes(1);
+    await expect(left.settle(cwd)).resolves.toBeUndefined();
+  }, 60_000);
+
+  it.each([
+    { how: "go later on, and the project's own settings are back", commits: false },
+    { how: "stay once somebody has committed in the folder", commits: true },
+  ])(
+    "$how",
+    async ({ commits }) => {
+      const repo = createRepo();
+      repo.write(".gitignore", ".env\n");
+      repo.commit("ignore");
+      repo.write(".env", "FROM=hook\n");
+      const git = createWorkspaceForTests();
+      const given = await readAgentSettings(git, repo.dir, "HEAD", { envFile: true });
+      const left = new LeftByChecks();
+      const { restoreCheckpoint } = git;
+      git.restoreCheckpoint = () => Promise.reject(full);
+      await runAndRestore(git, {
+        cwd: repo.dir,
+        scope: "team/run/task",
+        work: async () => {
+          repo.write(".env", "FROM=check\n");
+          repo.write("built.out", "1\n");
+        },
+        onReplaced: vi.fn(),
+        given,
+        restores,
+        left,
+        sleep: async () => undefined,
+        logger: { warn: vi.fn() } as unknown as Logger,
+      });
+      if (commits) repo.commit("newer work");
+
+      git.restoreCheckpoint = restoreCheckpoint;
+      await left.settle(repo.dir);
+
+      expect(repo.read(".env")).toBe(commits ? "FROM=check\n" : "FROM=hook\n");
+      expect(repo.exists("built.out")).toBe(commits);
+    },
+    60_000,
+  );
+});
+
 describe("undoing a check that was cut off", () => {
   afterEach(removeTempDirs);
 
@@ -182,6 +304,7 @@ describe("undoing a check that was cut off", () => {
       onReplaced: vi.fn(),
       given: new Map(),
       restores,
+      left: new LeftByChecks(),
       logger,
     });
 
@@ -237,6 +360,7 @@ describe("agent settings that git ignores", () => {
       onReplaced: vi.fn(),
       given,
       restores,
+      left: new LeftByChecks(),
       logger,
     });
   const setUpAndTest = (repo: TempRepo) => {
