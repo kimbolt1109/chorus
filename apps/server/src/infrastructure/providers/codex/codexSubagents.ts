@@ -3,6 +3,8 @@ import { z } from "zod";
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
 
 import { CodexItems } from "./codexItems.js";
+import type { CodexOpenRequests, RpcId } from "./codexOpenRequests.js";
+import type { RequestContext } from "./codexRequests.js";
 import { CodexTerminals, END_TIMEOUT_MS } from "./codexTerminals.js";
 
 /** An agent can start another one while it is being stopped, so a stop looks again. */
@@ -10,13 +12,18 @@ const STOP_ROUNDS = 3;
 
 const frameFields = z.looseObject({ threadId: z.string(), turnId: z.string().optional() });
 const turnFields = z.object({ id: z.string().min(1), rootTurnId: z.string().nullish() });
-const commandFrame = z.object({ item: z.object({ type: z.literal("commandExecution") }) });
+const workFrame = z.object({
+  item: z.object({ type: z.enum(["commandExecution", "fileChange"]) }),
+});
+const resolvedFrame = z.object({ requestId: z.union([z.string(), z.number()]) });
 const unloaded = z.object({ status: z.object({ type: z.literal("notLoaded") }) });
 
 export interface SubagentLinks {
   /** The session's own thread; every other one belongs to a subagent. */
   threadId: () => string | null;
   ask: (method: string, params: Record<string, unknown>) => Promise<unknown>;
+  /** Keeps what one subagent's turn asks the owner. */
+  newRequests: () => CodexOpenRequests;
   /** What goes on in the background may have changed. */
   onChange: () => void;
   endTimeoutMs?: number;
@@ -32,14 +39,15 @@ export interface SubagentWork {
   pending: number;
 }
 
-/** One turn of a subagent, and the commands it started. */
-class SubagentTurn {
+/** One turn of a subagent, the commands it started, and what it asks the owner. */
+export class SubagentTurn {
   isWorking = true;
   private isStopping = false;
   readonly items = new CodexItems(
     () => undefined,
     () => "",
   );
+  readonly requests: CodexOpenRequests;
   private readonly terminals: CodexTerminals;
   private finish!: () => void;
   private readonly finished = new Promise<void>((resolve) => {
@@ -57,6 +65,22 @@ class SubagentTurn {
         links.ask(`thread/backgroundTerminals/${method}`, { threadId, ...params }),
       links.endTimeoutMs,
     );
+    this.requests = links.newRequests();
+  }
+
+  /** Whether the owner's word still reaches it. */
+  get canAsk(): boolean {
+    return this.isWorking && !this.isStopping;
+  }
+
+  receiveRequest(
+    method: string,
+    params: Record<string, unknown>,
+    nativeId: RpcId,
+    session: Omit<RequestContext, "item">,
+  ): Promise<unknown> {
+    const item = typeof params.itemId === "string" ? this.items.get(params.itemId) : undefined;
+    return this.requests.ask(method, params, nativeId, { ...session, item });
   }
 
   get goesOn(): boolean {
@@ -65,6 +89,7 @@ class SubagentTurn {
 
   end(): void {
     this.isWorking = false;
+    this.requests.cancelAll();
     this.finish();
   }
 
@@ -95,6 +120,7 @@ class SubagentTurn {
       } catch (error) {
         if (error instanceof JsonRpcError && /no active turn/i.test(error.message)) this.end();
       }
+      this.requests.cancelAll();
     }
     const left = new Set(await this.terminals.stop(this.items));
     for (const id of this.items.runningCommands())
@@ -136,13 +162,29 @@ export class CodexSubagents {
       this.turns.set(turn.id, new SubagentTurn(params.threadId, turn.id, root, this.links));
     } else if (method === "turn/completed" && turn !== undefined) {
       void this.finish(this.turns.get(turn.id));
-    } else if (commandFrame.safeParse(params).success) {
+    } else if (workFrame.safeParse(params).success || method === "item/fileChange/patchUpdated") {
       this.turns.get(params.turnId ?? "")?.items.update(method, params);
+    } else if (method === "serverRequest/resolved") {
+      const { data } = resolvedFrame.safeParse(params);
+      for (const each of this.turns.values()) if (data) each.requests.drop(data.requestId);
     } else if (method === "thread/status/changed" && unloaded.safeParse(params).success) {
       for (const each of this.turns.values()) if (each.threadId === params.threadId) each.close();
     } else return true;
     this.sweep();
     return true;
+  }
+
+  /** The turn that asks, when it is one that works for a turn of this session. */
+  askerOf(raw: unknown, ownTurnId: string | undefined): SubagentTurn | undefined {
+    const params = frameFields.safeParse(raw).data;
+    const turn = this.turns.get(params?.turnId ?? "");
+    if (turn === undefined || turn.threadId !== params?.threadId || !turn.canAsk) return undefined;
+    return turn.rootTurnId === ownTurnId || this.over.has(turn.rootTurnId) ? turn : undefined;
+  }
+
+  /** The turn that waits for the answer to this request. */
+  holderOf(requestId: string): SubagentTurn | undefined {
+    return [...this.turns.values()].find(({ requests }) => requests.has(requestId));
   }
 
   /** From here on, what the subagents of this turn do is background work. */

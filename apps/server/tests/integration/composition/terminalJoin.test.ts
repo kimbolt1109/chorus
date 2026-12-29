@@ -10,6 +10,7 @@ import { parseTerminalInvitation, TERMINAL_INVITATION_FILE } from "@chorus/core"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 
+import { CLOSE_GRACE_MS } from "@/api/openConnections.js";
 import { createChorusApp, type ChorusApp } from "@/index.js";
 import { createTempDir, hermeticEnv, removeTempDirs } from "@tests/support/gitRepo.js";
 import { RpcSocket } from "@tests/support/rpcSocket.js";
@@ -194,7 +195,7 @@ describe("letting a terminal on this computer join", () => {
     const setRemote = (enabled: boolean) =>
       owner.call("preferences.update", { patch: { remote: { enabled, host: "127.0.0.1", port } } });
     await setRemote(true);
-    // The listener for phones closes only once this request has ended.
+    // The listener for phones gives this request a moment to end, and the change waits for it.
     const unfinished = connect(port, "127.0.0.1");
     await once(unfinished, "connect");
     unfinished.write("POST /api/pair HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-length: 9\r\n\r\n{");
@@ -204,7 +205,7 @@ describe("letting a terminal on this computer join", () => {
 
     const changes = [setRemote(false), setJoin(false)];
     try {
-      await expect.poll(() => models(key), { timeout: 5_000 }).toBe(401);
+      await expect.poll(() => models(key), { timeout: CLOSE_GRACE_MS / 2 }).toBe(401);
       expect(existsSync(invitationPath())).toBe(false);
     } finally {
       unfinished.destroy();

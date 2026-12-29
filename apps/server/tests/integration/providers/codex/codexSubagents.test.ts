@@ -100,4 +100,58 @@ describe("Subagents of a Codex turn", () => {
     assertContract(seen, 3);
     await run.assertExit([0]);
   });
+
+  it("ask the owner, during their turn and after it, and stop asking when it is stopped", async () => {
+    const run = replay("subagent-asks");
+    const session = await run.open();
+    const events = watch(session);
+    const asked = async (count: number) =>
+      (await events.until("request.opened", count))[count - 1]!.request;
+    await start(session);
+
+    // Not the one of a thread that this session knows nothing of.
+    const patch = await asked(1);
+    expect(patch).toMatchObject({
+      title: "A helper asks: Apply file changes",
+      detail: "C:\\work\\hello.txt",
+      diff: expect.stringContaining("+hi"),
+    });
+    await session.respond(patch.id, { type: "option", optionId: "accept" });
+    const question = await asked(2);
+    expect(question).toMatchObject({ kind: "question", title: "A helper asks: Target" });
+    await session.respond(question.id, { type: "answers", answers: { where: "staging" } });
+
+    await events.until("turn.terminal");
+    const late = await asked(3);
+    expect(late).toMatchObject({
+      title: "A helper asks: Run command (may leave the sandbox)",
+      detail: "npm run deploy",
+    });
+    await session.respond(late.id, { type: "option", optionId: "accept" });
+    const takenBack = await asked(4);
+    await events.until("request.resolved", 4);
+    await expect(session.respond(takenBack.id, { type: "decline" })).rejects.toMatchObject({
+      code: "validation",
+    });
+
+    await start(session, "again");
+    const push = await asked(5);
+    const stopped = session.interrupt();
+    await expect(
+      session.respond(push.id, { type: "option", optionId: "accept" }),
+    ).rejects.toMatchObject({ code: "validation" });
+    await stopped;
+    await events.until("turn.terminal", 2);
+    await session.close();
+    const seen = await events.done;
+
+    const outcomes = seen.flatMap((event) =>
+      event.type === "request.resolved" ? [event.outcome] : [],
+    );
+    expect(outcomes).toEqual(["answered", "answered", "answered", "cancelled", "cancelled"]);
+    // What a subagent asks while its turn is being stopped is refused, and never shown.
+    expect(seen.filter(({ type }) => type === "request.opened")).toHaveLength(5);
+    assertContract(seen, 2);
+    await run.assertExit([0]);
+  });
 });

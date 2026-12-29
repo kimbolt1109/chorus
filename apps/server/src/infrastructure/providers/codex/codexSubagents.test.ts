@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
 
+import { CodexOpenRequests } from "./codexOpenRequests.js";
 import { CodexSubagents } from "./codexSubagents.js";
 
 const OWN = "own-thread";
@@ -17,6 +18,8 @@ function setUp(answer: (method: string, params: Record<string, unknown>) => unkn
       asked.push(`${method} ${String(params.threadId)}`);
       return answer(method, params);
     },
+    newRequests: () =>
+      new CodexOpenRequests({ newId: () => "request", clock: () => "" }, vi.fn(), true),
     onChange,
     endTimeoutMs: 20,
   });
@@ -124,5 +127,56 @@ describe("CodexSubagents", () => {
     runs("a", "x");
     await subagents.stop("own-turn");
     expect(subagents.workOf("own-turn").pending).toBe(0);
+  });
+
+  it("knows who asks only when it works for a turn of this session", () => {
+    const { subagents, starts } = setUp();
+    starts("a", "own-turn");
+    starts("b", "another-turn", "thread-b");
+    const asker = (turnId: string, threadId = AGENT, own = "own-turn") =>
+      subagents.askerOf({ threadId, turnId }, own)?.threadId;
+    expect(asker("a")).toBe(AGENT);
+    expect(asker("a", "thread-b")).toBeUndefined();
+    expect(asker("b", "thread-b")).toBeUndefined();
+    expect(asker("unknown")).toBeUndefined();
+    expect(asker("a", AGENT, "later-turn")).toBeUndefined();
+    subagents.leave("own-turn");
+    expect(asker("a", AGENT, "later-turn")).toBe(AGENT);
+  });
+
+  it.each<[string, (rig: ReturnType<typeof setUp>) => unknown]>([
+    ["its turn ends", ({ ends }) => ends("a")],
+    [
+      "its thread is closed",
+      ({ receive }) => receive("thread/status/changed", { status: { type: "notLoaded" } }),
+    ],
+    ["the session ends", ({ subagents }) => subagents.end()],
+  ])("takes back what an agent asked when %s without a word about it", async (_how, end) => {
+    const rig = setUp(() => list());
+    rig.starts("a", "own-turn");
+    const agent = rig.subagents.askerOf({ threadId: AGENT, turnId: "a" }, "own-turn");
+    const params = { command: "npm test", itemId: "x" };
+    const asked = agent?.receiveRequest("item/commandExecution/requestApproval", params, 0, {});
+    end(rig);
+    await expect(asked).rejects.toMatchObject({ code: -32800 });
+    expect(rig.subagents.holderOf("request")).toBeUndefined();
+  });
+
+  it("takes back what an agent asked when it is stopped, and lets it ask no more", async () => {
+    let asker: unknown = "not looked for yet";
+    const { subagents, starts } = setUp((method) => {
+      if (method === "turn/interrupt")
+        asker = subagents.askerOf({ threadId: AGENT, turnId: "a" }, "own-turn");
+      return list();
+    });
+    starts("a", "own-turn");
+    const agent = subagents.askerOf({ threadId: AGENT, turnId: "a" }, "own-turn");
+    const params = { command: "npm test", itemId: "x" };
+    const asked = agent?.receiveRequest("item/commandExecution/requestApproval", params, 0, {});
+    expect(subagents.holderOf("request")).toBe(agent);
+    void subagents.stop("own-turn");
+    await expect(asked).rejects.toMatchObject({ code: -32800 });
+    expect(asker).toBeUndefined();
+    expect(subagents.holderOf("request")).toBeUndefined();
   });
 });

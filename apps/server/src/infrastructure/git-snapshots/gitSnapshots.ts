@@ -7,6 +7,7 @@ import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
 import { attributesIn, KeptIndex } from "./keptIndex.js";
+import { runStoringObjects } from "./objectRace.js";
 
 const WHOLE_TREE = ":/";
 
@@ -50,7 +51,7 @@ function treeFromKeptIndex(git: ToolRunner, cwd: string, kept: KeptIndex): Promi
     await git.run(["read-tree", "-m", "-i", "HEAD"], { cwd, env });
     await stageWorkingTree(git, cwd, env);
     if ((await attributesIn(git, cwd, env)) !== attributes) return null;
-    const tree = (await git.run(["write-tree"], { cwd, env })).stdout.trim();
+    const tree = (await runStoringObjects(git, ["write-tree"], { cwd, env })).stdout.trim();
     await kept.replaceWith(env.GIT_INDEX_FILE, attributes);
     return tree;
   });
@@ -65,7 +66,7 @@ function treeFromEmptyIndex(
   return withTemporaryIndex(async (env) => {
     if (head !== null) await git.run(["read-tree", "HEAD"], { cwd, env });
     await stageWorkingTree(git, cwd, env);
-    const tree = (await git.run(["write-tree"], { cwd, env })).stdout.trim();
+    const tree = (await runStoringObjects(git, ["write-tree"], { cwd, env })).stdout.trim();
     await kept?.replaceWith(env.GIT_INDEX_FILE, await attributesIn(git, cwd, env));
     return tree;
   });
@@ -117,7 +118,7 @@ export async function stageWorkingTree(
 ): Promise<void> {
   const nested = await untrackedRepositories(git, cwd, env);
   const excluded = nested.map((path) => `:(top,exclude,literal)${path}`);
-  await git.run(["add", "-A", "--", WHOLE_TREE, ...excluded], { cwd, env });
+  await runStoringObjects(git, ["add", "-A", "--", WHOLE_TREE, ...excluded], { cwd, env });
 }
 
 /** Root-relative paths, with a trailing slash, of the untracked directories that hold their own repository. */

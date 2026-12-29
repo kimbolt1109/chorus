@@ -14,7 +14,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -229,8 +229,24 @@ describe("shell link over stdin and stdout", () => {
     expect(answer.toString()).toContain("100 Continue");
     server.child.stdin.end();
 
-    expect(await exitWithin(server, 2 * EXIT_TIMEOUT_MS)).toBe(1);
+    expect(await exitWithin(server, EXIT_TIMEOUT_MS)).toBe(0);
     client.destroy();
+  });
+
+  it("ends when its input closes even while something in it never finishes", async () => {
+    const server = startServer((_dataDir, toolsDir) => {
+      const preload = join(toolsDir, "neverCloses.mjs");
+      writeFileSync(
+        preload,
+        'import { Server } from "node:http";\nServer.prototype.close = function () { return this; };\n',
+      );
+      return { NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` };
+    });
+
+    await server.ready;
+    server.child.stdin.end();
+
+    expect(await exitWithin(server, 2 * EXIT_TIMEOUT_MS)).toBe(1);
   });
 });
 

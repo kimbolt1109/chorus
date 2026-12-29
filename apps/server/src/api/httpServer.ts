@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 
-import { PROTOCOL_VERSION } from "@chorus/core";
+import { ConflictError, PROTOCOL_VERSION } from "@chorus/core";
 import { WebSocketServer, type WebSocket } from "ws";
 import { z } from "zod";
 
@@ -33,6 +33,7 @@ import {
 } from "./httpCodec.js";
 import { handleMcpHubRequest } from "./mcpHubRoute.js";
 import { handleOpenAiGatewayRequest } from "./openaiGatewayRoute.js";
+import { CLOSE_GRACE_MS, followConnections } from "./openConnections.js";
 import { handlePreviewRequest } from "./previewRoutes.js";
 import { toWireError, type RpcRouter } from "./rpcRouter.js";
 import { handleTeamMcpRequest } from "./teamMcpRoute.js";
@@ -85,11 +86,13 @@ export interface HttpServerDeps {
   maxWsPending?: number;
   maxWsBufferedBytes?: number;
   pairRateLimit?: PairRateLimitOptions;
+  closeGraceMs?: number;
   now?: () => number;
 }
 
 export interface HttpServerHandle {
   readonly server: Server;
+  /** Cuts everyone off at once; only a request in flight gets a moment to end. */
   close(): Promise<void>;
 }
 
@@ -142,11 +145,18 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
   });
 
   const server = createServer((req, res) => {
+    if (closePromise !== null) {
+      const error = toWireError(new ConflictError("Server is shutting down"));
+      sendJson(res, 503, { error }, { connection: "close" });
+      return;
+    }
     void handleHttpRequest(req, res).catch((error: unknown) => {
       logger.error("Unhandled HTTP error", { method: req.method, error });
       sendJson(res, httpStatusForError(error), { error: toWireError(error) });
     });
   });
+
+  const connections = followConnections(server);
 
   server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = parseRequestUrl(req);
@@ -331,18 +341,8 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
         }
       }
       activeSessions.clear();
-      await new Promise<void>((resolve) => {
-        wss.close(() => resolve());
-      });
-      if (server.listening) {
-        await new Promise<void>((resolve, reject) => {
-          server.close((error) => {
-            if (error !== undefined && error !== null) reject(error);
-            else resolve();
-          });
-          server.closeIdleConnections();
-        });
-      }
+      wss.close();
+      await connections.close(deps.closeGraceMs ?? CLOSE_GRACE_MS);
     })();
     return closePromise;
   }

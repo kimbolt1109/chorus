@@ -31,7 +31,7 @@ import { FolderRestores } from "./folderRestores.js";
 import { ThreadGitActions } from "./threadGitActions.js";
 import { ThreadLeftovers } from "./threadLeftovers.js";
 import { ThreadLifecycleSweep } from "./threadLifecycleSweep.js";
-import { requireIdle } from "./idleGuard.js";
+import { requireAnswered, requireIdle } from "./idleGuard.js";
 import { forkOf } from "./threadFork.js";
 import type {
   ActiveThreadSession,
@@ -318,6 +318,9 @@ export class ThreadService implements ThreadServicePort {
       if (current === null) throw new NotFoundError("Thread", params.threadId);
       settling = patch.lifecycle === "settled" && current.lifecycle !== "settled";
       archiving = !current.archived && patch.archived === true;
+      if (settling || archiving) {
+        requireAnswered(current.id, this.sessions, archiving ? "archiving" : "settling");
+      }
       const next = ThreadSchema.parse({
         ...current,
         ...(patch.title !== undefined ? { title: patch.title } : {}),

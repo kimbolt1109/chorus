@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { aThread } from "@tests/support/entities.js";
 
-import { isAtWork, requireIdle, type AgentsAtWork } from "./idleGuard.js";
+import { isAtWork, requireAnswered, requireIdle, type AgentsAtWork } from "./idleGuard.js";
 
 const NO_AGENTS: AgentsAtWork = { count: 0, tasks: [] };
 
@@ -42,6 +42,27 @@ describe("what a chat at work refuses", () => {
     );
     expect(refusal({ count: 5, tasks: ["a", "b", "c", "d"] })).toContain(
       '("a", "b", "c" and 2 more)',
+    );
+  });
+
+  it("is to be put away while something in it waits for the owner", () => {
+    const putAway = (action: "archiving" | "settling", waiting?: "turn" | "agent") => () =>
+      requireAnswered(
+        "thread-1",
+        {
+          turnWaitsForOwner: () => waiting === "turn",
+          waitsForOwnerOnly: () => waiting === "agent",
+        },
+        action,
+      );
+    expect(putAway("archiving")).not.toThrow();
+    expect(putAway("settling")).not.toThrow();
+    expect(putAway("archiving", "agent")).not.toThrow();
+    expect(putAway("archiving", "turn")).toThrow(
+      "This chat waits for your answer. Answer it, or stop the running turn, before archiving it.",
+    );
+    expect(putAway("settling", "agent")).toThrow(
+      "This chat waits for your answer. Answer it, or stop its agents, before settling it.",
     );
   });
 });
