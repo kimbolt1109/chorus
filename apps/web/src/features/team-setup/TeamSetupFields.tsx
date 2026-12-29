@@ -230,7 +230,9 @@ export function TeamSetupFields({
       {moreOpen && (
         <div className="team-setup__more" id={`${ids}-more`}>
           <div className="team-setup__numbers">
-            {NUMBER_RULES.map(({ rule, label, help }) => (
+            {NUMBER_RULES.filter(
+              ({ rule }) => rule !== "usageCutoffPercent" || setup.rules.usageReserve === undefined,
+            ).map(({ rule, label, help }) => (
               <RuleNumber
                 key={rule}
                 label={label}
@@ -242,6 +244,12 @@ export function TeamSetupFields({
               />
             ))}
           </div>
+          <Switch
+            label="Leave some usage for you"
+            description="A new task starts only while enough of a tool is left until its limit resets. Off, you set the percent."
+            checked={setup.rules.usageReserve !== undefined}
+            onChange={(isOn) => setRules({ usageReserve: isOn ? "auto" : undefined })}
+          />
           <Switch
             label="Approve the plan first"
             description="Wait for you to approve the plan before builders start."
@@ -256,13 +264,19 @@ export function TeamSetupFields({
           />
           <Input
             label="Check command"
-            help="Runs on the combined work. Empty uses the project's own command."
+            help="Checks the work. Empty uses the project's own command."
             mono
             placeholder="pnpm run build && pnpm run test"
             value={setup.rules.checkCommand ?? ""}
             onChange={(event) =>
               setRules({ checkCommand: event.target.value === "" ? null : event.target.value })
             }
+          />
+          <Switch
+            label="Check each task before its review"
+            description="Reviewers see the real result and not the builder's word for it. Off, the command runs only on the combined work."
+            checked={setup.rules.checkBeforeReview}
+            onChange={(checkBeforeReview) => setRules({ checkBeforeReview })}
           />
         </div>
       )}

@@ -1,8 +1,11 @@
 import type { TurnItem } from "@chorus/core";
+import { memo } from "react";
 
 import type { PanelTab } from "@/features/panel/Panel";
 import { diffStat } from "@/ui/display/Diff";
 import { Button } from "@/ui/controls/Button";
+
+import { CutNote } from "./CutNote";
 
 type FileChangeItem = Extract<TurnItem, { type: "file_change" }>;
 
@@ -28,7 +31,7 @@ const KIND_WORD = { add: "new", delete: "deleted", rename: "renamed", modify: ""
  * One line of chips for the files an edit touched, with their added and removed counts. The diff
  * itself lives in the panel, so the button opens it.
  */
-export function EditedFiles({
+export const EditedFiles = memo(function EditedFiles({
   item,
   onOpenPanel,
 }: {
@@ -56,6 +59,7 @@ export function EditedFiles({
           {item.status === "failed" ? "Failed" : "Declined"}
         </span>
       )}
+      {item.changes.some((change) => change.diffTruncated) && <CutNote />}
       {onOpenPanel && (
         <Button variant="ghost" className="btn--chip" onClick={() => onOpenPanel("diff")}>
           Review changes
@@ -63,4 +67,4 @@ export function EditedFiles({
       )}
     </div>
   );
-}
+});

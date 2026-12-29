@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
+import { flushCompileCache } from "node:module";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +10,7 @@ import {
   ConflictError,
   REPLAY_MAX_BYTES,
   REPLAY_MAX_EVENTS,
+  TERMINAL_INVITATION_FILE,
   type PerformanceProfile,
   type Preferences,
 } from "@chorus/core";
@@ -22,8 +24,15 @@ import {
   RemoteListenerManager,
 } from "@/api/remoteListener.js";
 import { createRpcRouter, type RpcRouter } from "@/api/rpcRouter.js";
-import { loadConfig, type Config } from "@/config.js";
+import {
+  forgetCompileCacheFolder,
+  ignoreProgramsInWorkingFolder,
+  loadConfig,
+  type Config,
+} from "@/config.js";
+import { AttachmentUses } from "@/domain/attachments/attachmentUses.js";
 import { AuthService } from "@/domain/auth/authService.js";
+import { TerminalJoin } from "@/domain/auth/terminalJoin.js";
 import { ScheduleService } from "@/domain/automation/scheduleService.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
 import { WorkflowService } from "@/domain/automation/workflowService.js";
@@ -34,19 +43,26 @@ import { CouncilService } from "@/domain/council/councilService.js";
 import { PreferencesCouncilModelResolver } from "@/domain/council/preferencesModelResolver.js";
 import { FolderService } from "@/domain/folders/folderService.js";
 import { MaintenanceService } from "@/domain/maintenance/maintenanceService.js";
+import { OldCheckpoints } from "@/domain/maintenance/oldCheckpoints.js";
+import { McpHub } from "@/domain/mcpHub/mcpHub.js";
+import type { McpHubPort } from "@/domain/mcpHub/mcpHubPorts.js";
+import { PlaybookService } from "@/domain/playbook/playbookService.js";
 import { PreviewService } from "@/domain/preview/previewService.js";
+import { ProjectFactsService } from "@/domain/projectFacts/projectFactsService.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import { ProjectService } from "@/domain/projects/projectService.js";
 import type { AdapterFactory } from "@/domain/providers/providerPorts.js";
 import { ProviderRegistry } from "@/domain/providers/providerRegistry.js";
+import { turnIdleLimits } from "@/domain/providers/turnIdleGuard.js";
 import { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import { readSnapshot } from "@/domain/streams/snapshots.js";
 import { StreamHub } from "@/domain/streams/streamHub.js";
 import { UnitOfWork } from "@/domain/streams/unitOfWork.js";
-import type { MemoryProbe } from "@/domain/teams/memoryCap.js";
+import { isMemoryShort, type MemoryProbe } from "@/domain/teams/memoryCap.js";
 import { TeamBridge } from "@/domain/teams/teamBridge.js";
 import { TeamService } from "@/domain/teams/teamService.js";
 import { TerminalService } from "@/domain/terminals/terminalService.js";
+import { FolderRestores } from "@/domain/threads/folderRestores.js";
 import { ThreadService } from "@/domain/threads/threadService.js";
 import type {
   MessageDispatcherPort,
@@ -74,23 +90,42 @@ import {
   ProfileGatedTurnRunner,
 } from "@/infrastructure/council/profileGatedTurnRunner.js";
 import { ProviderCouncilTurnRunner } from "@/infrastructure/council/providerCouncilTurnRunner.js";
+import { InstructionFiles } from "@/infrastructure/files/instructionFiles.js";
+import { InvitationFile } from "@/infrastructure/files/invitationFile.js";
 import { createWorkspaceFiles } from "@/infrastructure/files/workspaceFiles.js";
 import { createNodeFolderFs } from "@/infrastructure/folders/nodeFolderFs.js";
 import { createGitWorkspace } from "@/infrastructure/git/gitWorkspace.js";
 import { createLoopbackProxy } from "@/infrastructure/http/loopbackProxy.js";
 import { createStaticFileHandler } from "@/infrastructure/http/staticFileHandler.js";
+import { McpServerFiles } from "@/infrastructure/mcpHub/mcpServerFiles.js";
+import { createMcpChildStarter } from "@/infrastructure/mcpHub/stdioMcpChild.js";
+import {
+  DataFolderInUseError,
+  lockDataFolder,
+  type DataFolderLock,
+} from "@/infrastructure/persistence/dataFolderLock.js";
 import { openSqliteCouncilStore } from "@/infrastructure/persistence/sqliteCouncilStore.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
+import { UnreadableRows } from "@/infrastructure/persistence/unreadableRows.js";
 import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandRunner.js";
-import { spawnCli } from "@/infrastructure/process/cliProcess.js";
+import {
+  spawnCli,
+  type CliProcess,
+  type SpawnCliOptions,
+} from "@/infrastructure/process/cliProcess.js";
 import { createLocalServerScanner } from "@/infrastructure/process/localServerScanner.js";
 import { systemMemory } from "@/infrastructure/process/systemMemory.js";
+import { setWindowsDirectory } from "@/infrastructure/process/windowsPrograms.js";
 import {
   connectShellNotifications,
   type ShellNotificationLink,
   type ShellNotificationLinkOptions,
 } from "@/infrastructure/process/shellNotificationLink.js";
-import { attachShellStdio } from "@/infrastructure/process/shellStdio.js";
+import {
+  attachShellStdio,
+  formatShellOutbound,
+  type ShellOutbound,
+} from "@/infrastructure/process/shellStdio.js";
 import { createAcpAdapter } from "@/infrastructure/providers/acp/acpAdapter.js";
 import { createHermesAdapter } from "@/infrastructure/providers/hermes/hermesAdapter.js";
 import { createQwenAdapter } from "@/infrastructure/providers/qwen/qwenAdapter.js";
@@ -98,6 +133,7 @@ import { createTuiBridgeAdapter } from "@/infrastructure/providers/tui/tuiBridge
 import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAdapter.js";
 import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapter.js";
 import { createReplayAdapter } from "@/infrastructure/providers/replay/replayAdapter.js";
+import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
 import { createNodePtySpawner } from "@/infrastructure/terminals/nodePtySpawner.js";
 import { CompositeTerminalAdapter } from "@/infrastructure/timers/compositeTerminal.js";
 import { resolveOrcaCliPath } from "@/infrastructure/timers/orcaCliPath.js";
@@ -108,6 +144,7 @@ import { ClaudeStatsCacheReader } from "@/infrastructure/usage/claudeStatsCacheR
 import { CodexThreadTotalsReader } from "@/infrastructure/usage/codexThreadTotalsReader.js";
 import { CodexUsageReader } from "@/infrastructure/usage/codexUsageReader.js";
 import { OpencodeUsageReader } from "@/infrastructure/usage/opencodeUsageReader.js";
+import { runGuarded } from "@/lib/guarded.js";
 import { logBuffer } from "@/lib/logBuffer.js";
 import { configureLogging, getLogger, type Logger } from "@/lib/logger.js";
 
@@ -116,6 +153,11 @@ export interface CreateAppOptions {
   config?: Config;
   /** Test seam: replaces the per-kind adapter factory. */
   adapterFactory?: AdapterFactory;
+  /**
+   * Plays every account with the replay provider, trying these scenarios first, so that no agent CLI
+   * can start. For the dry run of `scripts/compare-team.mjs`.
+   */
+  replayScenarios?: ReplayScenario[];
   /** Starts quota polling, initial probes and startup recovery unless set to false (tests). */
   startBackgroundWork?: boolean;
   /** Test seam: shortens the 60-second snooze/auto-settle sweep. */
@@ -132,7 +174,7 @@ export interface CreateAppOptions {
   tokenVault?: TokenVault;
   /** Test seam: replaces the Orca and Windows-console adapters that timers send through. */
   timerConsoles?: MessageDispatcherPort & TerminalListerPort & TerminalFocusPort;
-  /** Test seam: replaces the free-memory source for the team drivers' parallel cap. */
+  /** Test seam: replaces the free-memory source of the team drivers and the early rest. */
   memory?: MemoryProbe;
 }
 
@@ -150,6 +192,8 @@ export interface ChorusApp {
   /** Stops background work, shuts every service down and closes the HTTP server. */
   close(): Promise<void>;
 }
+
+const COMPILE_CACHE_FLUSH_MS = 5_000;
 
 const QUOTA_POLL_INTERVAL_MS: Record<PerformanceProfile, number> = {
   performance: 30_000,
@@ -171,14 +215,18 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     },
   });
   const logger = getLogger("chorus");
+  setWindowsDirectory(config.env.SystemRoot ?? config.env.SYSTEMROOT);
   mkdirSync(config.dataDir, { recursive: true });
 
   const clock = (): string => new Date().toISOString();
   const newId = (): string => randomUUID();
 
-  const store = openSqliteStore({ path: join(config.dataDir, "chorus.sqlite"), clock });
+  const databasePath = join(config.dataDir, "chorus.sqlite");
+  const unreadableRows = new UnreadableRows();
+  const store = openSqliteStore({ path: databasePath, clock, unreadableRows });
   const liveOutput = new LiveOutputHub();
   const registry = { current: null as ProviderRegistry | null };
+  const threadsRef = { current: null as ThreadService | null };
   const teamsRef = { current: null as TeamService | null };
   const timersRef = { current: null as TimerService | null };
   const httpRef = { server: null as Server | null };
@@ -191,20 +239,44 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
         threadRuns: 10,
         teamMessages: 20,
         providers: () => registry.current?.listEntries() ?? [],
+        unsavedNotice: (threadId) => threadsRef.current?.unsavedNotice(threadId) ?? null,
       }),
     limits: { maxEvents: REPLAY_MAX_EVENTS, maxBytes: REPLAY_MAX_BYTES },
   });
   const unitOfWork = new UnitOfWork(store, streamHub);
 
+  const projects = new ProjectService({
+    store,
+    unitOfWork,
+    files: createWorkspaceFiles(),
+    clock,
+    newId,
+    refreshStream: (stream) => streamHub.refresh(stream),
+  });
+
+  const launcherPath = nativeProgram("uriel-launcher.exe");
+  const spawn = (start: SpawnCliOptions) => spawnCli(start, launcherPath);
+  const mcpHub = new McpHub({
+    records: new McpServerFiles(join(config.dataDir, "mcp-servers")),
+    start: createMcpChildStarter(spawn),
+    settings: () => {
+      const { startMcpWhenUsed, mcpServerModes } = projects.getPreferences();
+      return { enabled: startMcpWhenUsed, modes: mcpServerModes };
+    },
+    baseUrl: () => getBridgeBaseUrl(httpRef.server),
+    newToken: () => randomBytes(24).toString("base64url"),
+    logger: getLogger("mcpHub"),
+  });
+
   const providers = new ProviderRegistry({
     store,
     unitOfWork,
-    adapterFactory: createAdapterDepsFactory(
-      config.env,
-      config.dataDir,
-      logger,
-      options.adapterFactory,
-    ),
+    adapterFactory:
+      options.adapterFactory ??
+      createAdapterFactory(
+        { env: config.env, dataDir: config.dataDir, spawn, mcpHub, logger },
+        options.replayScenarios,
+      ),
     onQuotaUpdated: () => {
       teamsRef.current?.notifyQuotaUpdated();
       // A limit-reset timer waits for a reset time that a fresh quota reading may now know.
@@ -216,20 +288,17 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   });
   registry.current = providers;
 
-  const projects = new ProjectService({
-    store,
-    unitOfWork,
-    files: createWorkspaceFiles(),
-    clock,
-    newId,
-  });
-
   const homeDir = options.homeDir ?? config.homeDir ?? homedir();
   const worktreesDir = join(config.dataDir, "worktrees");
-  const git = createGitWorkspace({ env: config.env });
+  const git = createGitWorkspace({ env: config.env, worktreesDir });
   const terminalsRef = { current: null as TerminalService | null };
   const providerSessions = new ProviderSessionLedger({ store, clock });
 
+  const attachments = new FileAttachmentStore({ dataDir: config.dataDir });
+  const attachmentUses = new AttachmentUses({ store, files: attachments, logger });
+
+  const memory = options.memory ?? systemMemory;
+  const restores = new FolderRestores(git);
   const threads = new ThreadService({
     store,
     unitOfWork,
@@ -238,18 +307,57 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     providerSessions,
     projects,
     git,
+    restores,
     worktreesDir,
     scratchDir: join(config.dataDir, "scratch"),
     onThreadSettled: (threadId) => {
       terminalsRef.current?.closeByThread(threadId);
     },
+    attachments: attachmentUses,
+    isMemoryShort: () => isMemoryShort(memory),
+    refreshStream: (stream) => streamHub.refresh(stream),
     clock,
     newId,
     logger,
   });
+  threadsRef.current = threads;
+
+  const councilDir = resolve(config.dataDir, "council");
+  mkdirSync(councilDir, { recursive: true });
+  const sessionLimit = (profileId: string): number =>
+    providers.getEntry(profileId)?.profile.maxConcurrentSessions ??
+    DEFAULT_COUNCIL_TURNS_PER_PROFILE;
+  /** One-off read-only turns: council seats and the playbook share one queue per account. */
+  const readOnlyTurns = new ProfileGatedTurnRunner({
+    inner: new ProviderCouncilTurnRunner({
+      providers,
+      resolveCwd: (projectId) => (projectId === null ? councilDir : projects.resolveCwd(projectId)),
+      idleLimits: () => turnIdleLimits(projects.getPreferences()),
+      startsLean: () => projects.getPreferences().leanTeamAgents,
+      onProviderSession: (info) => {
+        providerSessions.note({
+          threadId: info.councilId,
+          nativeSessionId: info.sessionId,
+          profile: info.profile,
+        });
+      },
+    }),
+    limitFor: sessionLimit,
+  });
+  const playbook = new PlaybookService({
+    store,
+    providers,
+    turns: readOnlyTurns,
+    mode: () => projects.getPreferences().playbookMode,
+    clock,
+    newId,
+  });
 
   const bridge = new TeamBridge({ store, unitOfWork, clock, idGenerator: newId });
-  const checkRunner = createCheckCommandRunner({ env: config.env });
+  const checkRunner = createCheckCommandRunner({
+    env: config.env,
+    launcherPath,
+  });
   const orchestration = new OrchestrationService({ store, providers });
   const teams = new TeamService({
     store,
@@ -260,11 +368,13 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     checkRunner,
     bridge,
     worktreesDir,
+    restores,
     clock,
     idGenerator: newId,
     bridgeBaseUrl: () => getBridgeBaseUrl(httpRef.server),
     handoffs: new OrchestrationHandoffRecorder(orchestration),
-    memory: options.memory ?? systemMemory,
+    memory,
+    lessons: playbook,
   });
   teamsRef.current = teams;
 
@@ -285,14 +395,23 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     unitOfWork,
     threads,
     policy: webhookPolicy,
+    sessionLimit,
     clock,
     newId,
     logger,
   });
 
+  const terminalJoin = new TerminalJoin({
+    store: new InvitationFile(join(config.dataDir, TERMINAL_INVITATION_FILE)),
+    pid: process.pid,
+    port: () => getBoundAddress(httpRef.server)?.port ?? null,
+    newKey: () => randomBytes(32).toString("base64url"),
+    logger,
+  });
   const auth = new AuthService({
     store,
     sessionToken: config.sessionToken,
+    terminalJoin,
     pairingUrls: () =>
       buildPairingUrls({
         publicUrl: config.publicUrl,
@@ -363,12 +482,14 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     store,
     threads,
     terminals,
+    attachments: attachmentUses,
+    checkpoints: new OldCheckpoints({ store, unitOfWork, git, logger }),
     preferences: () => projects.getPreferences(),
     logs: logBuffer,
     clock,
   });
 
-  const commandRunner = options.commandRunner ?? new SystemCommandRunner();
+  const commandRunner = options.commandRunner ?? new SystemCommandRunner({ env: config.env });
   const backends = new BackendService({
     store,
     vault: options.tokenVault ?? new DpapiTokenVault(),
@@ -396,27 +517,9 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   });
   timersRef.current = timers;
 
-  const councilDir = resolve(config.dataDir, "council");
-  mkdirSync(councilDir, { recursive: true });
-  const councilStore = openSqliteCouncilStore({ path: join(config.dataDir, "chorus.sqlite") });
+  const councilStore = openSqliteCouncilStore({ path: databasePath, unreadableRows });
   const councils = new CouncilService({
-    turnRunner: new ProfileGatedTurnRunner({
-      inner: new ProviderCouncilTurnRunner({
-        providers,
-        resolveCwd: (projectId) =>
-          projectId === null ? councilDir : projects.resolveCwd(projectId),
-        onProviderSession: (info) => {
-          providerSessions.note({
-            threadId: info.councilId,
-            nativeSessionId: info.sessionId,
-            profile: info.profile,
-          });
-        },
-      }),
-      limitFor: (profileId) =>
-        providers.getEntry(profileId)?.profile.maxConcurrentSessions ??
-        DEFAULT_COUNCIL_TURNS_PER_PROFILE,
-    }),
+    turnRunner: readOnlyTurns,
     store: councilStore,
     modelResolver: new PreferencesCouncilModelResolver({
       preferences: () => projects.getPreferences(),
@@ -432,6 +535,18 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   let startupRemoteSync: Promise<void> = Promise.resolve();
   let closePromise: Promise<void> | null = null;
 
+  const followTerminalJoin = (preferences: Preferences): boolean =>
+    runGuarded(logger, "terminals cannot join", {}, () => {
+      terminalJoin.follow(preferences.terminalJoin);
+    });
+  /** A setting that cannot be followed is switched off: the owner then sees it and can try again. */
+  const startTerminalJoin = (): void => {
+    if (followTerminalJoin(projects.getPreferences())) return;
+    runGuarded(logger, "the setting for terminals could not be switched off", {}, () => {
+      projects.updatePreferences({ patch: { terminalJoin: false } });
+    });
+  };
+
   const rpcProjects: ProjectServicePort = {
     addProject: (params) => projects.addProject(params),
     updateProject: (params) => projects.updateProject(params),
@@ -439,11 +554,13 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       const threadsInProject = store
         .listThreads({ projectId: params.projectId, includeArchived: true })
         .filter((thread) => !thread.scratch);
+      const threadIds = threadsInProject.map((thread) => thread.id);
+      const deleteTheirAttachments = attachmentUses.beforeDelete(threadIds);
       const result = projects.removeProject(params);
+      deleteTheirAttachments();
+      threads.closeRemovedThreads(threadIds);
       terminals.closeByProject(params.projectId);
-      for (const thread of threadsInProject) {
-        terminals.closeByThread(thread.id);
-      }
+      for (const threadId of threadIds) terminals.closeByThread(threadId);
       return result;
     },
     listProjects: () => projects.listProjects(),
@@ -453,15 +570,19 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     writeFile: (params, caller) => projects.writeFile(params, caller),
     getPreferences: () => projects.getPreferences(),
     updatePreferences: (params) => {
+      // Not in the queue: a change that has to wait must not keep the key for terminals working.
+      if (params.patch.terminalJoin === false) terminalJoin.follow(false);
       const task = preferencesQueue.then(async () => {
         if (shuttingDown) throw new ConflictError("Server is shutting down");
         const { previous, next } = projects.previewPreferencesUpdate(params);
         const changedRemote = remoteSettingsChanged(previous.remote, next.remote);
+        const changedJoin = previous.terminalJoin !== next.terminalJoin;
         const manager = remoteRef.manager;
         if (changedRemote && manager !== null) {
           await manager.sync(next.remote);
         }
         try {
+          if (changedJoin) terminalJoin.follow(next.terminalJoin);
           const updated = projects.updatePreferences(params);
           if (
             options.startBackgroundWork !== false &&
@@ -469,8 +590,10 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
           ) {
             providers.startPolling(QUOTA_POLL_INTERVAL_MS[updated.performanceProfile]);
           }
+          if (previous.playbookMode !== updated.playbookMode) playbook.modeChanged();
           return updated;
         } catch (error) {
+          if (changedJoin) followTerminalJoin(previous);
           if (changedRemote && manager !== null) {
             await manager.sync(previous.remote).catch((rollbackError: unknown) => {
               logger.warn("failed to roll back remote listener after preferences error", {
@@ -513,6 +636,12 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     timers,
     councils,
     folders,
+    playbook,
+    projectFacts: new ProjectFactsService({ projects: store, files: new InstructionFiles() }),
+    mcpServers: mcpHub,
+    threadLookup: store,
+    uploads: attachments,
+    attachmentUses,
   });
   const rpc: RpcRouter = {
     dispatch(method, params, caller) {
@@ -521,9 +650,10 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     },
   };
 
-  const sharedHttpDeps: Omit<HttpServerDeps, "teamBridge"> = {
+  const sharedHttpDeps: Omit<HttpServerDeps, "teamBridge" | "mcpHub"> = {
     auth,
-    attachments: new FileAttachmentStore({ dataDir: config.dataDir }),
+    terminalJoin,
+    attachments,
     rpc,
     streamHub,
     liveOutput,
@@ -536,6 +666,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const http = createHttpServer({
     ...sharedHttpDeps,
     teamBridge: bridge,
+    mcpHub,
     workflows,
     schedules,
     webhookPolicy,
@@ -558,6 +689,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     previewHttp.listen(0, "127.0.0.1");
 
     const initialRemote = projects.getPreferences().remote;
+    startTerminalJoin();
     if (initialRemote.enabled) {
       startupRemoteSync = remoteListener.sync(initialRemote).catch((error: unknown) => {
         logger.warn("failed to start configured remote listener at startup", {
@@ -569,23 +701,35 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     }
 
     if (options.startBackgroundWork !== false) {
-      threads.recoverOnStartup();
-      threads.startLifecycleTimers(options.lifecycleSweepMs);
-      orchestration.discardActiveHandoffs();
-      teams.recoverOnStartup();
-      workflows.recoverOnStartup();
-      workflows.startTimers();
-      schedules.recoverOnStartup();
-      schedules.startTimers();
-      usage.pruneExpired();
-      usage.startTimers();
-      usageSummary.start();
+      // One step that fails, for example on a locked database, must not end the server.
+      const steps: Record<string, () => void> = {
+        "threads.recover": () => threads.recoverOnStartup(),
+        "threads.timers": () => threads.startLifecycleTimers(options.lifecycleSweepMs),
+        "orchestration.discard": () => orchestration.discardActiveHandoffs(),
+        "playbook.recover": () => playbook.recoverOnStartup(),
+        "teams.recover": () => teams.recoverOnStartup(),
+        "councils.recover": () => councils.recoverOnStartup(),
+        "workflows.recover": () => workflows.recoverOnStartup(),
+        "workflows.timers": () => workflows.startTimers(),
+        "schedules.recover": () => schedules.recoverOnStartup(),
+        "schedules.timers": () => schedules.startTimers(),
+        "usage.prune": () => usage.pruneExpired(),
+        "usage.timers": () => usage.startTimers(),
+        "maintenance.timers": () => maintenance.startTimers(),
+        "usageSummary.start": () => usageSummary.start(),
+        "providers.polling": () =>
+          providers.startPolling(
+            QUOTA_POLL_INTERVAL_MS[projects.getPreferences().performanceProfile],
+          ),
+        "providers.probe": () => providers.probeEnabledInBackground(),
+        "folders.warm": () => folderFs.warm(),
+      };
+      for (const [step, run] of Object.entries(steps)) {
+        runGuarded(logger, "startup step failed", { step }, run);
+      }
       timers.start().catch((error: unknown) => {
         logger.warn("failed to start timers", { error });
       });
-      providers.startPolling(QUOTA_POLL_INTERVAL_MS[projects.getPreferences().performanceProfile]);
-      providers.probeEnabledInBackground();
-      folderFs.warm();
     }
   });
 
@@ -613,6 +757,8 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       shuttingDown = true;
       closePromise = (async () => {
         try {
+          runGuarded(logger, "running replies could not be saved", {}, () => threads.saveRunning());
+          terminalJoin.close();
           for (const link of shellLinks) link.close();
           shellLinks.clear();
           await startupRemoteSync.catch(() => undefined);
@@ -620,18 +766,19 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
           timers.stop();
           await usageSummary.stop();
           await councils.shutdown();
+          await playbook.shutdown();
           councilStore.close();
           usage.stopTimers();
+          maintenance.stopTimers();
           await providers.close();
           await teams.shutdown();
           await schedules.shutdown();
           await workflows.shutdown();
           await threads.shutdown();
+          await mcpHub.close();
           terminals.shutdown();
           liveOutput.shutdown();
-          await remoteListener.close();
-          await previewHttp.close();
-          await http.close();
+          await Promise.all([remoteListener.close(), previewHttp.close(), http.close()]);
         } finally {
           store.close();
         }
@@ -653,7 +800,7 @@ function createTerminalConsoles(
   const unavailable = new Set<"orca" | "universal">();
   return new CompositeTerminalAdapter(
     new OrcaTerminalAdapter(resolveOrcaCliPath(env)),
-    new UniversalTerminalAdapter({ helperPath: nativeHelperPath() }),
+    new UniversalTerminalAdapter({ helperPath: nativeProgram("win-console-helper.exe") }),
     {
       onError: (source, error) => {
         if (unavailable.has(source)) return;
@@ -667,29 +814,38 @@ function createTerminalConsoles(
   );
 }
 
-/** `scripts/build-native.mjs` puts the helper in `apps/server/dist/native`, beside the bundle. */
-function nativeHelperPath(): string {
+/** `scripts/build-native.mjs` puts these in `apps/server/dist/native`, beside the bundle. */
+function nativeProgram(name: "win-console-helper.exe" | "uriel-launcher.exe"): string {
   const here = dirname(fileURLToPath(import.meta.url));
   const distDir = basename(here) === "src" ? join(here, "..", "dist") : here;
-  return join(distDir, "native", "win-console-helper.exe");
+  return join(distDir, "native", name);
 }
 
-function createAdapterDepsFactory(
-  env: NodeJS.ProcessEnv,
-  dataDir: string,
-  logger: Logger,
-  override?: AdapterFactory,
+/** At 0 the replay provider would also skip the pauses a scenario asks for. */
+const REPLAY_STEP_MS = 1;
+
+interface AdapterFactoryDeps {
+  env: NodeJS.ProcessEnv;
+  dataDir: string;
+  spawn: (options: SpawnCliOptions) => CliProcess;
+  mcpHub: McpHubPort;
+  logger: Logger;
+}
+
+function createAdapterFactory(
+  shared: AdapterFactoryDeps,
+  replayScenarios: CreateAppOptions["replayScenarios"],
 ): AdapterFactory {
-  if (override !== undefined) return override;
   return (profile) => {
     const deps = {
-      env,
-      dataDir,
+      ...shared,
       clock: () => new Date().toISOString(),
       newId: () => randomUUID(),
-      spawn: spawnCli,
-      logger,
     };
+    if (replayScenarios !== undefined) {
+      const options = { scenarios: replayScenarios, stepDelayMs: REPLAY_STEP_MS };
+      return createReplayAdapter({ ...profile, kind: "replay" }, deps, options);
+    }
     switch (profile.kind) {
       case "claude":
         return createClaudeAdapter(profile, deps);
@@ -734,15 +890,52 @@ function isMainEntrypoint(argv1: string | undefined, metaUrl: string): boolean {
     : entryPath === selfPath;
 }
 
-if (isMainEntrypoint(process.argv[1], import.meta.url)) {
+/**
+ * How long an orderly shutdown may take, as long as the desktop shell and the terminal wait for it.
+ * Whoever started the server may be gone, so nothing else would end one that hangs.
+ */
+const SHUTDOWN_LIMIT_MS = 8_000;
+
+/** Takes the data folder, or says on stderr who has it, sets the exit code and returns null. */
+async function lockOwnDataFolder(config: Config): Promise<DataFolderLock | null> {
+  const tellShell = (message: ShellOutbound): void => {
+    if (config.shellStdio) process.stdout.write(formatShellOutbound(message));
+  };
+  try {
+    return await lockDataFolder(config.dataDir, {
+      onWaiting: () => tellShell({ type: "chorus.waiting" }),
+    });
+  } catch (error) {
+    if (!(error instanceof DataFolderInUseError)) throw error;
+    tellShell({ type: "chorus.inUse", byUriel: error.byUriel });
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 1;
+    return null;
+  }
+}
+
+async function runServer(): Promise<void> {
+  ignoreProgramsInWorkingFolder();
   const config = loadConfig();
+  forgetCompileCacheFolder();
+  // Not in createChorusApp: this belongs to the process, and a test may open two apps on one folder.
+  const lock = await lockOwnDataFolder(config);
+  if (lock === null) return;
+  process.once("exit", () => lock.release());
   const app = createChorusApp({ config });
   const logger = getLogger("chorus");
+  if (lock.problem !== null) {
+    logger.warn("the data folder could not be locked", { error: lock.problem });
+  }
   let exiting = false;
   const handleShutdown = (signal: string, exitCode = 0): void => {
     if (exiting) return;
     exiting = true;
     logger.info("shutting down", { signal });
+    setTimeout(() => {
+      logger.error("shutdown took too long", { limitMs: SHUTDOWN_LIMIT_MS });
+      process.exit(1);
+    }, SHUTDOWN_LIMIT_MS).unref();
     void app.close().then(
       () => process.exit(exitCode),
       (error: unknown) => {
@@ -776,6 +969,9 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
     const port = bound?.port ?? config.port;
     const host = bound?.host ?? config.host;
     logger.info("listening", { host, port });
+    // Node writes its compile cache only when the process ends by itself, and the desktop shell
+    // may end a slow shutdown. Without a cache folder this does nothing.
+    setTimeout(flushCompileCache, COMPILE_CACHE_FLUSH_MS).unref();
     shell?.send({ type: "chorus.ready", port });
     if (shell !== null) {
       app.attachShell({ shell, isWindowFocused: () => shellState.windowFocused });
@@ -783,8 +979,10 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
     if (shell === null) {
       const launchHost = host.includes(":") ? `[${host === "::" ? "::1" : host}]` : host;
       process.stdout.write(
-        `Chorus listening at http://${host === "0.0.0.0" ? "127.0.0.1" : launchHost}:${port}/#token=${app.sessionToken}\n`,
+        `Uriel listening at http://${host === "0.0.0.0" ? "127.0.0.1" : launchHost}:${port}/#token=${app.sessionToken}\n`,
       );
     }
   });
 }
+
+if (isMainEntrypoint(process.argv[1], import.meta.url)) void runServer();

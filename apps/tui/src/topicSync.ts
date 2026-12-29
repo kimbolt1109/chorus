@@ -201,6 +201,9 @@ export async function resolveApprovalAction(
 ): Promise<string> {
   switch (item.kind) {
     case "thread_request": {
+      if (allow && item.isDeliberate) {
+        return "This leaves the project or the sandbox. Open the conversation to allow it.";
+      }
       const optionId = allow ? item.allowOptionId : item.denyOptionId;
       await client.request("threads.respond", {
         threadId: item.threadId,

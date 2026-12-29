@@ -6,7 +6,8 @@
  *   - Claude Code: every .jsonl under <home>/.claude/projects, one count per message id plus
  *     request id, keeping the last row seen.
  *   - Codex: each rollout file under <home>/.codex/sessions and archived_sessions, taking the
- *     file's FINAL total_token_usage (the app adds up growth step by step instead).
+ *     file's FINAL total_token_usage (the app adds up growth step by step instead). A forked
+ *     session's total goes on from its parent's, so the parent's part is taken off (ADR 031).
  *   - OpenCode: <home>/.local/share/opencode/opencode.db, opened read-only, summed per message:
  *     the assistant rows of session_message (OpenCode 2.x) plus the assistant rows of the early
  *     message table whose id is not among them, because OpenCode copied the early messages into
@@ -328,6 +329,11 @@ async function recomputeCodex(home) {
     let last = null;
     let reset = false;
     let sessionId = null;
+    /** What a forked session's total took over from its parent. */
+    let inherited = NO_TOKENS;
+    let forked = false;
+    let copyEndsAt = null;
+    let answered = true;
     for await (const text of linesOf(file)) {
       let record;
       try {
@@ -344,6 +350,20 @@ async function recomputeCodex(home) {
         payload.id !== ""
       ) {
         sessionId = payload.id;
+        forked = typeof payload.forked_from_id === "string" && payload.forked_from_id !== "";
+        if (forked) copyEndsAt = Date.parse(record.timestamp) + FORK_COPY_MS;
+        answered = !(forked && isObject(payload.history_base));
+      }
+      if (record?.type === "token_usage_record") answered = true;
+      if (
+        isObject(payload) &&
+        payload.type === "thread_settings_applied" &&
+        copyEndsAt !== null &&
+        payload.thread_id === sessionId
+      ) {
+        // The first of these in a fork ends the lines that an older Codex copies from the parent.
+        if (last !== null && Date.parse(record.timestamp) <= copyEndsAt) inherited = last;
+        copyEndsAt = null;
       }
       if (!isObject(payload) || record.type !== "event_msg" || payload.type !== "token_count") {
         continue;
@@ -351,25 +371,29 @@ async function recomputeCodex(home) {
       const total = isObject(payload.info) ? payload.info.total_token_usage : null;
       if (!isObject(total) || typeof record.timestamp !== "string") continue;
       if (Number.isNaN(Date.parse(record.timestamp))) continue;
-      const current = {
-        input: countOf(total.input_tokens),
-        cached: countOf(total.cached_input_tokens),
-        output: countOf(total.output_tokens),
-        cacheWrite: countOf(total.cache_write_input_tokens),
-      };
-      if (last !== null && isLower(current, last)) reset = true;
+      const current = codexCounts(total);
+      if (last === null && forked) {
+        inherited = answered ? totalBefore(current, payload.info.last_token_usage) : current;
+      }
+      if (last !== null && isLower(current, last)) {
+        reset = true;
+        inherited = NO_TOKENS;
+      }
       last = current;
     }
     if (last === null) continue;
     notes.sessionsCounted += 1;
     if (reset) notes.sessionsWithCounterReset += 1;
-    const fresh = Math.max(0, last.input - last.cached);
+    const own = minus(last, inherited);
+    const fresh = Math.max(0, own.input - own.cached);
     totals.inputTokens += fresh;
-    totals.outputTokens += last.output;
-    totals.cacheReadTokens += last.cached;
-    totals.cacheWriteTokens += last.cacheWrite;
+    totals.outputTokens += own.output;
+    totals.cacheReadTokens += own.cached;
+    totals.cacheWriteTokens += own.cacheWrite;
     const id = sessionId ?? basename(file, ".jsonl");
-    sessions.set(id, (sessions.get(id) ?? 0) + fresh + last.output + last.cached + last.cacheWrite);
+    const whole =
+      fresh + own.output + own.cached + own.cacheWrite + inherited.input + inherited.output;
+    sessions.set(id, (sessions.get(id) ?? 0) + whole);
   }
   return {
     totals,
@@ -448,6 +472,35 @@ async function readCodexThreads(home) {
       await delay(BUSY_RETRY_DELAY_MS);
     }
   }
+}
+
+const NO_TOKENS = { input: 0, cached: 0, output: 0, cacheWrite: 0 };
+/** How long after its first line a fork may still be writing the lines it copies. */
+const FORK_COPY_MS = 10_000;
+
+function codexCounts(usage) {
+  return {
+    input: countOf(usage.input_tokens),
+    cached: countOf(usage.cached_input_tokens),
+    output: countOf(usage.output_tokens),
+    cacheWrite: countOf(usage.cache_write_input_tokens),
+  };
+}
+
+function minus(total, part) {
+  return {
+    input: total.input - part.input,
+    cached: total.cached - part.cached,
+    output: total.output - part.output,
+    cacheWrite: total.cacheWrite - part.cacheWrite,
+  };
+}
+
+/** A fork's first total without its last turn: the parent's. Nothing when that turn is unknown. */
+function totalBefore(current, lastTurn) {
+  if (!isObject(lastTurn) || typeof lastTurn.input_tokens !== "number") return NO_TOKENS;
+  const turn = codexCounts(lastTurn);
+  return isLower(current, turn) ? NO_TOKENS : minus(current, turn);
 }
 
 function isLower(current, last) {

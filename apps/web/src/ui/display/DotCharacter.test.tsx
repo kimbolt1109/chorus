@@ -65,6 +65,19 @@ describe("DotCharacter", () => {
     expect(root?.style.getPropertyValue("--dot-char-to")).toBe(DOT_SPRITES.uriel.gradient[1]);
   });
 
+  it("moves as a whole, so a working character is one endless animation", () => {
+    const cssPath = join(dirname(fileURLToPath(import.meta.url)), "DotCharacter.css");
+    const css = readFileSync(cssPath, "utf8").replace(/\/\*.*?\*\//gs, "");
+    const endless = [...css.matchAll(/([^{}]+)\{[^{}]*\binfinite\b[^{}]*\}/g)].flatMap((rule) =>
+      rule[1]!.split(",").map((selector) => selector.trim()),
+    );
+    expect(endless).toEqual([
+      '.dot-char[data-state="thinking"] .dot-char__svg',
+      '.dot-char[data-state="speaking"] .dot-char__svg',
+      '.dot-char[data-state="needs_you"] .dot-char__svg',
+    ]);
+  });
+
   it("honors prefers-reduced-motion in DotCharacter.css", () => {
     const cssPath = join(dirname(fileURLToPath(import.meta.url)), "DotCharacter.css");
     const css = readFileSync(cssPath, "utf8");

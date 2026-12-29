@@ -6,6 +6,7 @@ import type {
   CommandResult,
   CommandRunner,
 } from "@/domain/backends/backendPorts.js";
+import { windowsProgram } from "@/infrastructure/process/windowsPrograms.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -16,10 +17,14 @@ const MAX_OUTPUT_BYTES = 1024 * 1024;
 const CMD_NOT_FOUND_EXIT_CODE = 9009;
 const NOT_RECOGNIZED = "is not recognized as an internal or external command";
 
+type StartDetached = (command: string, args: readonly string[], env: NodeJS.ProcessEnv) => void;
+
 export interface SystemCommandRunnerOptions {
+  /** What the commands inherit: `Config.env`, which holds no secret of the server itself. */
+  env: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   /** Test seam: replaces starting a detached process, so a test never opens a window. */
-  startDetached?: (command: string, args: readonly string[]) => void;
+  startDetached?: StartDetached;
 }
 
 interface ExecFailure {
@@ -35,9 +40,12 @@ interface ExecFailure {
  */
 export class SystemCommandRunner implements CommandRunner {
   private readonly platform: NodeJS.Platform;
-  private readonly startDetached: (command: string, args: readonly string[]) => void;
+  private readonly startDetached: StartDetached;
+  private readonly env: NodeJS.ProcessEnv;
 
-  constructor(options: SystemCommandRunnerOptions = {}) {
+  constructor(options: SystemCommandRunnerOptions) {
+    // The second part keeps cmd.exe from running a program that lies in the working folder.
+    this.env = { ...options.env, NoDefaultCurrentDirectoryInExePath: "1" };
     this.platform = options.platform ?? process.platform;
     this.startDetached = options.startDetached ?? spawnDetached;
   }
@@ -50,12 +58,14 @@ export class SystemCommandRunner implements CommandRunner {
     try {
       const result =
         this.platform === "win32"
-          ? await execFileAsync("cmd.exe", ["/d", "/s", "/c", command, ...args], {
+          ? await execFileAsync(windowsProgram("cmd"), ["/d", "/s", "/c", command, ...args], {
+              env: this.env,
               timeout: timeoutMs,
               windowsHide: true,
               maxBuffer: MAX_OUTPUT_BYTES,
             })
           : await execFileAsync(command, [...args], {
+              env: this.env,
               timeout: timeoutMs,
               maxBuffer: MAX_OUTPUT_BYTES,
             });
@@ -88,11 +98,13 @@ export class SystemCommandRunner implements CommandRunner {
   /**
    * cmd.exe words "command not found" in the language of Windows and exits with 1, the same code a
    * tool uses when it fails, so a failed command is looked up with where.exe, which answers by its
-   * exit code in every language.
+   * exit code in every language. It is asked for PATH only: by itself it also searches the folder
+   * the server was started from.
    */
   private async existsOnPath(command: string): Promise<boolean> {
     try {
-      await execFileAsync("where.exe", [command], {
+      await execFileAsync(windowsProgram("where"), [`$PATH:${command}`], {
+        env: this.env,
         timeout: WHERE_TIMEOUT_MS,
         windowsHide: true,
         maxBuffer: MAX_OUTPUT_BYTES,
@@ -122,16 +134,12 @@ export class SystemCommandRunner implements CommandRunner {
       "Read-Host 'Press Enter to close this window'",
     ].join("; ");
 
-    this.startDetached("cmd.exe", [
-      "/c",
-      "start",
-      `Uriel - ${title}`,
-      "powershell.exe",
-      "-NoLogo",
-      "-NoProfile",
-      "-Command",
-      script,
-    ]);
+    const start = ["/c", "start", `Uriel - ${title}`, windowsProgram("powershell")];
+    this.startDetached(
+      windowsProgram("cmd"),
+      [...start, "-NoLogo", "-NoProfile", "-Command", script],
+      this.env,
+    );
 
     return {
       command: commandLine,
@@ -150,8 +158,9 @@ function toFailure(error: unknown): ExecFailure {
   };
 }
 
-function spawnDetached(command: string, args: readonly string[]): void {
+function spawnDetached(command: string, args: readonly string[], env: NodeJS.ProcessEnv): void {
   const child = spawn(command, [...args], {
+    env,
     detached: true,
     stdio: "ignore",
     windowsHide: true,

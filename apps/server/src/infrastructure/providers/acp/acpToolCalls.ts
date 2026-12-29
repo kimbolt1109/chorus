@@ -1,12 +1,25 @@
 import type { ItemStatus, TurnItem } from "@chorus/core";
 
 import type { ToolCallRecord } from "@/infrastructure/providers/acp/acpMessages.js";
+import { textChangeDiff } from "@/infrastructure/providers/textChangeDiff.js";
+import { previewEnd, previewStart, PREVIEW_MAX } from "@/infrastructure/providers/toolPreviews.js";
+import { mcpTitle, targetTitle } from "@/infrastructure/providers/toolTitles.js";
+import {
+  blockText,
+  failureFields,
+  resultFields,
+  valueText,
+} from "@/infrastructure/providers/toolResults.js";
+
+type ToolCall = Extract<TurnItem, { type: "tool_call" }>;
 
 /** What a flavor extracts from a tool call beyond the ACP standard fields. */
 export interface ToolCallFacts {
   toolName: string;
   /** The command line of an execute call. */
   command?: string;
+  /** The folder an execute call runs in, when the agent says it. */
+  cwd?: string;
   exitCode?: number;
   isMcp: boolean;
   /** The arguments to show; defaults to rawInput. */
@@ -22,9 +35,6 @@ interface FileDiff {
   oldText: string | null;
   newText: string;
 }
-
-const PREVIEW_MAX = 16_384;
-const DIFF_MAX = 200_000;
 
 export function mergeToolCall(
   previous: ToolCallRecord | undefined,
@@ -42,6 +52,8 @@ export function genericToolFacts(record: ToolCallRecord): ToolCallFacts {
   };
   const command = commandText(input.command);
   if (command !== undefined) facts.command = command;
+  const cwd = input.cwd ?? input.workdir;
+  if (typeof cwd === "string") facts.cwd = cwd;
   const exitCode = readExitCode(record.rawOutput);
   if (exitCode !== undefined) facts.exitCode = exitCode;
   const paths = [input.path, input.file_path, input.filePath].filter(
@@ -79,24 +91,27 @@ export function toolCallStatus(record: ToolCallRecord, facts: ToolCallFacts): It
 }
 
 /** Builds the whole-entity snapshot for a tool call as it stands now. */
-export function toolCallItem(record: ToolCallRecord, facts: ToolCallFacts): TurnItem {
+export function toolCallItem(record: ToolCallRecord, facts: ToolCallFacts, cwd?: string): TurnItem {
   const base = { id: record.toolCallId, status: toolCallStatus(record, facts) };
-  if (facts.isMcp) return genericToolItem(record, facts, base, "mcp");
+  if (facts.isMcp) return genericToolItem(record, facts, base, "mcp", cwd);
   switch (record.kind) {
     case "execute":
       return commandItem(record, facts, base);
     case "edit":
     case "delete":
     case "move":
-      return { ...base, type: "file_change", changes: fileChanges(record, facts) };
+      return {
+        ...base,
+        type: "file_change",
+        changes: fileChanges(record, facts),
+        ...(base.status === "failed" ? failureFields(failureReason(record, facts)) : {}),
+      };
     case "read":
-      return genericToolItem(record, facts, base, "read");
     case "search":
-      return genericToolItem(record, facts, base, "search");
     case "fetch":
-      return genericToolItem(record, facts, base, "fetch");
+      return genericToolItem(record, facts, base, record.kind, cwd);
     default:
-      return genericToolItem(record, facts, base, "other");
+      return genericToolItem(record, facts, base, "other", cwd);
   }
 }
 
@@ -140,29 +155,23 @@ export function diffEntries(content: unknown[] | undefined): FileDiff[] {
 
 export function contentText(content: unknown[] | undefined): string {
   const parts: string[] = [];
+  let hasMedia = false;
   for (const entry of content ?? []) {
     if (!isRecord(entry) || entry.type !== "content" || !isRecord(entry.content)) continue;
-    if (typeof entry.content.text === "string") parts.push(entry.content.text);
+    const text = blockText(entry.content);
+    if (text === undefined) continue;
+    parts.push(text);
+    if (typeof entry.content.text !== "string") hasMedia = true;
   }
-  return parts.join("");
+  return parts.join(hasMedia ? "\n" : "");
 }
 
-/** A whole-file replacement diff; ACP carries old and new text, not hunks. */
-export function unifiedDiff(path: string, oldText: string | null, newText: string): string {
-  const shown = path.replace(/\\/g, "/");
-  const before = oldText === null ? [] : splitLines(oldText);
-  const after = splitLines(newText);
-  const header = `--- ${oldText === null ? "/dev/null" : `a/${shown}`}\n+++ b/${shown}\n`;
-  const range = (lines: string[]): string => (lines.length === 0 ? "0,0" : `1,${lines.length}`);
-  const body = [...before.map((line) => `-${line}`), ...after.map((line) => `+${line}`)];
-  const diff = `${header}@@ -${range(before)} +${range(after)} @@\n${body.join("\n")}\n`;
-  return diff.length <= DIFF_MAX ? diff : `${diff.slice(0, DIFF_MAX)}\n[diff truncated]\n`;
-}
-
-export function previewOf(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  const text = typeof value === "string" ? value : safeStringify(value);
-  return text === undefined ? undefined : text.slice(0, PREVIEW_MAX);
+function failureReason(record: ToolCallRecord, facts: ToolCallFacts): string | undefined {
+  const text = facts.output ?? contentText(record.content);
+  const raw = record.rawOutput;
+  if (text !== "" || !isRecord(raw)) return text || valueText(raw);
+  const error = isRecord(raw.error) ? raw.error.message : raw.error;
+  return [error, raw.message, raw.output].find((value) => typeof value === "string");
 }
 
 function commandItem(
@@ -171,15 +180,14 @@ function commandItem(
   base: { id: string; status: ItemStatus },
 ): TurnItem {
   const output = facts.output ?? contentText(record.content);
-  const truncated = output.length > PREVIEW_MAX;
   const item: TurnItem = {
     ...base,
     type: "command",
     command: facts.command ?? record.title ?? facts.toolName,
-    outputTruncated: truncated,
+    outputTruncated: output.length > PREVIEW_MAX,
   };
   if (facts.exitCode !== undefined) item.exitCode = facts.exitCode;
-  if (output !== "") item.outputPreview = truncated ? output.slice(-PREVIEW_MAX) : output;
+  if (output !== "") item.outputPreview = previewEnd(output);
   return item;
 }
 
@@ -189,11 +197,15 @@ function fileChanges(
 ): Extract<TurnItem, { type: "file_change" }>["changes"] {
   const diffs = diffEntries(record.content);
   if (diffs.length > 0) {
-    return diffs.map((diff) => ({
-      path: diff.path,
-      kind: record.kind === "delete" ? "delete" : diff.oldText === null ? "add" : "modify",
-      diff: unifiedDiff(diff.path, diff.oldText, diff.newText),
-    }));
+    return diffs.map(({ path, oldText, newText }) => {
+      const { diff, truncated } = textChangeDiff(path, oldText, newText);
+      return {
+        path,
+        kind: record.kind === "delete" ? "delete" : oldText === null ? "add" : "modify",
+        diff,
+        ...(truncated ? { diffTruncated: true } : {}),
+      };
+    });
   }
   const paths = locationPaths(record);
   const known = paths.length > 0 ? paths : (facts.paths ?? []).map(normalizeToolPath);
@@ -211,34 +223,39 @@ function genericToolItem(
   record: ToolCallRecord,
   facts: ToolCallFacts,
   base: { id: string; status: ItemStatus },
-  kind: "read" | "search" | "fetch" | "mcp" | "other",
+  kind: ToolCall["kind"],
+  cwd: string | undefined,
 ): TurnItem {
   const item: TurnItem = {
     ...base,
     type: "tool_call",
     toolName: facts.toolName,
     kind,
-    title: record.title ?? facts.toolName,
+    title: targetOf(record, facts, kind, cwd) ?? record.title ?? facts.toolName,
   };
-  const input = previewOf(facts.input ?? record.rawInput);
-  if (input !== undefined) item.inputPreview = input;
+  const input = valueText(facts.input ?? record.rawInput);
+  if (input !== undefined) item.inputPreview = previewStart(input);
   const output = facts.output ?? contentText(record.content);
-  const result = output !== "" ? output.slice(0, PREVIEW_MAX) : previewOf(record.rawOutput);
-  if (result !== undefined) item.resultPreview = result;
-  return item;
+  return { ...item, ...resultFields(output !== "" ? output : valueText(record.rawOutput)) };
 }
 
-function splitLines(text: string): string[] {
-  if (text === "") return [];
-  return text.replace(/\r?\n$/, "").split(/\r?\n/);
-}
-
-function safeStringify(value: unknown): string | undefined {
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return undefined;
+function targetOf(
+  record: ToolCallRecord,
+  facts: ToolCallFacts,
+  kind: ToolCall["kind"],
+  cwd: string | undefined,
+): string | undefined {
+  const input = isRecord(record.rawInput) ? record.rawInput : {};
+  if (kind === "mcp") {
+    const title = mcpTitle(facts.toolName, input);
+    return title === facts.toolName ? undefined : title;
   }
+  const path = facts.paths?.[0];
+  return targetTitle(
+    kind,
+    path === undefined ? input : { ...input, path: normalizeToolPath(path) },
+    cwd,
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

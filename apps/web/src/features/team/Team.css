@@ -24,6 +24,10 @@
   padding: var(--sp-4) var(--sp-8) 0;
 }
 
+.team__alert p {
+  flex: 1;
+}
+
 /* ---------------------------------------------------------------- */
 /* Run header, metrics and 4-phase stepper                          */
 /* ---------------------------------------------------------------- */
@@ -497,6 +501,10 @@
   white-space: pre-wrap;
   word-break: keep-all;
   overflow-wrap: break-word;
+}
+
+.fm__delivery {
+  font-size: var(--fs-1);
 }
 
 .feed-compose {

@@ -1,3 +1,4 @@
+import { DEFAULT_PREFERENCES, type ThreadItem } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
@@ -82,6 +83,14 @@ describe("readSnapshot", () => {
     });
   });
 
+  describe("preferences", () => {
+    it("holds the saved settings, and the defaults before any were saved", () => {
+      expect(snapshotOf("preferences").data).toEqual(DEFAULT_PREFERENCES);
+      write((tx) => tx.setValue("preferences", { ...DEFAULT_PREFERENCES, theme: "dark" }));
+      expect(snapshotOf("preferences").data).toMatchObject({ theme: "dark" });
+    });
+  });
+
   describe("thread", () => {
     function writeRuns(count: number): void {
       write((tx) => {
@@ -95,6 +104,30 @@ describe("readSnapshot", () => {
 
     it("returns null when the thread does not exist", () => {
       expect(readSnapshot(store, "thread:ghost", OPTIONS)).toBeNull();
+    });
+
+    it("ends with a notice that is not stored, when there is one", () => {
+      writeRuns(1);
+      const item = { id: "n", type: "notice", status: "completed", level: "warning", text: "Full" };
+      const unsavedNotice = () => ({ runId: "run-1", item }) as ThreadItem;
+      const data = readSnapshot(store, "thread:thread-1", { ...OPTIONS, unsavedNotice })?.data;
+      expect(data).toMatchObject({
+        items: [{ item: { id: "item-1" } }, { runId: "run-1", item }],
+      });
+      expect(store.listItems(["run-1"])).toHaveLength(1);
+    });
+
+    it("shows that notice instead of a stored one with the same id", () => {
+      writeRuns(1);
+      const notice = (level: "info" | "warning") =>
+        ({ id: "n", type: "notice", status: "completed", level, text: level }) as const;
+      write((tx) => tx.putItem("thread-1", "run-1", notice("info")));
+      const unsavedNotice = (): ThreadItem => ({ runId: "run-1", item: notice("warning") });
+      const data = readSnapshot(store, "thread:thread-1", { ...OPTIONS, unsavedNotice })?.data;
+      expect(data).toHaveProperty("items", [
+        expect.objectContaining({ item: expect.objectContaining({ id: "item-1" }) }),
+        { runId: "run-1", item: notice("warning") },
+      ]);
     });
 
     it("holds the newest runs in ascending order with their items", () => {

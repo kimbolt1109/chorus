@@ -1,9 +1,12 @@
+/** How git marks an entry that only names a commit of another repository. */
 const GITLINK_MODE = "160000";
 const IGNORE_FILE = ".gitignore";
 
 export interface RestorePlan {
   /** Files the checkpoint has that the working tree lacks or holds in another version. */
   write: string[];
+  /** Those of `write` that the working tree lacks, or hides because they are ignored by now. */
+  lacking: string[];
   /** Files the working tree has that the checkpoint lacks. */
   delete: string[];
   /** Paths whose type changed (file, symlink); the old entry must go before the checkpoint's is written. */
@@ -18,7 +21,13 @@ export interface RestorePlan {
  * cannot move another repository's HEAD.
  */
 export function planRestore(output: string): RestorePlan {
-  const plan: RestorePlan = { write: [], delete: [], retype: [], ignoreRulesDiffer: false };
+  const plan: RestorePlan = {
+    write: [],
+    lacking: [],
+    delete: [],
+    retype: [],
+    ignoreRulesDiffer: false,
+  };
   const tokens = output.split("\0");
   for (let index = 0; index + 1 < tokens.length; index += 2) {
     const [oldMode, newMode, , , status] = (tokens[index] ?? "").slice(1).split(" ");
@@ -28,9 +37,18 @@ export function planRestore(output: string): RestorePlan {
     if (status === "D") plan.delete.push(path);
     else if (status === "T") plan.retype.push(path);
     else plan.write.push(path);
+    if (status === "A") plan.lacking.push(path);
     if (status === "T") plan.write.push(path);
   }
   return plan;
+}
+
+/** The files in the output of `git ls-files --stage -z` or `git ls-tree -r -z`, without gitlinks. */
+export function filesListed(output: string): string[] {
+  return output
+    .split("\0")
+    .filter((entry) => entry !== "" && !entry.startsWith(GITLINK_MODE))
+    .map((entry) => entry.slice(entry.indexOf("\t") + 1));
 }
 
 /**
@@ -59,11 +77,13 @@ export function orderRemovals(
   return { beforeWrite, afterWrite };
 }
 
-function foldCase(path: string): string {
+/** Windows and macOS open a file under its name in any case. */
+export function foldCase(path: string): string {
   return path.toLowerCase();
 }
 
-function ancestorsOf(path: string): string[] {
+/** The folders that lead to `path`, the innermost first. */
+export function ancestorsOf(path: string): string[] {
   const ancestors: string[] = [];
   for (let slash = path.lastIndexOf("/"); slash > 0; slash = path.lastIndexOf("/", slash - 1)) {
     ancestors.push(path.slice(0, slash));

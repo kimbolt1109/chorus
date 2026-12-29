@@ -185,6 +185,8 @@ export async function startApiTestHarness(
       })),
       closeThreadSession: vi.fn(async () => undefined),
       restThreadSession: vi.fn(async () => false),
+      restQuietSessions: vi.fn(async () => []),
+      steerTeamTurn: vi.fn(async () => false),
       listActiveSessions: vi.fn(() => []),
       recoverOnStartup: vi.fn(),
       shutdown: vi.fn(async () => undefined),
@@ -196,6 +198,7 @@ export async function startApiTestHarness(
       assign: vi.fn(async () => ({ ok: true as const })),
       retryTask: vi.fn(async () => ({ ok: true as const })),
       skipTask: vi.fn(async () => ({ ok: true as const })),
+      resume: vi.fn(async () => ({ ok: true as const })),
       post: vi.fn(async () => ({ ok: true as const })),
       finish: vi.fn(async () => ({ commit: "abc", url: null })),
       feedback: vi.fn(async () => ({ ok: true as const })),
@@ -240,6 +243,12 @@ export async function startApiTestHarness(
       shutdown: vi.fn(async () => undefined),
     },
     auth,
+    threadLookup: rig.store,
+    uploads: attachments,
+    attachmentUses: {
+      during: (_attachments, send) => send(),
+      sendTo: (_threadId, _attachments, send) => send(),
+    },
     usage: {
       getHistory: vi.fn((params) => ({
         range: params.range,
@@ -263,6 +272,7 @@ export async function startApiTestHarness(
       computeModelScorecard: vi.fn(() => []),
     },
     ...aV2RpcStubs(),
+    mcpServers: { list: vi.fn(async () => []) },
     folders: aFolderServiceStub(),
     maintenance: {
       diagnostics: vi.fn(() => ({
@@ -276,7 +286,7 @@ export async function startApiTestHarness(
         activeChildren: [],
         recentLogs: [],
       })),
-      reclaim: vi.fn((params) => ({
+      reclaim: vi.fn(async (params) => ({
         dryRun: params.dryRun,
         prunedEvents: 0,
         prunedUsageRecords: 0,

@@ -1,4 +1,4 @@
-import type { Thread } from "@chorus/core";
+import { lightModeOf, type Thread } from "@chorus/core";
 
 import { padEndVisible, truncateText, visibleWidth } from "@/ui/ansi.js";
 import { renderFlame, renderWordmark, WORDMARK_WIDTH } from "@/ui/flame.js";
@@ -7,8 +7,20 @@ import { gradientText } from "@/ui/gradient.js";
 import { band, keyHints, splitRow } from "@/ui/rows.js";
 import type { Theme } from "@/ui/theme.js";
 
-import { activeToast, openRequest, threadBusy, type AppState } from "@/app/state.js";
-import { chooseDefaultProvider, choosePermissionMode, firstModelFor } from "@/app/launch.js";
+import {
+  activeToast,
+  agentsAtWork,
+  openRequest,
+  threadBusy,
+  type AppState,
+  type Modal,
+} from "@/app/state.js";
+import {
+  chooseDefaultProvider,
+  choosePermissionMode,
+  firstModelFor,
+  threadFolder,
+} from "@/app/launch.js";
 import { renderComposer } from "./composer.js";
 import { renderDock } from "./dock.js";
 import { floatOverlay, renderModal } from "./overlays.js";
@@ -166,6 +178,15 @@ function toastRow(state: AppState, options: LayoutOptions, width: number): strin
   return `${styler.fgHex(colour, "▌")}${band(styler, palette.raisedHigh, text, visibleWidth(text))}`;
 }
 
+/** What goes on although no turn runs, and the key that ends it. */
+function agentsHint(state: AppState): string | null {
+  const count = agentsAtWork(state);
+  if (count === 0 || threadBusy(state)) return null;
+  return count === 1
+    ? "1 agent is still at work. Ctrl+S stops it."
+    : `${count} agents are still at work. Ctrl+S stops them.`;
+}
+
 function threadIntro(thread: Thread, options: LayoutOptions): string[] {
   const { styler, palette } = options.theme;
   const branch =
@@ -189,14 +210,19 @@ function viewport(lines: readonly string[], height: number, scrollFromBottom: nu
   return slice;
 }
 
-/** Where the modal sits: a fixed share of the screen so long lists scroll inside it. */
+/**
+ * Where the modal sits: a fixed share of the screen so long lists scroll inside it. A notice may
+ * take every row, because all of it is there to be read.
+ */
 export function overlaySize(
+  modal: Modal,
   screenWidth: number,
   screenHeight: number,
 ): { width: number; height: number } {
+  const share = Math.min(screenHeight, Math.max(8, Math.min(26, screenHeight - 4)));
   return {
     width: Math.min(screenWidth, Math.max(34, Math.min(84, screenWidth - 6))),
-    height: Math.min(screenHeight, Math.max(8, Math.min(26, screenHeight - 4))),
+    height: modal.kind === "notice" ? screenHeight : share,
   };
 }
 
@@ -242,8 +268,14 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
     );
     rows.push(footerRow(state, { ...options, width }, thread));
 
-    const size = overlaySize(width, height);
-    const overlay = renderModal(state, { ...size, theme, now: options.now });
+    const overlay =
+      state.modal === null
+        ? null
+        : renderModal(state, {
+            ...overlaySize(state.modal, width, height),
+            theme,
+            now: options.now,
+          });
     if (overlay !== null) rows = floatOverlay(overlay, rows, width, theme);
 
     const toast = toastRow(state, options, width);
@@ -292,6 +324,9 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
   const composerWidth = onHome ? Math.min(contentWidth, HOME_PROMPT_MAX_WIDTH) : contentWidth;
   const composerPad = Math.floor((mainWidth - composerWidth) / 2);
 
+  const opening = state.shell.threads.find(({ id }) => id === state.openingThreadId);
+  const newTitle = launchProject === null ? "New thread" : `New thread · ${launchProject.name}`;
+
   const composer = renderComposer({
     width: composerWidth,
     styler,
@@ -299,22 +334,24 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
     glyphs: theme.glyphs,
     draft: state.draft,
     title:
-      thread === null
-        ? launchProject === null
-          ? "New thread"
-          : `New thread · ${launchProject.name}`
-        : thread.title || "Untitled",
+      thread !== null
+        ? thread.title || "Untitled"
+        : opening !== undefined
+          ? `Opening ${opening.title || "Untitled"}…`
+          : newTitle,
     model: thread?.model.model ?? launchModel?.model ?? launchProvider?.profile.label ?? "no model",
     provider: provider?.profile.label,
     effort: thread?.model.effort ?? launchModel?.effort ?? null,
     mode:
       thread?.mode ??
       choosePermissionMode(launchProvider?.capabilities.permissionModes, launchProject, "ask"),
+    light: thread?.light === true && lightModeOf(thread, provider?.capabilities) !== undefined,
     branch: thread?.worktree?.branch ?? null,
     tokens: thread?.tokens ?? null,
     busy: threadBusy(state),
     attention: request !== null,
     phase: theme.motion ? state.frame : 0,
+    hint: agentsHint(state),
     slashIndex: state.slashIndex,
     maxMenuRows: Math.max(3, Math.min(9, height - 9)),
     maxDraftRows: Math.max(1, Math.min(8, height - 14)),
@@ -372,8 +409,8 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
     return finish(withMenu(rows, boxTop), caretAt(boxTop));
   }
 
-  const project = state.shell.projects.find((candidate) => candidate.id === thread.projectId);
-  const cwd = thread.worktree?.path ?? project?.path;
+  const folder = threadFolder(state.shell.projects, thread);
+  const cwd = folder ?? undefined;
   const transcriptOptions: TranscriptOptions = {
     theme,
     now: options.now,
@@ -386,7 +423,7 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
     ...options.transcript,
     width: contentWidth,
   };
-  const dock =
+  const card =
     request === null
       ? []
       : renderDock(request, {
@@ -399,11 +436,12 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
           questionIndex: state.questionIndex,
           optionIndex: state.dockIndex,
           draft: state.draft.text,
+          isDraftMessage: state.isDraftMessage,
+          isMessageAside: state.isMessageAside,
           now: options.now,
+          folder,
+          maxRows: Math.max(3, bodyRows - box.length - 2),
         });
-  // The choices are at the foot of the card, so a short screen drops rows from its middle.
-  const dockRoom = Math.max(3, bodyRows - box.length - 2);
-  const card = dock.length > dockRoom ? [...dock.slice(0, dockRoom - 2), ...dock.slice(-2)] : dock;
 
   const viewHeight = Math.max(0, bodyRows - card.length - box.length - (card.length > 0 ? 2 : 1));
   const empty = state.thread.runs.length === 0 && state.thread.items.length === 0;

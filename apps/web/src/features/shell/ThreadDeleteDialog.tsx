@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { navigate, parseRoute } from "@/features/routing/routes";
 import { useRpc } from "@/features/sync/useRpc";
+import { describeFailure } from "@/lib/rpc/requestFailure";
 import { Button } from "@/ui/controls/Button";
 import { Kbd } from "@/ui/controls/Kbd";
 import { Dialog } from "@/ui/overlays/Dialog";
@@ -22,16 +23,20 @@ export function ThreadDeleteDialog({ thread, close }: { thread: Thread; close():
       return current.name === "thread" && current.threadId === thread.id;
     })();
     try {
-      await client.call("threads.delete", { threadId: thread.id });
+      const { keptWorktree } = await client.call("threads.delete", { threadId: thread.id });
       close();
       if (viewingDeletedThread) navigate("/");
-      toast({ kind: "success", title: "Thread deleted" });
+      toast(
+        keptWorktree === undefined
+          ? { kind: "success", title: "Thread deleted" }
+          : {
+              kind: "warning",
+              title: "Thread deleted, but its worktree was kept",
+              message: `${keptWorktree.reason} ${keptWorktree.path}`,
+            },
+      );
     } catch (error) {
-      toast({
-        kind: "danger",
-        title: "Could not delete thread",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
+      toast(describeFailure("Could not delete thread", error));
     } finally {
       setBusy(false);
     }
@@ -59,6 +64,17 @@ export function ThreadDeleteDialog({ thread, close }: { thread: Thread; close():
           </Button>
         </>
       }
-    />
+    >
+      {thread.worktree !== null && thread.team === null && (
+        <div className="notice notice--warning">
+          <p>
+            Its worktree is deleted too, with the ignored files in it, such as .env, which are in no
+            commit. The branch "{thread.worktree.branch}" stays. The worktree is kept if it has
+            uncommitted changes or something else uses it:{" "}
+            <span className="mono dialog__path">{thread.worktree.path}</span>
+          </p>
+        </div>
+      )}
+    </Dialog>
   );
 }

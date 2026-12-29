@@ -4,7 +4,6 @@ import {
   type ModelSelection,
   type PermissionMode,
   type ProviderSession,
-  type RequestState,
   type Run,
   type Thread,
   type TokenUsage,
@@ -13,9 +12,11 @@ import {
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import type { TurnIdleGuard } from "@/domain/providers/turnIdleGuard.js";
 import { outputKey, type LiveOutputHub } from "@/domain/streams/liveOutput.js";
-import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { StoreWrites } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
+import { runGuarded } from "@/lib/guarded.js";
 import type { Logger } from "@/lib/logger.js";
 
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
@@ -27,6 +28,7 @@ import {
   emitThreadUpsert,
   settleOpenItems,
 } from "./threadRecovery.js";
+import { openRequest, resolveRequest, statusAfterTurn } from "./threadRequests.js";
 
 export interface ActiveTurn {
   runId: string;
@@ -40,18 +42,39 @@ export interface ActiveTurn {
   started: boolean;
   settled: boolean;
   cancellingStartup: boolean;
-  openCommandItems: Set<string>;
+  /** This turn's session was opened by resuming an earlier one, which the CLI may no longer have. */
+  resumed?: boolean;
+  /** Runs this turn again on a new session. */
+  restart?: () => void;
+  /**
+   * Items with an open live stream. The value is the text last copied there from the item itself,
+   * or null once the stream is fed by the adapter's own output deltas.
+   */
+  liveItems: Map<string, string | null>;
   openRequests: Set<string>;
   assistantOrder: string[];
   assistantText: Map<string, string>;
   lastTokens: TokenUsage | null;
+  /** Fails the turn when its CLI goes quiet. */
+  idleGuard?: TurnIdleGuard;
+  /** Agents ran during the turn, so its result may not be the last word. */
+  sawAgents?: boolean;
+  /** A team turn whose result came but that waits for its agents. */
+  held?: boolean;
+  acceptTimer?: ReturnType<typeof setTimeout>;
+  /** What the turn said and used before the CLI went on by itself. */
+  earlierReplies: string[];
+  earlierTokens: TokenUsage | null;
+  /** Resolves once the turn has settled. */
+  done: Promise<void>;
+  markDone: () => void;
 }
 
 export interface TurnEventContext {
   threadId: string;
   sessionProfileId: string;
   store: Store;
-  unitOfWork: UnitOfWork;
+  unitOfWork: StoreWrites;
   liveOutput: LiveOutputHub;
   providers: ProviderRegistryPort;
   paragraphBuffer: ParagraphBuffer;
@@ -76,6 +99,10 @@ export function createActiveTurn(
   teamOptions?: TeamTurnOptions,
   resolveTeam?: (outcome: TeamTurnOutcome) => void,
 ): ActiveTurn {
+  let markDone = (): void => {};
+  const done = new Promise<void>((resolve) => {
+    markDone = resolve;
+  });
   return {
     runId,
     model,
@@ -88,12 +115,25 @@ export function createActiveTurn(
     started: false,
     settled: false,
     cancellingStartup: false,
-    openCommandItems: new Set(),
+    liveItems: new Map(),
     openRequests: new Set(),
     assistantOrder: [],
     assistantText: new Map(),
     lastTokens: null,
+    earlierReplies: [],
+    earlierTokens: null,
+    done,
+    markDone,
   };
+}
+
+/** Sets aside a result the turn goes on past, so the outcome keeps both parts. */
+export function keepReplySoFar(active: ActiveTurn, tokens: TokenUsage | null): void {
+  active.earlierReplies.push(extractFinalText(active));
+  active.assistantOrder = [];
+  active.assistantText.clear();
+  active.earlierTokens = sumTokens(active.earlierTokens, tokens ?? active.lastTokens);
+  active.lastTokens = null;
 }
 
 /** Applies one AdapterEvent to projections, buffers, and live output; returns TerminalSignal on turn.terminal. */
@@ -108,7 +148,9 @@ export function applyAdapterEvent(
       return null;
 
     case "quota.updated":
-      ctx.providers.recordLiveQuota(ctx.sessionProfileId, event.usage);
+      runGuarded(ctx.logger, "could not save a quota", { threadId: ctx.threadId }, () =>
+        ctx.providers.recordLiveQuota(ctx.sessionProfileId, event.usage),
+      );
       return null;
 
     case "background.updated":
@@ -116,6 +158,10 @@ export function applyAdapterEvent(
         threadId: ctx.threadId,
         pendingCount: event.pendingCount,
       });
+      showAgentsAtWork(ctx, event.agentCount ?? event.pendingCount);
+      return null;
+
+    case "alive":
       return null;
 
     case "turn.started":
@@ -132,19 +178,17 @@ export function applyAdapterEvent(
 
     case "output.delta":
       if (active !== null && !active.settled) {
-        active.openCommandItems.add(event.itemId);
+        active.liveItems.set(event.itemId, null);
         ctx.liveOutput.append(outputKey(ctx.threadId, event.itemId), event.text);
       }
       return null;
 
     case "request.opened":
-      if (active !== null && !active.settled) {
-        handleRequestOpened(ctx, active, event.request);
-      }
+      if (active?.settled !== true) openRequest(ctx, active, event.request);
       return null;
 
     case "request.resolved":
-      handleRequestResolved(ctx, active, event.requestId, event.outcome);
+      resolveRequest(ctx, active, event.requestId, event.outcome);
       return null;
 
     case "tokens.updated":
@@ -161,8 +205,20 @@ export function applyAdapterEvent(
   }
 }
 
+/** Tells clients how many agents go on, so that they can offer to stop them in an idle chat too. */
+export function showAgentsAtWork(
+  { unitOfWork, threadId }: Pick<TurnEventContext, "unitOfWork" | "threadId">,
+  count: number,
+): void {
+  unitOfWork.run((tx) => {
+    const thread = tx.getThread(threadId);
+    if (thread === null || (thread.agentsAtWork ?? 0) === count) return;
+    persistThreadUpdate(tx, { ...thread, agentsAtWork: count });
+  });
+}
+
 export function persistFlushedItem(
-  unitOfWork: UnitOfWork,
+  unitOfWork: StoreWrites,
   threadId: string,
   runId: string,
   item: TurnItem,
@@ -174,7 +230,10 @@ export function persistFlushedItem(
   });
 }
 
-/** Idempotently settles an active turn into its terminal state and notifies any team waiter. */
+/**
+ * Idempotently settles an active turn into its terminal state and notifies any team waiter. It never
+ * throws: whatever becomes of the writes, the turn is over and the next one has to start.
+ */
 export function settleActiveTurn(
   ctx: TurnEventContext,
   active: ActiveTurn,
@@ -183,6 +242,8 @@ export function settleActiveTurn(
     failure: Failure | null;
     tokens: TokenUsage | null;
     skipPersist?: boolean;
+    /** The session goes on with background work, and what the CLI left open belongs to that. */
+    keepRequests?: boolean;
   },
 ): void {
   if (active.settled) return;
@@ -190,21 +251,30 @@ export function settleActiveTurn(
   active.openAbort = null;
   active.cleanupAbort?.();
   active.cleanupAbort = null;
+  active.idleGuard?.stop();
+  ctx.logger.info("turn ended", {
+    threadId: ctx.threadId,
+    runId: active.runId,
+    status: outcome.status,
+    failureCode: outcome.failure?.code,
+    longestSilenceMs: active.idleGuard?.longestSilenceMs,
+  });
+  clearTimeout(active.acceptTimer);
   ctx.providers.noteTurnSettled(ctx.sessionProfileId);
 
-  if (outcome.skipPersist === true) {
-    ctx.paragraphBuffer.clear();
-  } else {
-    ctx.paragraphBuffer.flushAll();
-  }
+  const { runId } = active;
+  runGuarded(ctx.logger, "could not save the last text of a turn", { runId }, () => {
+    if (outcome.skipPersist === true) ctx.paragraphBuffer.clear();
+    else ctx.paragraphBuffer.finishRun(runId, { agentsGoOn: outcome.keepRequests === true });
+  });
 
-  for (const itemId of active.openCommandItems) {
+  for (const itemId of active.liveItems.keys()) {
     ctx.liveOutput.close(outputKey(ctx.threadId, itemId));
   }
-  active.openCommandItems.clear();
+  active.liveItems.clear();
   active.openRequests.clear();
 
-  const resolvedTokens = outcome.tokens ?? active.lastTokens;
+  const resolvedTokens = sumTokens(active.earlierTokens, outcome.tokens ?? active.lastTokens);
   const failure =
     outcome.status === "failed"
       ? (outcome.failure ?? {
@@ -214,16 +284,18 @@ export function settleActiveTurn(
         })
       : outcome.failure;
 
-  if (outcome.skipPersist !== true) {
+  const storeEnd = (): void => {
     const now = ctx.clock();
     ctx.unitOfWork.run((tx) => {
       const thread = tx.getThread(ctx.threadId);
       const run = tx.getRun(active.runId);
       if (thread === null) return;
 
-      cancelOpenRequests(tx, thread.id, now, active.runId);
+      if (outcome.keepRequests !== true) cancelOpenRequests(tx, thread.id, now, active.runId);
       if (outcome.status !== "completed" && run !== null) {
-        settleOpenItems(tx, thread.id, run.id, outcome.status);
+        const goesOn = ({ type, parentItemId }: TurnItem): boolean =>
+          outcome.keepRequests === true && type === "command" && parentItemId === undefined;
+        settleOpenItems(tx, thread.id, run.id, outcome.status, { goesOn });
       }
 
       if (run !== null) {
@@ -238,18 +310,12 @@ export function settleActiveTurn(
         emitThreadEvent(tx, thread.id, { type: "run.upserted", run: settledRun });
       }
 
-      const nextStatus: Thread["status"] =
-        outcome.status === "completed"
-          ? "idle"
-          : outcome.status === "interrupted"
-            ? "stopped"
-            : "error";
       // A failed turn wakes the thread, exactly like an approval or question waiting for input.
       const woken =
         outcome.status === "failed" && needsWake(thread) ? awakeThread(thread, now) : thread;
       const settledThread: Thread = {
         ...woken,
-        status: nextStatus,
+        status: statusAfterTurn(ctx.store, thread.id, outcome.status),
         lastError: outcome.status === "failed" ? failure : null,
         tokens: resolvedTokens ?? thread.tokens,
         queuedCount: ctx.getQueuedCount(),
@@ -273,12 +339,16 @@ export function settleActiveTurn(
         });
       }
     });
+  };
+  if (outcome.skipPersist !== true) {
+    runGuarded(ctx.logger, "could not save the end of a turn", { runId }, storeEnd);
   }
 
+  active.markDone();
   active.resolveTeam?.({
     runId: active.runId,
     status: outcome.status,
-    finalText: extractFinalText(active),
+    finalText: [...active.earlierReplies, extractFinalText(active)].filter(Boolean).join("\n\n"),
     failure,
     tokens: resolvedTokens,
   });
@@ -340,90 +410,33 @@ function handleItemUpdated(ctx: TurnEventContext, active: ActiveTurn, item: Turn
     active.assistantText.set(item.id, item.text);
   }
 
-  if (item.type === "command") {
-    const key = outputKey(ctx.threadId, item.id);
-    if (item.status === "running" && !active.openCommandItems.has(item.id)) {
-      active.openCommandItems.add(item.id);
-      ctx.liveOutput.replace(key, "");
-    } else if (isTerminalItemStatus(item.status) && active.openCommandItems.has(item.id)) {
-      ctx.liveOutput.close(key);
-      active.openCommandItems.delete(item.id);
-    }
-  }
+  if (item.type === "command" || item.type === "reasoning") followLive(ctx, active, item);
 
   ctx.paragraphBuffer.push(active.runId, item);
 }
 
-function handleRequestOpened(
+/**
+ * Keeps the live stream of a command or reasoning block: the store saves only some of its
+ * snapshots, so this is where a reader sees it grow. Closed as soon as the item settles. Messages
+ * have theirs from the paragraph buffer, which paces them as the streaming preference says.
+ */
+function followLive(
   ctx: TurnEventContext,
   active: ActiveTurn,
-  request: Extract<AdapterEvent, { type: "request.opened" }>["request"],
+  item: Extract<TurnItem, { type: "command" | "reasoning" }>,
 ): void {
-  active.openRequests.add(request.id);
-  const now = ctx.clock();
-  const state: RequestState = {
-    threadId: ctx.threadId,
-    runId: active.runId,
-    request,
-    status: "open",
-    decision: null,
-    resolvedAt: null,
-  };
-  ctx.unitOfWork.run((tx) => {
-    const thread = tx.getThread(ctx.threadId);
-    const run = tx.getRun(active.runId);
-    if (thread === null) return;
-    tx.putRequest(state);
-    emitThreadEvent(tx, thread.id, { type: "request.upserted", request: state });
+  const key = outputKey(ctx.threadId, item.id);
+  const copied = active.liveItems.get(item.id);
+  const streaming = item.type === "command" || item.streaming;
+  if (!streaming || isTerminalItemStatus(item.status)) {
+    if (active.liveItems.delete(item.id)) ctx.liveOutput.close(key);
+    return;
+  }
+  if (item.status !== "running" || copied === null) return;
 
-    if (run !== null && run.status !== "waiting") {
-      const waitingRun: Run = { ...run, status: "waiting" };
-      tx.putRun(waitingRun);
-      emitThreadEvent(tx, thread.id, { type: "run.upserted", run: waitingRun });
-    }
-    if (thread.status !== "waiting") {
-      const waiting: Thread = { ...thread, status: "waiting", updatedAt: now };
-      persistThreadUpdate(tx, needsWake(thread) ? awakeThread(waiting, now) : waiting);
-    } else if (needsWake(thread)) {
-      persistThreadUpdate(tx, awakeThread(thread, now));
-    }
-  });
-}
-
-function handleRequestResolved(
-  ctx: TurnEventContext,
-  active: ActiveTurn | null,
-  requestId: string,
-  outcome: "answered" | "cancelled" | "expired",
-): void {
-  active?.openRequests.delete(requestId);
-  const now = ctx.clock();
-  ctx.unitOfWork.run((tx) => {
-    const thread = tx.getThread(ctx.threadId);
-    if (thread === null) return;
-    const existing = tx.getRequest(ctx.threadId, requestId);
-    if (existing !== null) {
-      const resolved: RequestState = {
-        ...existing,
-        status: existing.status === "answered" && outcome === "answered" ? "answered" : outcome,
-        resolvedAt: existing.resolvedAt ?? now,
-      };
-      tx.putRequest(resolved);
-      emitThreadEvent(tx, thread.id, { type: "request.upserted", request: resolved });
-    }
-
-    if (active !== null && !active.settled && active.openRequests.size === 0) {
-      const run = tx.getRun(active.runId);
-      if (run !== null && run.status === "waiting") {
-        const resumedRun: Run = { ...run, status: "running" };
-        tx.putRun(resumedRun);
-        emitThreadEvent(tx, thread.id, { type: "run.upserted", run: resumedRun });
-      }
-      if (thread.status === "waiting") {
-        persistThreadUpdate(tx, { ...thread, status: "running", updatedAt: now });
-      }
-    }
-  });
+  const text = item.type === "reasoning" ? item.text : (item.outputPreview ?? "");
+  ctx.liveOutput.extend(key, copied, text);
+  active.liveItems.set(item.id, text);
 }
 
 function handleTokensUpdated(
@@ -438,11 +451,8 @@ function handleTokensUpdated(
     if (thread === null) return;
     if (active !== null && !active.settled) {
       const run = tx.getRun(active.runId);
-      if (run !== null) {
-        const updatedRun: Run = { ...run, tokens };
-        tx.putRun(updatedRun);
-        emitThreadEvent(tx, thread.id, { type: "run.upserted", run: updatedRun });
-      }
+      // Without an event, which would hold the turn's whole input once more for each count.
+      if (run !== null) tx.putRun({ ...run, tokens });
     }
     persistThreadUpdate(tx, { ...thread, tokens, updatedAt: now });
   });
@@ -451,6 +461,17 @@ function handleTokensUpdated(
 function persistThreadUpdate(tx: StoreWriter, thread: Thread): void {
   tx.putThread(thread);
   emitThreadUpsert(tx, thread);
+}
+
+/** Adds up two parts of a turn; how full the context is stays as the later part reported it. */
+function sumTokens(earlier: TokenUsage | null, latest: TokenUsage | null): TokenUsage | null {
+  if (earlier === null || latest === null) return latest ?? earlier;
+  return {
+    ...latest,
+    inputTokens: earlier.inputTokens + latest.inputTokens,
+    outputTokens: earlier.outputTokens + latest.outputTokens,
+    cachedInputTokens: (earlier.cachedInputTokens ?? 0) + (latest.cachedInputTokens ?? 0),
+  };
 }
 
 function isTerminalItemStatus(status: TurnItem["status"]): boolean {

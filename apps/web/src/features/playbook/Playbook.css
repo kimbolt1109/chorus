@@ -1,0 +1,279 @@
+/*
+  The Playbook page, laid out like Layers, Usage and Timers: a 1000 wide column, a title and its
+  action in the head, then cards. Every class is `playbook-` prefixed so this folder owns its names
+  (ui/styleOwnership.test.ts). Values come from the ledger (docs/design/v2/LEDGER.md) through the
+  v2 tokens. The bars of a trial are the one place with colour, because they are what decides.
+*/
+
+.playbook-scroll {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+
+.playbook-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  width: min(1000px, 100%);
+  margin: 0 auto;
+  padding: 12px 8px 96px;
+  color: var(--ink);
+  font: var(--text-body);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Head */
+.playbook-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 8px 0 4px;
+}
+
+.playbook-head__copy {
+  display: grid;
+  flex: 1 1 320px;
+  gap: 12px;
+  min-width: 0;
+}
+
+.playbook-title {
+  font: var(--text-title-2);
+  letter-spacing: -0.01em;
+}
+
+.playbook-lede {
+  max-width: 65ch;
+  color: var(--ink-2);
+  font: var(--text-prose);
+}
+
+/* Cards */
+.playbook-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 10px;
+  padding: 20px;
+  background: var(--surface);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-raised);
+}
+
+.playbook-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.playbook-card__title {
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
+}
+
+.playbook-note {
+  max-width: 65ch;
+  color: var(--ink-2);
+  font: var(--text-body);
+}
+
+.playbook-modes {
+  justify-self: start;
+}
+
+.playbook-empty {
+  justify-items: start;
+}
+
+.playbook-loading {
+  height: 220px;
+}
+
+.playbook-retired > summary {
+  cursor: pointer;
+}
+
+.playbook-retired > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.playbook-retired[open] > .playbook-note {
+  margin-top: 10px;
+}
+
+/* Lessons and looks */
+.playbook-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.playbook-lesson,
+.playbook-look {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+
+.playbook-lesson:last-child,
+.playbook-look:last-child {
+  padding-bottom: 0;
+}
+
+.playbook-lesson__rule {
+  max-width: 62ch;
+  font: 700 16px/24px var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.playbook-lesson__why {
+  max-width: 65ch;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.playbook-lesson__meta {
+  color: var(--ink-3);
+  font: var(--text-caption);
+}
+
+.playbook-lesson__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.playbook-look__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+
+.playbook-look__goal {
+  color: var(--ink);
+  font: 700 15px/22px var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.playbook-look__note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 65ch;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* A trial: both sides on one scale, so the longer bar is the answer */
+.playbook-trial {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 14px;
+  border-radius: var(--radius-control);
+  background: var(--paper-2);
+}
+
+.playbook-trial__title {
+  color: var(--ink-2);
+  font: var(--text-caption);
+}
+
+.playbook-side {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr) 72px;
+  align-items: center;
+  gap: 12px;
+}
+
+.playbook-side__label {
+  font: var(--text-small);
+}
+
+.playbook-side__count {
+  font: var(--text-small);
+  text-align: right;
+}
+
+.playbook-track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+}
+
+.playbook-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink-4);
+}
+
+.playbook-fill--strong {
+  background: var(--blue);
+}
+
+/* Callout: a sentence that needs the owner's eye */
+.playbook-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  background: var(--warning-tint);
+  font: var(--text-small);
+}
+
+.playbook-callout .icon {
+  flex: none;
+  color: var(--warning);
+}
+
+.playbook-form {
+  display: grid;
+  gap: 14px;
+}
+
+@media (max-width: 767px) {
+  .playbook-page {
+    padding: 8px 12px 96px;
+  }
+
+  .playbook-lesson__actions > *,
+  .playbook-modes > button {
+    min-height: 44px;
+  }
+
+  .playbook-side {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+  }
+
+  .playbook-side > .playbook-track {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+
+@media (forced-colors: active) {
+  .playbook-track {
+    border: 1px solid CanvasText;
+  }
+
+  .playbook-fill {
+    background: CanvasText;
+  }
+}

@@ -417,9 +417,27 @@
   padding: 6px 6px max(6px, env(safe-area-inset-bottom));
 }
 
-/* Seven icons are 252 wide; at the 288 rail a 4 px gap would push the last one out of the card. */
+/*
+  With Layers on there are eight icons. The 288 rail has 264 px for them, so they are 32 wide and
+  spread over the row; at 36 the last one would leave the card.
+*/
 .rail-foot--dense {
   gap: 0;
+  justify-content: space-between;
+}
+
+.rail-foot--dense > .spacer {
+  display: none;
+}
+
+.rail-foot--dense > .rail-btn {
+  width: 32px;
+  height: 32px;
+}
+
+/* Still 44 high to touch, but no wider than the button, so two targets never overlap. */
+.rail-foot--dense > .rail-btn::after {
+  inset: -6px 0;
 }
 
 /* Round icon buttons: 36 high, a 44 target through a 4 px outset */

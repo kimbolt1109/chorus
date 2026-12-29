@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { stripAnsi, visibleWidth } from "@/ui/ansi.js";
 import { createTeamsScreen } from "./teams.js";
@@ -152,6 +152,43 @@ describe("teams screen", () => {
     expect(fake.toasts.at(-1)).toEqual({ kind: "success", text: "Plan approved." });
   });
 
+  it("shows the workers' open questions while the run waits for final approval", async () => {
+    const waiting = { ...run, status: "awaiting_final_approval", summary: "Ledger added." };
+    const task = (id: string, title: string, openQuestions: string[]) => ({
+      id,
+      status: "merged",
+      planned: { title },
+      assignee: null,
+      result: { summary: "done", filesChanged: [], checks: [], openQuestions },
+    });
+    const fake = fakeHost({
+      answers: {},
+      state: {
+        shell: { projects: [project], threads: [], teamRuns: [waiting as never], providers: [] },
+      },
+      snapshots: {
+        team: {
+          run: waiting,
+          tasks: [
+            task("t1", "Store entries", ["May the ledger file drop its BOM? I assumed yes."]),
+            task("t2", "Print totals", []),
+          ],
+          messages: [],
+        },
+      },
+    });
+    const screen = createTeamsScreen(fake.host);
+    await screen.enter();
+    screen.view(120, 30);
+    const view = text(screen.view(120, 30));
+    expect(view).toContain("Questions from workers:");
+    expect(view).toContain("Store entries");
+    expect(view.replace(/[│\s]+/g, " ")).toContain(
+      "May the ledger file drop its BOM? I assumed yes.",
+    );
+    expect(view).toContain("Print totals");
+  });
+
   it("opens the conductor thread on Enter and prompts for rejection feedback", async () => {
     const fake = fakeHost({
       answers: { "teams.rejectPlan": () => ({ ok: true }) },
@@ -193,7 +230,31 @@ describe("teams screen", () => {
     expect(fake.toasts.at(-1)?.text).toContain("abcdef12");
   });
 
-  it("cancels a run with `c`", async () => {
+  it("resumes a failed run with `u`, and only a failed one", async () => {
+    const failure = { class: "provider_error", message: "Usage limit", retryable: true };
+    for (const [status, resumed] of [
+      ["failed", true],
+      ["running", false],
+    ] as const) {
+      const shown = { ...run, status, failure } as never;
+      const fake = fakeHost({
+        answers: { "teams.resume": () => ({ ok: true }) },
+        state: { shell: { projects: [project], threads: [], teamRuns: [shown], providers: [] } },
+      });
+      const screen = createTeamsScreen(fake.host);
+      await screen.enter();
+      expect(text(screen.view(140, 30))).toContain("u resume");
+
+      await screen.key({ kind: "insert", text: "u" }, press("u"));
+
+      const call = { method: "teams.resume", params: { runId: "run-1" } };
+      expect(fake.calls.some((made) => made.method === call.method)).toBe(resumed);
+      if (resumed) expect(fake.calls).toContainEqual(call);
+      expect(fake.toasts.at(-1)?.kind).toBe(resumed ? "success" : "info");
+    }
+  });
+
+  it("cancels a run with `c`, once the owner has said so", async () => {
     const fake = fakeHost({
       answers: { "teams.cancel": () => ({ ok: true }) },
       state: {
@@ -203,6 +264,9 @@ describe("teams screen", () => {
     const screen = createTeamsScreen(fake.host);
     await screen.enter();
     await screen.key({ kind: "insert", text: "c" }, press("c"));
+    expect(fake.calls).toEqual([]);
+    expect(fake.modals.at(-1)).toMatchObject({ kind: "confirm", command: "cancel" });
+    await screen.submit?.("cancel", "", undefined);
     expect(fake.calls).toContainEqual({ method: "teams.cancel", params: { runId: "run-1" } });
   });
 });
@@ -239,10 +303,23 @@ describe("councils screen", () => {
     updatedAt: "2026-12-01T10:00:00.000Z",
   };
 
+  /** What the list carries: enough for its row, without the answers and the decision. */
+  function summary(id: string, question: string) {
+    const { format, status, seats, createdAt } = council;
+    return { id, question, format, status, seats, createdAt };
+  }
+
+  function getCouncil(params: unknown) {
+    const { councilId } = params as { councilId: string };
+    const rawText = `Recommendation: ${councilId === "c1" ? "Node" : "Postgres"}`;
+    return { council: { ...council, id: councilId, decision: { ...council.decision, rawText } } };
+  }
+
   it("lists councils, starts a new one and sends a follow-up", async () => {
     const fake = fakeHost({
       answers: {
-        "councils.list": () => ({ councils: [council] }),
+        "councils.list": () => ({ councils: [summary("c1", "Which runtime?")], nextCursor: null }),
+        "councils.get": getCouncil,
         "councils.start": () => council,
         "councils.followUp": () => council,
       },
@@ -251,7 +328,8 @@ describe("councils screen", () => {
     await screen.enter();
     const view = text(screen.view(120, 20));
     expect(view).toContain("Which runtime?");
-    expect(view).toContain("Recommendation: Node");
+    expect(view).not.toContain("older councils");
+    await vi.waitFor(() => expect(text(screen.view(120, 20))).toContain("Recommendation: Node"));
 
     await screen.key({ kind: "insert", text: "n" }, press("n"));
     expect(fake.forms.at(-1)?.command).toBe("start");
@@ -267,6 +345,80 @@ describe("councils screen", () => {
       method: "councils.followUp",
       params: { councilId: "c1", question: "And the cache?" },
     });
+  });
+
+  it("loads older councils with `o` and the detail of the selected one only", async () => {
+    const fake = fakeHost({
+      answers: {
+        "councils.list": (params) =>
+          (params as { cursor?: string }).cursor === "c1"
+            ? { councils: [summary("c2", "Which database?")], nextCursor: null }
+            : { councils: [summary("c1", "Which runtime?")], nextCursor: "c1" },
+        "councils.get": getCouncil,
+      },
+    });
+    const screen = createCouncilsScreen(fake.host);
+    const opened = () => fake.calls.filter(({ method }) => method === "councils.get");
+    await screen.enter();
+    await vi.waitFor(() => expect(text(screen.view(120, 30))).toContain("o older councils"));
+    expect(text(screen.view(120, 30))).not.toContain("Which database?");
+
+    await screen.key({ kind: "insert", text: "o" }, press("o"));
+    const both = text(screen.view(120, 30));
+    expect(both).toContain("Which runtime?");
+    expect(both).toContain("Which database?");
+    expect(both).not.toContain("o older councils");
+    const listed = fake.calls.filter(({ method }) => method === "councils.list");
+    expect(listed.map(({ params }) => params)).toEqual([
+      { limit: 50 },
+      { limit: 50 },
+      { limit: 50, cursor: "c1" },
+    ]);
+    expect(
+      opened().every(({ params }) => (params as { councilId: string }).councilId === "c1"),
+    ).toBe(true);
+
+    await screen.key({ kind: "move", delta: 1 }, press("j"));
+    await vi.waitFor(() =>
+      expect(text(screen.view(120, 30))).toContain("Recommendation: Postgres"),
+    );
+    expect(opened().at(-1)?.params).toEqual({ councilId: "c2" });
+  });
+
+  it("offers nothing older when a server without pages has sent every council", async () => {
+    const fake = fakeHost({
+      answers: { "councils.list": () => ({ councils: [council] }), "councils.get": getCouncil },
+    });
+    const screen = createCouncilsScreen(fake.host);
+    await screen.enter();
+    expect(text(screen.view(120, 30))).toContain("Which runtime?");
+    expect(text(screen.view(120, 30))).not.toContain("o older councils");
+
+    await screen.key({ kind: "insert", text: "o" }, press("o"));
+    expect(fake.calls.filter(({ method }) => method === "councils.list")).toHaveLength(1);
+  });
+
+  it("says why a council's detail could not be read, and tries again on refresh", async () => {
+    let broken = true;
+    const fake = fakeHost({
+      answers: {
+        "councils.list": () => ({ councils: [summary("c1", "Which runtime?")], nextCursor: null }),
+        "councils.get": (params) => {
+          if (broken) throw new Error("Stored councils row is not valid JSON");
+          return getCouncil(params);
+        },
+      },
+    });
+    const screen = createCouncilsScreen(fake.host);
+    await screen.enter();
+    await vi.waitFor(() =>
+      expect(text(screen.view(120, 30))).toContain("Could not read this council"),
+    );
+    expect(text(screen.view(120, 30))).toContain("Which runtime?");
+
+    broken = false;
+    await screen.key({ kind: "insert", text: "r" }, press("r"));
+    await vi.waitFor(() => expect(text(screen.view(120, 30))).toContain("Recommendation: Node"));
   });
 });
 
@@ -303,6 +455,47 @@ describe("layers screen", () => {
       params: { patch: { grokBotEnabled: false } },
     });
   });
+
+  it.each([
+    { shown: true, said: "GrokBot is off now. Press g to change it.", done: "GrokBot on." },
+    { shown: false, said: "GrokBot is on now. Press g to change it.", done: "GrokBot off." },
+  ])(
+    "shows GrokBot as it is now before it changes one that was changed elsewhere ($shown)",
+    async ({ shown, said, done }) => {
+      let isOn = shown;
+      const layer = { label: "Chief", healthy: true, activeCount: 1, detail: "Chief of staff" };
+      const fake = fakeHost({
+        answers: {
+          "orchestration.topology": () => ({
+            enabled: isOn,
+            layers: isOn ? [layer] : [],
+            activeHandoffs: [],
+            connectedConnectors: [],
+          }),
+          "orchestration.scorecard": () => ({ entries: [] }),
+          "preferences.get": () => ({ grokBotEnabled: isOn }),
+          "preferences.update": (params) => {
+            isOn = (params as { patch: { grokBotEnabled: boolean } }).patch.grokBotEnabled;
+            return { grokBotEnabled: isOn };
+          },
+        },
+      });
+      const screen = createLayersScreen(fake.host);
+      await screen.enter();
+      const words = (on: boolean) => (on ? "Chief of staff" : "GrokBot off");
+      expect(text(screen.view(120, 20))).toContain(words(shown));
+
+      isOn = !shown;
+      await screen.key({ kind: "insert", text: "g" }, press("g"));
+      expect(isOn).toBe(!shown);
+      expect(fake.toasts.at(-1)?.text).toBe(said);
+      expect(text(screen.view(120, 20))).toContain(words(!shown));
+
+      await screen.key({ kind: "insert", text: "g" }, press("g"));
+      expect(isOn).toBe(shown);
+      expect(fake.toasts.at(-1)?.text).toBe(done);
+    },
+  );
 });
 
 describe("workflows and schedules screens", () => {
@@ -517,6 +710,8 @@ describe("settings screen", () => {
     recentModels: [],
     grokBotEnabled: true,
     leanTeamAgents: true,
+    startMcpWhenUsed: true,
+    mcpServerModes: {},
     remote: { enabled: false, host: "0.0.0.0", port: 4317 },
   };
 
@@ -549,6 +744,67 @@ describe("settings screen", () => {
       method: "preferences.update",
       params: { patch: { announcements: "status_and_messages" } },
     });
+  });
+
+  it("says what letting a terminal join opens, before it is switched on", async () => {
+    const fake = fakeHost({
+      answers: {
+        "backends.list": () => ({ clis: [] }),
+        "preferences.get": () => ({ ...preferences, terminalJoin: false }),
+        "devices.list": () => [],
+        "preferences.update": () => ({}),
+      },
+    });
+    const screen = createSettingsScreen(fake.host);
+    await screen.enter();
+    for (let row = 0; row < 40; row += 1) {
+      if (text(screen.view(140, 60)).includes("Any program that runs as you")) break;
+      await screen.key({ kind: "move", delta: 1 }, press("j"));
+    }
+    const view = text(screen.view(140, 60)).replace(/\s+/g, " ");
+    expect(view).toContain("Let a terminal on this computer join");
+    expect(view).toContain("could then read the key");
+    await screen.key({ kind: "open" }, press("enter"));
+    expect(fake.calls).toContainEqual({
+      method: "preferences.update",
+      params: { patch: { terminalJoin: true } },
+    });
+  });
+
+  it("asks what the phone may do before it makes a pairing code", async () => {
+    const fake = fakeHost({
+      answers: {
+        "backends.list": () => ({ clis: [] }),
+        "preferences.get": () => preferences,
+        "devices.list": () => [],
+        "devices.createPairingCode": (params) => ({
+          code: "K7Q-4XM",
+          expiresAt: "2026-12-27T10:05:00.000Z",
+          urls: ["http://192.168.1.20:4317/pair"],
+          ...(params as object),
+        }),
+      },
+      state: { screen: "settings" },
+    });
+    const screen = createSettingsScreen(fake.host);
+    await screen.enter();
+    await screen.key({ kind: "insert", text: "n" }, press("n"));
+    const form = fake.forms.at(-1);
+    expect(form?.fields.map((field) => field.choices)).toEqual([["Can edit", "View only"]]);
+    expect(fake.calls.map((call) => call.method)).not.toContain("devices.createPairingCode");
+
+    // The workbench closes the form before it hands over the answer.
+    fake.patch({ modal: null });
+    await screen.submit?.(form?.command ?? "", "", { access: "View only" });
+    expect(fake.calls.at(-1)).toEqual({
+      method: "devices.createPairingCode",
+      params: { permissions: { filesystemWrite: false } },
+    });
+    const notice = fake.modals.at(-1);
+    const rows = notice?.kind === "notice" ? notice.rows.join("\n") : "";
+    expect(rows).toContain("Code: K7Q-4XM");
+    expect(rows).toContain("View only: The phone can read everything");
+    expect(rows).toContain("This link is not encrypted.");
   });
 });
 
@@ -587,6 +843,94 @@ describe("files screen", () => {
         expectedMtimeMs: 123,
       },
     });
+  });
+
+  /** The Files screen with `notes.md` selected; `disk` is the file as the server sees it. */
+  async function openNotes(write: () => unknown) {
+    const disk = { text: "old", truncated: false, binary: false, mtimeMs: 1 };
+    const fake = fakeHost({
+      answers: {
+        "files.search": () => [{ path: "notes.md", kind: "file" }],
+        "files.read": () => ({ ...disk }),
+        "files.write": write,
+      },
+      state: {
+        screen: "files",
+        thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never,
+      },
+    });
+    const screen = createFilesScreen(fake.host);
+    await screen.enter();
+    await screen.submit?.("search", "notes", undefined);
+    expect(text(screen.view(120, 24))).toContain("old");
+    return { fake, disk, edit: () => screen.key({ kind: "insert", text: "e" }, press("e")) };
+  }
+
+  it("edits the file as it is now, not as it was when it was shown", async () => {
+    const { fake, disk, edit } = await openNotes(() => ({ ok: true, mtimeMs: 3 }));
+    Object.assign(disk, { text: "changed by an agent", mtimeMs: 2 });
+    const editText = vi.fn(async () => "changed by both");
+    fake.host.editText = editText;
+    await edit();
+    expect(editText).toHaveBeenCalledExactlyOnceWith("notes.md", "changed by an agent");
+    expect(fake.calls).toContainEqual({
+      method: "files.write",
+      params: {
+        projectId: "p1",
+        threadId: "t1",
+        path: "notes.md",
+        text: "changed by both",
+        expectedMtimeMs: 2,
+      },
+    });
+  });
+
+  it("keeps the text of a save that was refused, and says where it is", async () => {
+    const { fake, edit } = await openNotes(() => {
+      throw new Error("File changed on disk since it was opened.");
+    });
+    fake.host.editText = async () => "an hour of work";
+    await edit();
+    expect(fake.keptEdits).toEqual([{ title: "notes.md", text: "an hour of work" }]);
+    const notice = fake.modals.at(-1);
+    const rows = notice?.kind === "notice" ? notice.rows.join("\n") : "";
+    expect(rows).toContain("File changed on disk since it was opened.");
+    expect(rows).toContain("C:/temp/kept/notes.md");
+    expect(fake.toasts).toEqual([]);
+  });
+
+  it("opens one editor however often the key is pressed", async () => {
+    const { fake, edit } = await openNotes(() => ({ ok: true, mtimeMs: 3 }));
+    const editText = vi.fn(async () => null);
+    fake.host.editText = editText;
+    await Promise.all([edit(), edit()]);
+    expect(editText).toHaveBeenCalledOnce();
+    await edit();
+    expect(editText).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["was cut by the server", { text: "first part", truncated: true, binary: false }, "too large"],
+    ["is binary", { text: "", truncated: false, binary: true }, "binary"],
+  ])("does not edit a file that %s", async (_name, content, reason) => {
+    const fake = fakeHost({
+      answers: {
+        "files.search": () => [{ path: "data/big.log", kind: "file" }],
+        "files.read": () => ({ ...content, mtimeMs: 123 }),
+        "files.write": () => ({ ok: true, mtimeMs: 456 }),
+      },
+      state: { thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never },
+    });
+    const editText = vi.fn(async () => "first part, edited");
+    fake.host.editText = editText;
+    const screen = createFilesScreen(fake.host);
+    await screen.enter();
+    await screen.submit?.("search", "big", undefined);
+    screen.view(120, 24);
+    await screen.key({ kind: "insert", text: "e" }, press("e"));
+    expect(editText).not.toHaveBeenCalled();
+    expect(fake.calls.map((call) => call.method)).not.toContain("files.write");
+    expect(fake.toasts.at(-1)?.text).toContain(reason);
   });
 });
 
@@ -638,6 +982,157 @@ describe("pull request screen", () => {
     expect(fake.calls).toContainEqual({
       method: "git.mergePullRequest",
       params: { projectId: "p1", threadId: "t1", number: 7, method: "squash" },
+    });
+  });
+
+  describe("when a comment is refused", () => {
+    /**
+     * Two pull requests, the first one selected, and a comment on it that waits for `refuse`. The
+     * server refuses this one and as many after it as there are further reasons.
+     */
+    async function refuseFirst(...furtherReasons: string[]) {
+      const reasons = ["GitHub is down", ...furtherReasons];
+      let refuse = (): void => undefined;
+      const fake = fakeHost({
+        answers: {
+          "git.listPullRequests": () => ({
+            available: true,
+            reason: null,
+            items: [{ number: 7 }, { number: 8 }],
+          }),
+          "git.commentPullRequest": async () => {
+            const isFirst = reasons.length > furtherReasons.length;
+            const reason = reasons.shift();
+            if (reason === undefined) return { ok: true };
+            if (isFirst) await new Promise<void>((resolve) => (refuse = resolve));
+            throw new Error(reason);
+          },
+        },
+        state: {
+          screen: "pullRequests",
+          thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never,
+        },
+      });
+      const screen = createPullRequestsScreen(fake.host);
+      await screen.enter();
+      const pressC = () => screen.key({ kind: "insert", text: "c" }, press("c"));
+      const down = () => screen.key({ kind: "move", delta: 1 }, press("j"));
+      await pressC();
+      fake.patch({ modal: null });
+      const posting = screen.submit!("comment", "Looks good");
+      const commented = () =>
+        fake.calls
+          .filter(({ method }) => method === "git.commentPullRequest")
+          .map(({ params }) => (params as { number: number }).number);
+      return { fake, screen, pressC, down, posting, refuse: () => refuse(), commented };
+    }
+
+    it("asks again with the text, for the pull request it was written for", async () => {
+      const { fake, screen, down, posting, refuse, commented } = await refuseFirst();
+      await down();
+      refuse();
+      await posting;
+      expect(fake.prompts.at(-1)).toMatchObject({
+        title: "Comment on pull request #7",
+        label: "Not posted: GitHub is down",
+        initial: "Looks good",
+      });
+
+      await screen.submit?.("comment", "Looks good");
+      expect(commented()).toEqual([7, 7]);
+      expect(fake.toasts.at(-1)).toEqual({ kind: "success", text: "Comment posted." });
+    });
+
+    it("keeps the text for the next comment there when another dialog is open by then", async () => {
+      const { fake, screen, pressC, down, posting, refuse, commented } = await refuseFirst();
+      await down();
+      await pressC();
+      refuse();
+      await posting;
+      expect(fake.prompts.map(({ initial }) => initial)).toEqual(["", ""]);
+      expect(fake.toasts.at(-1)?.text).toBe(
+        "Comment on #7 not posted, press c on it to try again: GitHub is down",
+      );
+
+      await screen.submit?.("comment", "On the other one");
+      await screen.key({ kind: "move", delta: -1 }, press("k"));
+      await pressC();
+      expect(fake.prompts.at(-1)).toMatchObject({
+        label: "Not posted: GitHub is down",
+        initial: "Looks good",
+      });
+      await screen.submit?.("comment", "Looks good");
+      expect(commented()).toEqual([7, 8, 7]);
+
+      await pressC();
+      expect(fake.prompts.at(-1)?.initial).toBe("");
+    });
+
+    it("is not lost to a second comment there that was begun before the answer", async () => {
+      const { fake, screen, pressC, posting, refuse } = await refuseFirst();
+      await pressC();
+      refuse();
+      await posting;
+      await screen.submit?.("comment", "One more thing");
+      await pressC();
+      expect(fake.prompts.at(-1)?.initial).toBe("Looks good");
+    });
+
+    it("keeps the refused comments of several pull requests, each with its reason", async () => {
+      const { fake, screen, pressC, down, posting, refuse } = await refuseFirst("It is locked");
+      const escape = () => fake.patch({ modal: null });
+      refuse();
+      await posting;
+      escape();
+      await down();
+      await pressC();
+      escape();
+      await screen.submit?.("comment", "On the other one");
+      escape();
+
+      await pressC();
+      expect(fake.prompts.at(-1)).toMatchObject({
+        label: "Not posted: It is locked",
+        initial: "On the other one",
+      });
+      escape();
+      await screen.key({ kind: "move", delta: -1 }, press("k"));
+      await pressC();
+      expect(fake.prompts.at(-1)).toMatchObject({
+        label: "Not posted: GitHub is down",
+        initial: "Looks good",
+      });
+    });
+
+    it("keeps two refused comments on one pull request, and offers the second after the first", async () => {
+      const { fake, screen, pressC, posting, refuse, commented } = await refuseFirst("Still down");
+      await pressC();
+      refuse();
+      await posting;
+      fake.patch({ modal: null });
+      await screen.submit?.("comment", "One more thing");
+      fake.patch({ modal: null });
+
+      await pressC();
+      expect(fake.prompts.at(-1)?.initial).toBe("Looks good");
+      await screen.submit?.("comment", "Looks good");
+      fake.patch({ modal: null });
+      await pressC();
+      expect(fake.prompts.at(-1)).toMatchObject({
+        label: "Not posted: Still down",
+        initial: "One more thing",
+      });
+      expect(commented()).toEqual([7, 7, 7]);
+    });
+
+    it("does not offer a refused comment again while it is being posted", async () => {
+      const { fake, screen, pressC, posting, refuse } = await refuseFirst();
+      refuse();
+      await posting;
+      const again = screen.submit?.("comment", "Looks good");
+      await pressC();
+      expect(fake.prompts.at(-1)).toMatchObject({ label: "Your comment", initial: "" });
+      await again;
     });
   });
 });

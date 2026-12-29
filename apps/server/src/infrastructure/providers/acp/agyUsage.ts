@@ -36,6 +36,7 @@ const MS_PER_UNIT: Record<string, number> = {
   h: 3_600_000,
 };
 const WINDOW_LABEL: Record<string, string> = { weekly: "weekly limit", "5h": "5-hour limit" };
+const WINDOW_MINUTES: Record<string, number> = { weekly: 10_080, "5h": 300 };
 
 /** Parses the output of `agy usage --json` into one window per enabled bucket. */
 export function parseAgyUsage(stdout: string, profileId: string, readAt: string): UsageSnapshot {
@@ -127,12 +128,14 @@ function quotaFailure(
 
 function windowFor(group: string, bucket: z.infer<typeof BucketSchema>): QuotaWindow {
   const usedPercent = Math.min(100, Math.max(0, 100 * (1 - bucket.remaining_fraction)));
+  const minutes = WINDOW_MINUTES[bucket.window ?? ""];
   return {
     id: bucket.id,
     label: `${group} ${WINDOW_LABEL[bucket.window ?? ""] ?? bucket.name ?? bucket.id}`,
     usedPercent: Math.round(usedPercent * 100) / 100,
     resetsAt: resetTime(bucket.reset_time),
     pool: bucket.id.includes("-") ? (bucket.id.split("-")[0] ?? null) : null,
+    ...(minutes === undefined ? {} : { minutes }),
   };
 }
 

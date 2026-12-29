@@ -229,6 +229,153 @@ describe("orchestrationViews", () => {
     expect(out).toContain(renderDotSpriteInline("opencode", "done"));
   });
 
+  it("gives the verifier's verdict on the round the chair decided on", () => {
+    const at = "2026-12-09T00:00:00.000Z";
+    const verdict = (round: number, score: number) => ({
+      seatId: "s-v",
+      round,
+      rawText: "...",
+      block: { passed: false, winningLabel: "A", score, checks: [], requiredFixes: [] },
+      at,
+    });
+    const decision = {
+      seatId: "s-chair",
+      round: 1,
+      rawText: "...",
+      block: {
+        recommendation: "Enable WAL",
+        reasons: [],
+        agreement: "majority" as const,
+        dissent: [],
+        confidence: "medium" as const,
+        openQuestions: [],
+        nextSteps: [],
+      },
+      fallbackChair: false,
+      at,
+    };
+    const council: Council = {
+      id: "c-2",
+      projectId: null,
+      groupId: null,
+      question: "WAL?",
+      context: null,
+      format: "fugu",
+      status: "decided",
+      round: 2,
+      maxVerificationRounds: 2,
+      seats: [],
+      plan: null,
+      answers: [],
+      critiques: [],
+      verifications: [verdict(1, 90), verdict(2, 40)],
+      decision,
+      error: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+    const verifierLine = (shown: Council) =>
+      stripAnsi(renderCouncilView({ ...sampleState(), council: shown }, { noColor: true }))
+        .split("\n")
+        .find((line) => line.includes("Verifier:"));
+
+    expect(verifierLine(council)).toContain("FAIL (90/100)");
+    expect(verifierLine({ ...council, status: "answering" })).toContain("FAIL (40/100)");
+    const unchecked = {
+      ...council,
+      decision: { ...decision, round: 2 },
+      verifications: [verdict(1, 90)],
+    };
+    expect(verifierLine(unchecked)).toBeUndefined();
+  });
+
+  it("shows each seat's position and the ranking as of the round the chair decided on", () => {
+    const at = "2026-12-09T00:00:00.000Z";
+    const seat = (label: string) => ({
+      seatId: `s-${label}`,
+      label,
+      role: "voice" as const,
+      model: { profileId: "claude", model: "m" },
+      lens: null,
+      threadId: null,
+      status: "done" as const,
+      absentReason: null,
+    });
+    const answer = (label: string, round: number) => ({
+      seatId: `s-${label}`,
+      label,
+      round,
+      rawText: "...",
+      block: { position: `${label} in round ${round}`, confidence: "high" as const, keyPoints: [] },
+      at,
+    });
+    const critique = (label: string, round: number, ranking: string[]) => ({
+      seatId: `s-${label}`,
+      label,
+      round,
+      rawText: "...",
+      block: { ranking, notes: [], changedPosition: false, revisedPosition: null },
+      at,
+    });
+    const council: Council = {
+      id: "c-3",
+      projectId: null,
+      groupId: null,
+      question: "WAL?",
+      context: null,
+      format: "fugu",
+      status: "decided",
+      round: 2,
+      maxVerificationRounds: 2,
+      seats: [seat("A"), seat("B"), seat("C")],
+      plan: null,
+      answers: ["A", "B", "C"].flatMap((label) => [answer(label, 1), answer(label, 2)]),
+      critiques: [
+        critique("A", 1, ["C", "B"]),
+        critique("B", 1, ["C", "A"]),
+        critique("C", 1, ["B", "A"]),
+        critique("A", 2, ["B", "C"]),
+        critique("B", 2, ["A", "C"]),
+        critique("C", 2, ["A", "B"]),
+      ],
+      verifications: [],
+      decision: {
+        seatId: "s-chair",
+        round: 1,
+        rawText: "...",
+        block: {
+          recommendation: "Enable WAL",
+          reasons: [],
+          agreement: "majority",
+          dissent: [],
+          confidence: "medium",
+          openQuestions: [],
+          nextSteps: [],
+        },
+        fallbackChair: false,
+        at,
+      },
+      error: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+    const shownAs = (shown: Council) =>
+      stripAnsi(
+        renderCouncilView({ ...sampleState(), council: shown }, { width: 120, noColor: true }),
+      );
+
+    expect(shownAs(council)).toContain("A in round 1");
+    expect(shownAs(council)).not.toContain("in round 2");
+    expect(shownAs(council)).toContain("Cross-Check Ranking: C > B > A");
+    const running = { ...council, status: "answering" as const };
+    expect(shownAs(running)).toContain("A in round 2");
+    expect(shownAs(running)).toContain("Cross-Check Ranking: A > B > C");
+
+    const tied = [critique("A", 1, ["C", "B"]), critique("B", 1, ["C", "A"])];
+    expect(shownAs({ ...council, critiques: tied })).toContain("Cross-Check Ranking: C > A = B");
+    expect(shownAs({ ...council, critiques: [] })).not.toContain("Cross-Check Ranking");
+  });
+
   it("says GrokBot is off instead of listing layers when the server reports it off", () => {
     const base = sampleState();
     const off: OrchestrationTopologySnapshot = {
@@ -312,6 +459,15 @@ describe("orchestrationViews", () => {
     expect(teamOut).toContain("Runtime");
     expect(teamOut).toContain("Connector");
     expect(teamOut).toContain("Implement deterministic views");
+    const opensAt = "2026-12-09T04:30:00.000Z";
+    const waiting = { profileId: "codex", until: opensAt, opensAt, canStartAnyway: false };
+    const parked = {
+      ...teamSnap,
+      tasks: teamSnap.tasks.map((task) => ({ ...task, parked: waiting })),
+    };
+    expect(
+      stripAnsi(renderTeamView({ ...base, teamsById: { "team-1": parked } }, { width: 120 })),
+    ).toContain("Waits for codex, opens 9 Dec, ");
 
     const connOut = stripAnsi(renderConnectorsView(base, { width: 96, noColor: true }));
     expect(connOut).toContain("Claude Code");
@@ -399,6 +555,7 @@ describe("orchestrationViews", () => {
     );
     expect(usageOut).toContain("125k");
     expect(usageOut).toContain("$4.50");
+    expect(usageOut).toContain("Through Uriel: ");
     expect(usageOut).toContain("5h window");
     expect(usageOut).toContain("42%");
   });

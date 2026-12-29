@@ -1,5 +1,6 @@
 import {
   pickAssignee,
+  spendTableEvenly,
   validateTeamPlan,
   workerPreferences,
   type Difficulty,
@@ -22,11 +23,13 @@ import { Icon } from "@/ui/icons/Icon";
 
 import { TaskDag } from "./TaskDag";
 import { DifficultyMeter } from "./TeamBoard";
+import { continueWriting, useTeamDraft } from "./useTeamDraft";
 
 const DIFFICULTIES: readonly Difficulty[] = ["easy", "medium", "hard", "hardest"];
 
 /** Plan approval gate: full task table, assignees, inline plan editor, DAG, risks, Mod+Enter approve. */
 export function PlanGate({
+  runId,
   plan,
   options,
   tasks,
@@ -37,6 +40,7 @@ export function PlanGate({
   onAssign,
   onOpenTask,
 }: {
+  runId: string;
   plan: TeamPlan | null;
   options: TeamOptions;
   tasks: readonly TeamTask[];
@@ -51,7 +55,7 @@ export function PlanGate({
   const [draftPlan, setDraftPlan] = useState<TeamPlan | null>(plan);
   const [dirty, setDirty] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState("");
+  const feedback = useTeamDraft(runId);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -59,7 +63,10 @@ export function PlanGate({
   }, [plan, dirty]);
 
   const activePlan = draftPlan ?? plan;
-  const trimmedFeedback = feedback.trim();
+  const trimmedFeedback = feedback.text.trim();
+  const [cameWithText] = useState(trimmedFeedback !== "");
+  // With feedback in the field, the key may be meant to send it.
+  const canApproveByKey = trimmedFeedback === "";
 
   async function approve() {
     if (busy || activePlan === null) return;
@@ -83,14 +90,15 @@ export function PlanGate({
     await onApprove(dirty ? activePlan : undefined);
   }
 
-  useShortcut("Mod+Enter", () => {
-    void approve();
-  });
+  const approveByKey = () => {
+    if (canApproveByKey) void approve();
+  };
+  useShortcut("Mod+Enter", approveByKey, { decides: true });
 
   async function reject() {
     if (busy || trimmedFeedback === "") return;
     const ok = await onReject(trimmedFeedback);
-    if (ok) setFeedback("");
+    if (ok) feedback.removeSent(feedback.text);
   }
 
   function updateTask(index: number, patch: Partial<PlannedTask>) {
@@ -150,8 +158,12 @@ export function PlanGate({
     })),
     quota: Object.fromEntries(providers.map(({ profile, quota }) => [profile.id, quota])),
     activeSessions: {},
+    now: Date.now(),
     cutoffPercent: options.usageCutoffPercent,
+    usageReserve: options.usageReserve,
   };
+
+  const table = spendTableEvenly(options.routing, routing);
 
   return (
     <section className="gate-stage" aria-label="Plan approval">
@@ -192,7 +204,7 @@ export function PlanGate({
                   const hasAssignee = modelChoices.some((opt) => opt.value === assigneeValue);
                   const suggested = pickAssignee(
                     workerPreferences(
-                      options.routing,
+                      table,
                       planned.topology === "pipeline" && planned.stages?.[0] !== undefined
                         ? planned.stages[0]
                         : planned,
@@ -405,8 +417,9 @@ export function PlanGate({
             className="textarea"
             rows={2}
             placeholder="Required to reject. Describe what should change."
-            value={feedback}
-            onChange={(event) => setFeedback(event.target.value)}
+            ref={cameWithText ? continueWriting : undefined}
+            value={feedback.text}
+            onChange={(event) => feedback.setText(event.target.value)}
           />
         </div>
         <div className="gate__actions">
@@ -427,12 +440,12 @@ export function PlanGate({
           <Button
             variant="primary"
             icon="check"
-            aria-keyshortcuts={`${platformModifier()}+Enter`}
+            aria-keyshortcuts={canApproveByKey ? `${platformModifier()}+Enter` : undefined}
             disabled={busy || activePlan === null}
             onClick={() => void approve()}
           >
             Approve plan
-            <Kbd keys="Mod+Enter" />
+            {canApproveByKey && <Kbd keys="Mod+Enter" />}
           </Button>
         </div>
       </div>

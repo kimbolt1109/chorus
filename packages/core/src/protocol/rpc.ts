@@ -24,6 +24,9 @@ import {
 } from "../orchestration/layers.js";
 import { BackendRpc } from "../backends/backendContract.js";
 import { CouncilRpc } from "../council/councilRpc.js";
+import { ProjectFactsRpc } from "../facts/projectFactsRpc.js";
+import { McpServersRpc } from "../mcp/mcpServers.js";
+import { PlaybookRpc } from "../playbook/playbookRpc.js";
 import { RequestDecisionSchema } from "../provider/adapterEvents.js";
 import { ModelRefSchema, ModelSelectionSchema } from "../provider/models.js";
 import { PermissionModeSchema } from "../provider/permissionModes.js";
@@ -213,6 +216,11 @@ export const MaintenanceDiagnosticsSchema = z.object({
   dbReclaimableBytes: z.number().nonnegative(),
   eventCount: z.number().int().nonnegative(),
   usageRecordCount: z.number().int().nonnegative(),
+  /**
+   * Stored records left out of lists since the server started, because they are damaged or were
+   * written by a newer version. They stay stored.
+   */
+  unreadableRows: z.number().int().nonnegative().optional(),
   activeChildren: z.array(ActiveChildProcessSchema),
   recentLogs: z.array(LogEntrySchema),
 });
@@ -225,6 +233,11 @@ export const ReclaimResultSchema = z.object({
   beforeBytes: z.number().nonnegative(),
   afterBytes: z.number().nonnegative(),
   reclaimedBytes: z.number().nonnegative(),
+  /** Uploads older than a day that nothing uses, and what they take on disk beside the database. */
+  unusedAttachments: z.number().int().nonnegative().optional(),
+  unusedAttachmentBytes: z.number().nonnegative().optional(),
+  /** Undo points of chat turns older than thirty days: found, or deleted when that was asked. */
+  oldCheckpoints: z.number().int().nonnegative().optional(),
 });
 export type ReclaimResult = z.infer<typeof ReclaimResultSchema>;
 
@@ -298,6 +311,7 @@ export const RpcMethods = {
             },
           )
           .nullable(),
+        light: z.boolean().optional(),
         message: z.object(input).optional(),
       })
       .refine(({ projectId, worktree }) => projectId !== null || worktree === null, {
@@ -307,10 +321,31 @@ export const RpcMethods = {
   ),
   /** queue: run after the current turn; steer: add to the running turn; interrupt: stop it, then run. */
   "threads.send": method(
-    z.object({ threadId: id, ...input, delivery: z.enum(["queue", "steer", "interrupt"]) }),
+    z.object({
+      threadId: id,
+      ...input,
+      delivery: z.enum(["queue", "steer", "interrupt"]),
+      /** The client wrote the text from what others said, such as a council's decision. */
+      composed: z.boolean().optional(),
+      /**
+       * Made by the client, one for each message. A message sent again with the same id, as after a
+       * lost connection, is not taken twice: the answer names the run that has it.
+       */
+      clientMessageId: z.string().min(1).max(100).optional(),
+    }),
     z.object({ runId: id }),
   ),
-  "threads.interrupt": method(z.object({ threadId: id }), Ok),
+  "threads.interrupt": method(
+    z.object({
+      threadId: id,
+      /**
+       * The run that the caller saw at work. When it has ended meanwhile, what goes on in the
+       * background is left alone; without it that ends too, once no turn runs.
+       */
+      runId: id.optional(),
+    }),
+    Ok,
+  ),
   "threads.respond": method(
     z.object({ threadId: id, requestId: id, decision: RequestDecisionSchema }),
     Ok,
@@ -330,11 +365,19 @@ export const RpcMethods = {
         autoSettle: z.enum(["default", "never"]).optional(),
         sortOrder: z.number().int().optional(),
         linkedPr: LinkedPullRequestSchema.nullable().optional(),
+        /** Counts from the next message on, which opens a new session that resumes this one. */
+        light: z.boolean().optional(),
       }),
     }),
     ThreadSchema,
   ),
-  "threads.delete": method(z.object({ threadId: id }), Ok),
+  "threads.delete": method(
+    z.object({ threadId: id }),
+    Ok.extend({
+      /** The thread's own worktree, when removing it could have lost something. */
+      keptWorktree: z.object({ path: z.string(), reason: z.string() }).optional(),
+    }),
+  ),
   "threads.history": method(
     z.object({
       threadId: id,
@@ -562,6 +605,9 @@ export const RpcMethods = {
   ...methodsFrom(BackendRpc),
   ...methodsFrom(TimerRpc),
   ...methodsFrom(CouncilRpc),
+  ...methodsFrom(PlaybookRpc),
+  ...methodsFrom(ProjectFactsRpc),
+  ...methodsFrom(McpServersRpc),
   "orchestration.topology": method(Empty, OrchestrationTopologySnapshotSchema),
   "orchestration.scorecard": method(
     z.object({ projectId: id.optional(), runId: id.optional() }),
@@ -572,6 +618,8 @@ export const RpcMethods = {
     z.object({
       dryRun: z.boolean().default(false),
       pruneEventsOlderThanDays: z.number().int().min(1).max(365).default(30),
+      /** Chat turns older than thirty days can then no longer be undone. Left out, none is deleted. */
+      deleteOldCheckpoints: z.boolean().optional(),
     }),
     ReclaimResultSchema,
   ),
@@ -614,6 +662,8 @@ export const RpcMethods = {
   /** Sends the run back to the conductor with feedback instead of finishing it. */
   "teams.feedback": method(z.object({ runId: id, text: z.string().min(1) }), Ok),
   "teams.cancel": method(z.object({ runId: id }), Ok),
+  /** Goes on with a failed run: with its plan, or by planning again when it has none to go on with. */
+  "teams.resume": method(z.object({ runId: id }), Ok),
 
   "terminals.open": method(
     z
@@ -635,11 +685,22 @@ export const RpcMethods = {
   ),
   "terminals.close": method(z.object({ terminalId: id }), Ok),
 
+  /**
+   * The device that redeems the code starts with these permissions; left out, it may write.
+   * Only the newest code works: making one ends the one before it.
+   */
   "devices.createPairingCode": method(
-    Empty,
-    z.object({ code: z.string(), expiresAt: z.string(), urls: z.array(z.string()) }),
+    z.object({ permissions: DevicePermissionsSchema.optional() }),
+    z.object({
+      code: z.string(),
+      expiresAt: z.string(),
+      urls: z.array(z.string()),
+      permissions: DevicePermissionsSchema.default({ filesystemWrite: true }),
+    }),
   ),
   "devices.list": method(Empty, z.array(DeviceSchema)),
+  /** What the caller itself may do, so that a client does not offer what would be refused. */
+  "devices.access": method(Empty, DevicePermissionsSchema),
   "devices.revoke": method(z.object({ deviceId: id }), Ok),
   "devices.updatePermissions": method(
     z.object({ deviceId: id, permissions: DevicePermissionsSchema }),

@@ -1,10 +1,12 @@
-import type { Council } from "@chorus/core";
+import { rankCouncilVoices, type Council } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { createDemoData } from "@/features/demo/demoData";
 import { demoCouncilCall } from "@/features/demo/demoCouncil";
 
+import { earlierRoundFixture } from "./council.fixtures";
 import {
+  asDecided,
   councilTitle,
   critiqueView,
   decisionChips,
@@ -12,6 +14,7 @@ import {
   formatDuration,
   latestAnswers,
   latestCritiques,
+  latestVerification,
   leadingLabel,
   modelLabel,
   prettyModel,
@@ -134,7 +137,24 @@ describe("answers and cross-check", () => {
     expect(rankSummary("B", critiques)).toBe("Ranked first by 2");
     expect(rankSummary("C", critiques)).toBe("Ranked second by 2");
     expect(rankSummary("Z", critiques)).toBeNull();
-    expect(leadingLabel(critiques)).toBe("B");
+  });
+
+  it("names the leading answer as the server and the terminal rank it, and none on a tie", () => {
+    const [a, b, c] = latestCritiques(council);
+    if (a === undefined || b === undefined || c === undefined) throw new Error("No cross-check");
+    const ranks = (critique: typeof a, ...ranking: string[]) => ({
+      ...critique,
+      block: { ...critique.block, ranking },
+    });
+    const leads = (...critiques: (typeof a)[]) => leadingLabel({ ...council, critiques });
+
+    expect(leadingLabel(council)).toBe("B");
+    expect(leadingLabel(council)).toBe(rankCouncilVoices(council)[0]);
+    // A is first once and second once, C is first on the one ballot it is on.
+    expect(leads(ranks(b, "C", "A"), ranks(c, "A", "B"))).toBe("C");
+    expect(leads(ranks(a, "B", "C"), ranks(b, "A", "C"))).toBeNull();
+    expect(leads()).toBeNull();
+    expect(leadingLabel(council, council.round + 1)).toBeNull();
   });
 
   it("keeps one answer per seat, newest round", () => {
@@ -239,7 +259,96 @@ describe("while the council works", () => {
     });
   });
 
+  it("counts only this round's cross-checks on a follow-up", () => {
+    const earlier = demoCouncil("wal-live");
+    const followUp = { ...earlier, round: earlier.round + 1, status: "cross_checking" as const };
+
+    expect(waitingNote(followUp, shell.providers)?.sub).toMatch(/^0 of \d+ cross-checks are in/);
+    expect(waitingNote({ ...followUp, status: "verifying" }, shell.providers)?.sub).toContain(
+      "the leading answer",
+    );
+  });
+
   it("has nothing to say once it has decided", () => {
     expect(waitingNote(demoCouncil("wal"), shell.providers)).toBeNull();
+  });
+});
+
+describe("a council decided on an earlier round", () => {
+  it("reports the verification of the round the chair read", () => {
+    const chips = decisionChips(earlierRoundFixture());
+    expect(chips?.verification?.text).toBe("Not verified, 90 of 100");
+    expect(chips?.agreement.text).toBe("Majority, 2 of 3");
+  });
+
+  it("reads the answers and rankings of that round", () => {
+    const council = asDecided(earlierRoundFixture());
+    expect(latestAnswers(council).map((answer) => answer.round)).toEqual([1, 1, 1]);
+    expect(rankSummary("B", latestCritiques(council))).toBe("Ranked first by 2");
+    expect(latestVerification(council)?.round).toBe(1);
+  });
+
+  /** Decided on round 2, in which voice C gave no answer. */
+  function withoutCInRound2(): Council {
+    const council = earlierRoundFixture();
+    const { decision } = council;
+    if (decision === null) throw new Error("No decision");
+    return {
+      ...council,
+      decision: { ...decision, round: 2, block: { ...decision.block, dissent: [] } },
+      answers: council.answers.filter((answer) => answer.round === 1 || answer.label !== "C"),
+    };
+  }
+
+  const heard = (council: Council) =>
+    latestAnswers(asDecided(council)).map((answer) => [answer.label, answer.round]);
+
+  it("leaves out a voice the chair did not hear in the round it decided on", () => {
+    const council = withoutCInRound2();
+
+    expect(heard(council)).toEqual([
+      ["A", 2],
+      ["B", 2],
+    ]);
+    expect(decisionChips(council)?.agreement.text).toBe("Majority, 2 of 2");
+  });
+
+  it("keeps the first round of a debate, which its chair reads beside the second", () => {
+    expect(heard({ ...withoutCInRound2(), format: "debate" })).toEqual([
+      ["A", 2],
+      ["B", 2],
+      ["C", 1],
+    ]);
+  });
+
+  it("claims no verification when the round it decided on was never checked", () => {
+    const council = earlierRoundFixture();
+    const { decision } = council;
+    if (decision === null) throw new Error("No decision");
+    const unchecked = {
+      ...council,
+      decision: { ...decision, round: 2 },
+      verifications: council.verifications.slice(0, 1),
+    };
+    expect(decisionChips(unchecked)?.verification).toBeNull();
+  });
+
+  it("shows no ranking from another round when its own was never cross-checked", () => {
+    const council = earlierRoundFixture();
+    const { decision } = council;
+    if (decision === null) throw new Error("No decision");
+    const unranked = {
+      ...council,
+      decision: { ...decision, round: 2 },
+      critiques: council.critiques.filter((critique) => critique.round === 1),
+    };
+
+    expect(latestCritiques(asDecided(unranked))).toEqual([]);
+  });
+
+  it("stays on the latest round while a follow-up runs", () => {
+    const running = { ...earlierRoundFixture(), status: "answering" as const };
+    expect(asDecided(running)).toBe(running);
+    expect(decisionChips(running)?.verification?.text).toBe("Not verified, 40 of 100");
   });
 });

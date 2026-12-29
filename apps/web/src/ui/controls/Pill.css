@@ -35,7 +35,8 @@
   color: var(--ink-2);
 }
 
-.pill--plan {
+.pill--plan,
+.pill[aria-pressed="true"] {
   background: var(--blue-tint);
   box-shadow: none;
   color: var(--blue-ink);

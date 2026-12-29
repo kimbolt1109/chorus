@@ -3,8 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { ValidationError } from "@chorus/core";
 import { z } from "zod";
 
-import type { AttachmentStorePort } from "@/domain/attachments/attachmentPort.js";
-import type { AuthServicePort } from "@/domain/auth/authPort.js";
+import type { AttachmentStorePort, Uploader } from "@/domain/attachments/attachmentPort.js";
+import type { AuthServicePort, RpcCallerContext } from "@/domain/auth/authPort.js";
 
 import {
   extractAuthToken,
@@ -12,11 +12,24 @@ import {
   PayloadTooLargeError,
   readBody,
   sendJson,
+  tokenSource,
 } from "./httpCodec.js";
+import { mayWrite } from "./rpcAccess.js";
 import { toWireError } from "./rpcRouter.js";
 
 const ATTACHMENTS_PREFIX = "/api/attachments/";
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/**
+ * The address of a thumbnail holds the caller's token, so an uploaded file opened as a page must not
+ * run a script: a sandbox without permissions, and nothing loaded from anywhere.
+ */
+const ATTACHMENT_POLICY = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+/** Pictures that hold no script. SVG is a document, so it is offered as a download like any file. */
+const RASTER_IMAGE = /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)$/i;
+
+/** What one device without write access may have stored here in all. */
+export const LIMITED_DEVICE_UPLOAD_BYTES = 200 * 1024 * 1024;
 
 const JsonAttachmentSchema = z.object({
   name: z.string().min(1),
@@ -54,7 +67,8 @@ async function handleUpload(
   url: URL,
   deps: AttachmentRouteDeps,
 ): Promise<void> {
-  if (!requireAuth(req, res, url, deps.auth)) return;
+  const caller = requireAuth(req, res, url, deps.auth);
+  if (caller === null) return;
 
   const mediaType = parseMediaType(req.headers["content-type"]);
   try {
@@ -62,7 +76,7 @@ async function handleUpload(
       const maxJsonBytes = Math.ceil((deps.maxAttachmentBytes * 4) / 3) + 64 * 1024;
       const raw = await readBody(req, maxJsonBytes);
       const input = parseJsonAttachment(raw, deps.maxAttachmentBytes);
-      const saved = await deps.attachments.save(input);
+      const saved = await deps.attachments.save(input, uploaderOf(caller, deps));
       sendJson(res, 201, saved);
       return;
     }
@@ -70,11 +84,10 @@ async function handleUpload(
     const raw = await readBody(req, deps.maxAttachmentBytes);
     const name = decodeFilenameHeader(req.headers["x-filename"]);
     const mimeType = mediaType.length > 0 ? mediaType : "application/octet-stream";
-    const saved = await deps.attachments.save({
-      name,
-      mimeType,
-      bytes: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
-    });
+    const saved = await deps.attachments.save(
+      { name, mimeType, bytes: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) },
+      uploaderOf(caller, deps),
+    );
     sendJson(res, 201, saved);
   } catch (error) {
     if (error instanceof PayloadTooLargeError) {
@@ -96,7 +109,7 @@ async function handleDownload(
   url: URL,
   deps: AttachmentRouteDeps,
 ): Promise<void> {
-  if (!requireAuth(req, res, url, deps.auth)) return;
+  if (requireAuth(req, res, url, deps.auth) === null) return;
 
   const rawId = url.pathname.slice(ATTACHMENTS_PREFIX.length);
   if (rawId.length === 0 || rawId.includes("/")) {
@@ -122,7 +135,8 @@ async function handleDownload(
     "content-type": stored.mimeType,
     "content-length": String(stored.bytes.byteLength),
     "x-content-type-options": "nosniff",
-    "content-disposition": `inline; filename="${safeHeaderFilename(stored.name)}"`,
+    "content-security-policy": ATTACHMENT_POLICY,
+    "content-disposition": contentDisposition(stored),
     "cache-control": "private, max-age=3600",
   });
   res.end(stored.bytes);
@@ -133,13 +147,19 @@ function requireAuth(
   res: ServerResponse,
   url: URL,
   auth: AuthServicePort,
-): boolean {
+): RpcCallerContext | null {
   const token = extractAuthToken(req, url);
-  if (token === null || !auth.verifyToken(token)) {
+  const caller = token === null ? null : auth.authenticateToken(token, tokenSource(req));
+  if (caller === null) {
     sendJson(res, 401, { error: { code: "unauthorized", message: "Unauthorized" } });
-    return false;
   }
-  return true;
+  return caller;
+}
+
+function uploaderOf(caller: RpcCallerContext, deps: AttachmentRouteDeps): Uploader | undefined {
+  if (caller.deviceId === null) return undefined;
+  const maxTotalBytes = mayWrite(caller, deps) ? null : LIMITED_DEVICE_UPLOAD_BYTES;
+  return { deviceId: caller.deviceId, maxTotalBytes };
 }
 
 function parseJsonAttachment(
@@ -186,7 +206,14 @@ function decodeFilenameHeader(header: string | string[] | undefined): string {
   }
 }
 
-function safeHeaderFilename(name: string): string {
-  const cleaned = name.replace(/["\\\r\n]/g, "_").trim();
-  return cleaned.length > 0 ? cleaned : "attachment";
+/** A header holds only Latin letters, so any other name travels percent-encoded (RFC 6266). */
+function contentDisposition(stored: { name: string; mimeType: string }): string {
+  const shown = RASTER_IMAGE.test(stored.mimeType) ? "inline" : "attachment";
+  const plain = stored.name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  // Through UTF-8 and back: a name cut in the middle of an emoji cannot be percent-encoded.
+  const encoded = encodeURIComponent(Buffer.from(stored.name).toString()).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `${shown}; filename="${plain}"; filename*=UTF-8''${encoded}`;
 }

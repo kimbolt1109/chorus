@@ -28,6 +28,8 @@ export const FailureSchema = z.object({
   retryable: z.boolean(),
   /** ISO-8601 time a usage limit resets, when known. */
   resetsAt: z.string().optional(),
+  /** The provider did not answer, or said it cannot now: the same turn can succeed later. */
+  outage: z.literal(true).optional(),
 });
 export type Failure = z.infer<typeof FailureSchema>;
 
@@ -65,6 +67,7 @@ const base = {
 };
 
 const OUTPUT_PREVIEW_MAX = 16_384;
+const FAILURE_TEXT_MAX = 4096;
 
 export const TurnItemSchema = z.discriminatedUnion("type", [
   z.object({
@@ -72,8 +75,15 @@ export const TurnItemSchema = z.discriminatedUnion("type", [
     type: z.literal("user_message"),
     text: z.string(),
     attachments: z.array(AttachmentSchema),
+    /** Set by Uriel alone, never by a CLI, whose copy of a message can hold more than that. */
+    fromOwner: z.boolean().optional(),
+    /** The id the sender gave a message that joined a running turn. */
+    clientMessageId: z.string().optional(),
   }),
-  /** Whole text so far (snapshot, not a delta). `streaming` is true until the message completes. */
+  /**
+   * Whole text so far (snapshot, not a delta). `streaming` is true until the message completes;
+   * until then the copy a client gets can be well behind the item's `output` topic.
+   */
   z.object({
     ...base,
     type: z.literal("assistant_message"),
@@ -110,8 +120,12 @@ export const TurnItemSchema = z.discriminatedUnion("type", [
         movePath: z.string().optional(),
         /** Unified diff when the CLI provides it. */
         diff: z.string().optional(),
+        /** True when `diff` leaves lines out because the change was too large to keep. */
+        diffTruncated: z.boolean().optional(),
       }),
     ),
+    /** Why the edit failed, in the CLI's own words. */
+    failure: z.string().max(FAILURE_TEXT_MAX).optional(),
   }),
   /** Any other tool: reads, searches, web fetches, MCP tools. */
   z.object({
@@ -122,6 +136,8 @@ export const TurnItemSchema = z.discriminatedUnion("type", [
     title: z.string(),
     inputPreview: z.string().max(OUTPUT_PREVIEW_MAX).optional(),
     resultPreview: z.string().max(OUTPUT_PREVIEW_MAX).optional(),
+    /** True when `resultPreview` leaves part of the result out. */
+    resultTruncated: z.boolean().optional(),
   }),
   z.object({
     ...base,

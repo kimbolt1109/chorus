@@ -1,5 +1,14 @@
 import { PassThrough } from "node:stream";
-import type { Project, ProviderEntry, RequestState, Thread, ThreadSnapshot } from "@chorus/core";
+import type {
+  LightMode,
+  Project,
+  ProviderEntry,
+  RequestOption,
+  RequestState,
+  RuntimeRequest,
+  Thread,
+  ThreadSnapshot,
+} from "@chorus/core";
 import { describe, expect, it, vi } from "vitest";
 
 import type { UrielClient } from "@/client/urielClient.js";
@@ -126,10 +135,18 @@ async function open(
     motion?: string;
     env?: NodeJS.ProcessEnv;
     attachFn?: typeof attachTui;
+    /** The method the server answers with an error. */
+    refuse?: string;
+    /** What the server answers to a method. */
+    answers?: Readonly<Record<string, unknown>>;
+    thread?: Partial<Thread>;
+    /** How the provider's threads can be light; by default they cannot. */
+    lightThreads?: LightMode;
+    hasBackgroundWork?: boolean;
   } = {},
 ) {
   const clock = { now: Date.parse("2026-12-01T10:05:00.000Z") };
-  const shown = thread({ id: "t1", projectId: "p1", title: "Queue work" });
+  const shown = thread({ id: "t1", projectId: "p1", title: "Queue work", ...options.thread });
   const calls: { method: string; params: unknown }[] = [];
   let sendThread: (snap: ThreadSnapshot) => void = () => {};
   const snap = (requests: RequestState[]): ThreadSnapshot => ({
@@ -162,6 +179,8 @@ async function open(
     uploadAttachment: vi.fn(),
     request: vi.fn(async (method: string, params: unknown) => {
       calls.push({ method, params });
+      if (method === options.refuse) throw new Error("The database is locked");
+      if (options.answers?.[method] !== undefined) return options.answers[method];
       return method === "preferences.get" ? { defaultProfileId: null, defaultMode: "ask" } : {};
     }),
     subscribe: vi.fn(
@@ -175,7 +194,16 @@ async function open(
               projects: [project("p1", "C:/work/queue", "queue")],
               threads: [shown],
               teamRuns: [],
-              providers: [claudeEntry],
+              providers: [
+                {
+                  ...claudeEntry,
+                  capabilities: {
+                    ...claudeEntry.capabilities,
+                    lightThreads: options.lightThreads,
+                    hasBackgroundWork: options.hasBackgroundWork ?? false,
+                  },
+                },
+              ],
             },
             0,
           );
@@ -227,6 +255,7 @@ async function open(
     type,
     screen,
     written,
+    stdin,
     ask: (requests: RequestState[]) => sendThread(snap(requests)),
     openThread: () => workbench.actions.openThread("t1"),
   };
@@ -263,6 +292,42 @@ describe("answering an approval", () => {
   });
 });
 
+describe("answering an approval that leaves the project or the sandbox", () => {
+  const asks = (extra: object, options?: RequestOption[]): RequestState => {
+    const request = approval.request as Extract<RuntimeRequest, { kind: "approval" }>;
+    return { ...approval, request: { ...request, ...extra, options: options ?? request.options } };
+  };
+  const answers = async (request: RequestState, keys: string[]): Promise<string> => {
+    const app = await open({ requests: [request] });
+    await app.openThread();
+    app.clock.now += 5_000;
+    for (const key of keys) await app.press(key);
+    return JSON.stringify(decisions(app.calls).map((call) => call.params));
+  };
+
+  it.each([{ cwd: "D:/other" }, { leavesSandbox: true }])(
+    "does not allow it with a single key: %j",
+    async (extra) => {
+      expect(await answers(asks(extra), ["y"])).toBe("[]");
+      expect(await answers(asks(extra), ["a"])).toBe("[]");
+      expect(await answers(asks(extra), ["return"])).toContain('"optionId":"no"');
+      expect(await answers(asks(extra), ["right", "return"])).toContain('"optionId":"once"');
+      expect(await answers(asks(extra), ["n"])).toContain('"optionId":"no"');
+    },
+  );
+
+  it("starts on a refusal of its own when the agent offers none", async () => {
+    const once: RequestOption[] = [{ id: "once", label: "Allow", kind: "allow_once" }];
+    const request = asks({ leavesSandbox: true }, once);
+    expect(await answers(request, ["return"])).toContain('"decline"');
+    expect(await answers(request, ["right", "return"])).toContain('"optionId":"once"');
+  });
+
+  it("still takes one key for a command in a folder of the project", async () => {
+    expect(await answers(asks({ cwd: "C:\\work\\queue\\apps" }), ["y"])).toContain('"once"');
+  });
+});
+
 describe("attaching another tool", () => {
   it("hands it the environment the config cleaned", async () => {
     const env = { PATH: "C:/bin" };
@@ -271,6 +336,59 @@ describe("attaching another tool", () => {
     await app.openThread();
     await app.workbench.actions.attachProvider();
     expect(attachFn).toHaveBeenCalledWith(expect.any(String), [], { env });
+  });
+
+  it("says that the tool is not installed", async () => {
+    const attachFn = vi.fn(async () => {
+      throw new Error("claude was not found on PATH.");
+    });
+    const app = await open({ attachFn });
+    await app.openThread();
+    await app.workbench.actions.attachProvider();
+    expect(app.workbench.state().toast).toMatchObject({
+      kind: "danger",
+      text: "claude was not found on PATH.",
+    });
+  });
+});
+
+describe("opening a pull request", () => {
+  it("says so when its address is not one for a browser", async () => {
+    const pullRequest = {
+      number: 7,
+      title: "Add ledger",
+      state: "OPEN",
+      draft: false,
+      url: "file:///C:/Windows/System32/calc.exe",
+      author: "kim",
+      headRefName: "feat/ledger",
+      baseRefName: "main",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    };
+    const app = await open({
+      answers: {
+        "git.listPullRequests": { available: true, reason: null, items: [pullRequest] },
+        "git.getPullRequest": {
+          ...pullRequest,
+          additions: 1,
+          deletions: 0,
+          changedFiles: 1,
+          mergeable: null,
+          checks: [],
+          comments: [],
+        },
+      },
+    });
+    await app.openThread();
+    await app.type("/pr");
+    await app.press("return");
+    expect(app.screen()).toContain("#7 Add ledger");
+    await app.press("return");
+    await app.type("o");
+    expect(app.workbench.state().toast).toMatchObject({
+      kind: "danger",
+      text: "That is not a web address, so it was not opened.",
+    });
   });
 });
 
@@ -328,6 +446,146 @@ describe("dialogs", () => {
   });
 });
 
+describe("light threads", () => {
+  const updates = (calls: { method: string; params: unknown }[]) =>
+    calls.filter((call) => call.method === "threads.update").map((call) => call.params);
+  const flat = (screen: string) => screen.replace(/[\s│]+/g, " ");
+
+  it("turns light on with /light and says what is left out", async () => {
+    const app = await open({ lightThreads: "keepsProject" });
+    await app.openThread();
+    await app.type("/light");
+    await app.press("return");
+    expect(updates(app.calls)).toEqual([{ threadId: "t1", patch: { light: true } }]);
+    expect(app.screen()).toContain("Light from the next message");
+    expect(flat(app.screen())).toContain("your own hooks, plugins, skills and MCP servers");
+  });
+
+  it("turns it off again, and shows a light thread as light", async () => {
+    const app = await open({ lightThreads: "keepsProject", thread: { light: true } });
+    await app.openThread();
+    expect(app.screen()).toContain("ask · light · opus-5");
+    await app.type("/light");
+    await app.press("return");
+    expect(updates(app.calls)).toEqual([{ threadId: "t1", patch: { light: false } }]);
+    expect(app.workbench.state().toast?.text).toBe("Full setup from the next message.");
+  });
+
+  it("says that a switch waits for work in the background", async () => {
+    const waits = "from the next message, or once background work is done";
+    for (const light of [true, false]) {
+      const thread = { light: !light };
+      const app = await open({ lightThreads: "keepsProject", hasBackgroundWork: true, thread });
+      await app.openThread();
+      await app.type("/light");
+      await app.press("return");
+      expect(flat(app.screen())).toContain(light ? `Light ${waits}` : `Full setup ${waits}.`);
+    }
+  });
+
+  it("claims nothing when the server says no", async () => {
+    const app = await open({ lightThreads: "keepsProject", refuse: "threads.update" });
+    await app.openThread();
+    await app.type("/light");
+    await app.press("return");
+    expect(app.workbench.state().toast?.text).toBe("The database is locked");
+    expect(app.workbench.state().modal).toBeNull();
+  });
+
+  it.each([
+    ["the provider has no light mode", {}],
+    [
+      "the thread is a team's",
+      {
+        lightThreads: "keepsProject",
+        thread: { light: true, team: { runId: "r", taskId: null, role: "conductor" } },
+      },
+    ],
+  ] satisfies [string, Parameters<typeof open>[0]][])(
+    "changes nothing when %s, and says so",
+    async (_label, options) => {
+      const app = await open(options);
+      await app.openThread();
+      expect(app.screen()).not.toContain("· light ·");
+      await app.type("/light");
+      await app.press("return");
+      expect(updates(app.calls)).toEqual([]);
+      expect(app.workbench.state().toast?.text).toBe("This thread has no light mode.");
+    },
+  );
+
+  it("can be chosen for a new thread, where its row says what is left out", async () => {
+    const app = await open({ lightThreads: "leavesProjectOut" });
+    await app.press("n", { ctrl: true });
+    await app.press("up");
+    expect(flat(app.screen())).toContain("Light ‹ no ›");
+    expect(flat(app.screen())).toContain("Leaves out hooks, plugins, apps and MCP servers");
+    await app.press("right");
+    await app.press("return");
+    expect(app.calls.find((call) => call.method === "threads.create")?.params).toMatchObject({
+      light: true,
+    });
+  });
+
+  it("is not sent for a provider without it", async () => {
+    const app = await open();
+    await app.press("n", { ctrl: true });
+    await app.press("up");
+    expect(flat(app.screen())).toContain("Light ‹ not with this provider ›");
+    await app.press("right");
+    await app.press("return");
+    const created = app.calls.find((call) => call.method === "threads.create");
+    expect(created).toBeDefined();
+    expect(JSON.stringify(created)).not.toContain("light");
+  });
+});
+
+describe("the pairing notice", () => {
+  const urls = ["http://100.84.12.7:4317/pair", "http://192.168.1.20:4317/pair"];
+
+  async function pair(size: { width: number; height: number }) {
+    const app = await open({
+      answers: {
+        "backends.list": { clis: [] },
+        "devices.list": [],
+        "preferences.get": { remote: { enabled: true, host: "0.0.0.0", port: 4317 } },
+        "devices.createPairingCode": {
+          code: "K7Q-4XM",
+          expiresAt: "2026-12-01T10:15:00.000Z",
+          urls,
+          permissions: { filesystemWrite: true },
+        },
+      },
+    });
+    await app.type("/settings");
+    await app.press("return");
+    await app.type("n");
+    await app.press("return");
+    const shown = () => app.workbench.render(size).rows.map(stripAnsi).join("\n");
+    return { ...app, shown };
+  }
+
+  it("shows all of it at once where the screen has the room", async () => {
+    const { shown } = await pair({ width: 80, height: 24 });
+    expect(shown()).toContain("K7Q-4XM");
+    for (const url of urls) expect(shown()).toContain(url);
+    expect(shown()).toContain("use Tailscale on both");
+    expect(shown()).toContain("esc close");
+    expect(shown()).not.toContain("more");
+  });
+
+  it("can be read to its end in a short terminal", async () => {
+    const { shown, press } = await pair({ width: 100, height: 16 });
+    expect(shown()).toContain("K7Q-4XM");
+    expect(shown()).toMatch(/esc close +↓ \d+ more/);
+    for (let step = 0; step < 30; step++) await press("down");
+    expect(shown()).toMatch(/ devices\. +\n/);
+    expect(shown()).toContain("esc close");
+    await press("up");
+    expect(shown()).toMatch(/↓ 1 more/);
+  });
+});
+
 describe("reading a long conversation", () => {
   it("stops at the oldest line, so the first key back down moves the view", async () => {
     const app = await open({ messages: 60 });
@@ -364,6 +622,58 @@ describe("the running screen", () => {
     app.workbench.stop();
     await running;
     expect(app.written.at(-1)).toContain("\u001b[?1049l");
+  });
+
+  /** Uriel running with pull request #7 selected, on a server that refuses one method. */
+  async function runAtPullRequest(refuse: string) {
+    const app = await open({
+      refuse,
+      answers: {
+        "git.listPullRequests": {
+          available: true,
+          reason: null,
+          items: [{ number: 7, title: "Add ledger", state: "OPEN", draft: false, author: "kim" }],
+        },
+      },
+    });
+    const running = app.workbench.run();
+    await vi.waitFor(() => expect(app.written.join("")).toContain("queue"));
+    const send = async (keys: string): Promise<void> => {
+      for (const key of keys) {
+        app.stdin.push(key);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    await send("/pr\r");
+    await vi.waitFor(() => expect(app.screen()).toContain("#7 Add ledger"));
+    const stop = async (): Promise<void> => {
+      app.workbench.stop();
+      await running;
+    };
+    return { app, send, stop };
+  }
+
+  it("shows why the server refused what a key asked for, and goes on", async () => {
+    const { app, send, stop } = await runAtPullRequest("git.mergePullRequest");
+    await send("m\r");
+    await vi.waitFor(() =>
+      expect(app.workbench.state().toast?.text).toBe("The database is locked"),
+    );
+    await send("?");
+    await vi.waitFor(() => expect(app.workbench.state().modal?.kind).toBe("help"));
+    await stop();
+  });
+
+  it("shows a refused pull request comment again with the reason, and posts it on Enter", async () => {
+    const { app, send, stop } = await runAtPullRequest("git.commentPullRequest");
+    const comments = () => app.calls.filter(({ method }) => method === "git.commentPullRequest");
+    await send("clooks good\r");
+    await vi.waitFor(() => expect(app.screen()).toContain("Not posted: The database is locked"));
+    expect(app.screen()).toContain("looks good");
+    await send("\r");
+    await vi.waitFor(() => expect(comments()).toHaveLength(2));
+    expect(comments()[1]?.params).toMatchObject({ number: 7, body: "looks good" });
+    await stop();
   });
 
   it("writes nothing while idle with motion off", async () => {
@@ -555,5 +865,119 @@ describe("opening and closing long items", () => {
     const before = app.screen();
     await app.workbench.handleMouse({ kind: "click", row: 5, col: 5 });
     expect(app.screen()).toBe(before);
+  });
+});
+
+describe("settling, archiving and deleting", () => {
+  const cases = [
+    { action: "settle", method: "threads.update", done: "Settled." },
+    { action: "archive", method: "threads.update", done: "Archived." },
+    { action: "delete", method: "threads.delete", done: "Deleted." },
+  ];
+  async function carryOut(action: string, refuse?: string) {
+    const app = await open(refuse === undefined ? {} : { refuse });
+    await app.openThread();
+    await app.type(`/${action}`);
+    await app.press("return");
+    if (app.workbench.state().modal?.kind === "confirm") await app.press("return");
+    return app;
+  }
+
+  it.each(cases)("says $done only after the server did it", async ({ action, method, done }) => {
+    const app = await carryOut(action);
+    expect(app.calls.map((call) => call.method)).toContain(method);
+    expect(app.workbench.state().toast?.text).toBe(done);
+    expect(app.workbench.state().thread === null).toBe(action === "delete");
+  });
+
+  it.each(cases)("keeps the thread and shows why $action failed", async ({ action, method }) => {
+    const app = await carryOut(action, method);
+    expect(app.calls.map((call) => call.method)).toContain(method);
+    expect(app.workbench.state().toast).toMatchObject({
+      kind: "danger",
+      text: "The database is locked",
+    });
+    expect(app.workbench.state().thread?.thread.id).toBe("t1");
+  });
+
+  const worktree = { path: "D:\\data\\worktrees\\t-1", branch: "chorus/fix", baseRef: "main" };
+  async function askToDelete(change: Partial<Thread>, answer: unknown = { ok: true }) {
+    const app = await open({ thread: change, answers: { "threads.delete": answer } });
+    await app.openThread();
+    await app.type("/delete");
+    await app.press("return");
+    return app;
+  }
+
+  it("says before deleting that the worktree and its ignored files go too", async () => {
+    const app = await askToDelete({ worktree });
+    const asked = app.screen().replace(/[\s│]+/g, " ");
+    expect(asked).toContain("Its worktree is deleted too, with the ignored files in it");
+    expect(asked).toContain('The branch "chorus/fix" stays.');
+    expect(asked).toContain("The worktree is kept if it has uncommitted changes");
+    expect(asked).toContain(worktree.path);
+    expect(app.calls.map((call) => call.method)).not.toContain("threads.delete");
+  });
+
+  it.each([
+    ["has none", {}],
+    ["shares the one of its team", { worktree, team: { runId: "r", taskId: "t", role: "worker" } }],
+  ] satisfies [string, Partial<Thread>][])(
+    "names no worktree when the thread %s",
+    async (_label, change) => {
+      const app = await askToDelete(change);
+      expect(app.screen()).toContain("This cannot be undone.");
+      expect(app.screen()).not.toContain("orktree is");
+    },
+  );
+
+  it("names a worktree that was kept, and why", async () => {
+    const keptWorktree = { path: worktree.path, reason: "It has changes that are not committed." };
+    const app = await askToDelete({ worktree }, { ok: true, keptWorktree });
+    await app.press("return");
+    expect(app.workbench.state().thread).toBeNull();
+    expect(app.screen()).toContain("Thread deleted, but its worktree was kept");
+    expect(app.screen()).toContain(keptWorktree.reason);
+    expect(app.screen()).toContain(worktree.path);
+  });
+});
+
+describe("remembering a fact", () => {
+  it("runs from the message box, and Esc leaves the words there to edit", async () => {
+    const line = "- The dev port is 4173. (2026-12-27)";
+    const app = await open({
+      answers: {
+        "projectFacts.propose": {
+          file: "CLAUDE.md",
+          fileExists: true,
+          firstLine: 7,
+          lines: [{ kind: "added", text: line }],
+          note: null,
+          revision: "revision-1",
+        },
+        "projectFacts.apply": { status: "written", file: "CLAUDE.md" },
+      },
+    });
+    await app.openThread();
+    const applied = () => app.calls.filter((call) => call.method === "projectFacts.apply");
+
+    await app.type("/remember");
+    await app.press("return");
+    expect(app.workbench.state().draft.text).toBe("/remember ");
+    await app.type("The dev port is 4173.");
+    await app.press("return");
+    expect(app.screen()).toContain(line);
+
+    await app.press("escape");
+    expect(app.workbench.state().modal).toBeNull();
+    expect(app.workbench.state().draft.text).toBe("/remember The dev port is 4173.");
+    expect(applied()).toEqual([]);
+
+    await app.press("return");
+    app.clock.now += 1_000;
+    await app.press("return");
+    expect(applied()).toHaveLength(1);
+    expect(app.workbench.state().draft.text).toBe("");
+    expect(app.calls.some((call) => call.method === "threads.send")).toBe(false);
   });
 });

@@ -16,14 +16,17 @@ import {
 
 import type { CliProcess } from "@/infrastructure/process/cliProcess.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
+import { compactionNotice } from "@/infrastructure/providers/compactionNotice.js";
+import { LifeSigns } from "@/infrastructure/providers/lifeSigns.js";
 import { AsyncQueue } from "@/lib/asyncQueue.js";
 
 import { ClaudeConnection, readInitialization } from "./claudeConnection.js";
+import { writeDiff } from "./claudeEdits.js";
 import { claudeFailure, redactDiagnostic, resultFailure } from "./claudeFailure.js";
 import { ClaudeItems } from "./claudeItems.js";
 import { CLAUDE_CAPABILITIES, permissionMode } from "./claudeLaunch.js";
-import { ClaudeRequests } from "./claudeRequests.js";
-import { ClaudeTurns, type ClaudeTerminal } from "./claudeTurns.js";
+import { ClaudeRequests, ownTools } from "./claudeRequests.js";
+import { ClaudeTurns, countBackgroundAgents, type ClaudeTerminal } from "./claudeTurns.js";
 import { liveQuota, usageTime } from "./claudeUsage.js";
 import { wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
 
@@ -41,6 +44,7 @@ export class ClaudeSession implements ProviderSession {
   private readonly items: ClaudeItems;
   private readonly requests: ClaudeRequests;
   private readonly turns: ClaudeTurns;
+  private readonly lifeSigns: LifeSigns;
   private status: SessionStatus = "starting";
   private sessionId: string | undefined;
   private model: string;
@@ -66,17 +70,24 @@ export class ClaudeSession implements ProviderSession {
     this.items = new ClaudeItems(
       (event) => this.queue.push(event),
       () => deps.newId(),
+      options.cwd,
     );
     this.turns = new ClaudeTurns(
       (event) => this.queue.push(event),
       timeouts.interruptResultTimeoutMs,
     );
+    this.lifeSigns = new LifeSigns((event) => this.queue.push(event), deps.clock);
     this.publish("starting");
     this.connection = new ClaudeConnection(process, deps, (frame) => this.receive(frame));
     this.requests = new ClaudeRequests(
       (frame) => this.connection.send(frame),
       (event) => this.queue.push(event),
       deps.clock,
+      {
+        sessionGrantsOnly: options.sessionGrantsOnly,
+        allowedTools: ownTools(options.mcpServers),
+        writeDiff: (path, content) => writeDiff(path, content, options.cwd),
+      },
     );
     void this.connection.closed.then((failure) => this.processExited(failure));
   }
@@ -109,7 +120,7 @@ export class ClaudeSession implements ProviderSession {
         });
       }
       this.sessionId = init.sessionId ?? this.sessionId;
-      this.model = init.models.find(({ info }) => info.id === this.model)?.resolved ?? this.model;
+      this.model = init.models.find(({ id }) => id === this.model)?.resolvedModel ?? this.model;
       const effective = init.permissionMode;
       const detail =
         effective === undefined || effective === permissionMode(this.options.mode)
@@ -124,6 +135,11 @@ export class ClaudeSession implements ProviderSession {
 
   nativeSessionId(): string | null {
     return this.sessionId ?? null;
+  }
+
+  /** The MCP servers Claude Code has, in its own words. */
+  mcpStatus(): Promise<unknown> {
+    return this.connection.request({ subtype: "mcp_status" });
   }
 
   async startTurn(input: TurnInput): Promise<void> {
@@ -155,17 +171,28 @@ export class ClaudeSession implements ProviderSession {
     throw new UnsupportedError("Steering", this.profileId);
   }
 
-  interrupt(): Promise<void> {
-    return this.turns.interrupt(
-      () =>
-        this.connection.request({ subtype: "interrupt" }, this.timeouts.interruptRequestTimeoutMs),
-      () => this.requests.cancelAll(),
-      () => {
-        void this.close().catch(() => {
-          this.deps.logger.warn("Claude CLI could not be stopped after the interrupt failed");
-        });
-      },
-    );
+  interrupt({ turnOnly = false } = {}): Promise<void> {
+    const request = () =>
+      this.connection.request({ subtype: "interrupt" }, this.timeouts.interruptRequestTimeoutMs);
+    const giveUp = () => {
+      void this.close().catch(() => {
+        this.deps.logger.warn("Claude CLI could not be stopped after the interrupt failed");
+      });
+    };
+    if (!turnOnly && !this.turns.running && this.pendingCount > 0)
+      return this.stopAgents(request, giveUp);
+    return this.turns.interrupt(request, () => this.requests.cancelAll(), giveUp);
+  }
+
+  /** Outside a turn the same request ends the background agents; no result follows it. */
+  private async stopAgents(request: () => Promise<unknown>, giveUp: () => void): Promise<void> {
+    try {
+      await request();
+    } catch (error) {
+      giveUp();
+      throw error;
+    }
+    if (!this.turns.running) this.requests.cancelAll();
   }
 
   async respond(requestId: string, decision: RequestDecision): Promise<void> {
@@ -267,13 +294,14 @@ export class ClaudeSession implements ProviderSession {
     });
   }
 
-  private beginTurn(nativeTurnId?: string): void {
-    this.turns.start(nativeTurnId);
+  private beginTurn(nativeTurnId?: string, unprompted?: boolean): void {
+    this.turns.start(nativeTurnId, unprompted);
     this.publish("running");
   }
 
   private finishTurn(terminal: ClaudeTerminal): void {
-    this.requests.cancelAll();
+    if (terminal.sessionReusable && this.pendingCount > 0) this.requests.cancelAllButAgents();
+    else this.requests.cancelAll();
     this.items.finish(terminal.status, terminal.sessionReusable);
     this.turns.finish(terminal);
   }
@@ -316,6 +344,7 @@ export class ClaudeSession implements ProviderSession {
       case "system":
         return this.system(frame);
       case "stream_event":
+        if (isHiddenThinking(frame)) this.lifeSigns.note();
         return this.items.stream(frame);
       case "assistant":
         this.turns.observeAssistant(frame);
@@ -335,7 +364,7 @@ export class ClaudeSession implements ProviderSession {
         return rate !== undefined;
       }
       case "control_request":
-        return this.requests.open(frame, this.turns.running);
+        return this.requests.open(frame, this.turns.running || this.pendingCount > 0);
       case "control_cancel_request": {
         const id = wireString(frame.request_id);
         if (id !== undefined) this.requests.cancel(id);
@@ -350,19 +379,40 @@ export class ClaudeSession implements ProviderSession {
     switch (frame.subtype) {
       case "init":
         // Claude can wake up on a background notification and initialize a turn with no user input.
-        if (!this.turns.running && this.status === "ready") this.beginTurn(wireString(frame.uuid));
+        if (!this.turns.running && this.status === "ready") {
+          this.beginTurn(wireString(frame.uuid), true);
+        }
         return true;
       case "status":
+        return true;
       case "thinking_tokens":
+      case "api_retry":
+        this.lifeSigns.note();
+        return true;
+      case "compact_boundary":
+        this.queue.push({
+          type: "item.updated",
+          item: compactionNotice(
+            wireString(frame.uuid) ?? this.deps.newId(),
+            wireString(frame.parent_tool_use_id),
+          ),
+        });
         return true;
       case "permission_denied":
         this.items.decline(frame.tool_use_id);
         return true;
-      case "background_tasks_changed":
+      case "background_tasks_changed": {
         if (!Array.isArray(frame.tasks)) return false;
         this.pendingCount = frame.tasks.length;
-        this.queue.push({ type: "background.updated", pendingCount: this.pendingCount });
+        if (this.pendingCount === 0 && !this.turns.running) this.requests.cancelAll();
+        const agents = countBackgroundAgents(frame.tasks);
+        this.queue.push({
+          type: "background.updated",
+          pendingCount: this.pendingCount,
+          ...(agents === this.pendingCount ? {} : { agentCount: agents }),
+        });
         return true;
+      }
       case "task_started":
       case "task_progress":
       case "task_updated":
@@ -393,4 +443,10 @@ export class ClaudeSession implements ProviderSession {
     );
     return true;
   }
+}
+
+/** Claude Code streams the thinking of most models without its text. */
+function isHiddenThinking(frame: WireObject): boolean {
+  const delta = wireObject(wireObject(frame.event)?.delta);
+  return delta?.type === "thinking_delta" && delta.thinking === "";
 }

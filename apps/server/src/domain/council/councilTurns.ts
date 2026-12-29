@@ -1,8 +1,7 @@
 import {
   NotFoundError,
+  ProviderError,
   ValidationError,
-  type CouncilAnswerRecord,
-  type CouncilDecisionRecord,
   type CouncilFormat,
   type CouncilSeat,
   type Group,
@@ -22,7 +21,10 @@ const DEFAULT_DEBATE_LENS_PRO =
 const DEFAULT_DEBATE_LENS_CON =
   "Skeptic: argue forcefully for the strongest counter-position, expose hidden trade-offs, and surface failure modes.";
 const MAX_REPAIR_REFERENCE_CHARS = 4000;
-const DEFAULT_FALLBACK_VOICE_CAP = 5;
+/** A fourth and fifth voice cost over half as many turns again and seldom change the choice. */
+const DEFAULT_FALLBACK_VOICE_CAP = 3;
+/** The failure code an adapter gives when the CLI no longer has the session it was asked for. */
+const LOST_SESSION = "resume_target_not_found";
 
 export interface MutableTokenUsage {
   inputTokens: number;
@@ -50,12 +52,36 @@ export interface StructuredCouncilTurnOptions<T> {
   readonly roleOverride?: CouncilSeat["role"];
   readonly projectId: string | null;
   readonly prompt: string;
+  /** What to send instead when the seat's session is gone, if `prompt` leans on what it held. */
+  readonly promptWithoutSession?: string;
+  /** Omit to continue the seat's own session; null asks for a new one. */
   readonly threadId?: string | null;
   readonly signal?: AbortSignal;
   readonly usage: MutableTokenUsage;
   readonly tag: string;
   readonly exampleJson: string;
-  readonly parse: (rawText: string) => { ok: true; data: T } | { ok: false; error: string };
+  readonly parse: (rawText: string) => ParsedCouncilReply<T>;
+}
+
+export type ParsedCouncilReply<T> =
+  | { readonly ok: true; readonly data: T }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      /** False when asking the same seat to repair its reply would settle nothing. */
+      readonly repairable?: boolean;
+    };
+
+/** A repair reply is only the block, so the words around the broken one are kept with it. */
+function keepProse(first: string, repaired: string, tag: string): string {
+  const kind = tag.slice(tag.indexOf("-") + 1);
+  // Only a fence that starts its line opens a block: a sentence that names the tag does not.
+  const broken = new RegExp(
+    "^[ \\t]*```(?:uriel|chorus)-" + kind + "[ \\t]*\\r?\\n[\\s\\S]*?(?:```[ \\t]*$|(?![\\s\\S]))",
+    "gim",
+  );
+  const prose = first.replace(broken, "").trim();
+  return prose === "" ? repaired : `${prose}\n\n${repaired}`;
 }
 
 /** Runs one structured council turn with at most one repair retry if the fenced block is invalid. */
@@ -63,9 +89,15 @@ export async function runStructuredCouncilTurn<T>(
   options: StructuredCouncilTurnOptions<T>,
 ): Promise<StructuredCouncilTurnOutcome<T>> {
   const isAborted = (): boolean => options.signal?.aborted === true;
-  let currentThreadId = options.threadId ?? options.seat.threadId;
+  let currentThreadId = options.threadId === undefined ? options.seat.threadId : options.threadId;
 
-  const firstAttempt = await invokeSingleTurn(options, options.prompt, currentThreadId, isAborted);
+  const firstAttempt = await invokeSingleTurn(
+    options,
+    options.prompt,
+    currentThreadId,
+    isAborted,
+    options.promptWithoutSession,
+  );
   if (!firstAttempt.ok) return firstAttempt;
   currentThreadId = firstAttempt.threadId;
 
@@ -77,6 +109,10 @@ export async function runStructuredCouncilTurn<T>(
       rawText: firstAttempt.rawText,
       threadId: currentThreadId,
     };
+  }
+
+  if (parsedFirst.repairable === false) {
+    return { ok: false, aborted: false, reason: parsedFirst.error, threadId: currentThreadId };
   }
 
   const repairPrompt = buildCouncilRepairPrompt(
@@ -100,7 +136,7 @@ export async function runStructuredCouncilTurn<T>(
     return {
       ok: true,
       value: parsedRepair.data,
-      rawText: repairAttempt.rawText,
+      rawText: keepProse(firstAttempt.rawText, repairAttempt.rawText, options.tag),
       threadId: repairAttempt.threadId,
     };
   }
@@ -118,6 +154,7 @@ async function invokeSingleTurn<T>(
   prompt: string,
   threadId: string | null,
   isAborted: () => boolean,
+  promptWithoutSession = prompt,
 ): Promise<
   | { readonly ok: true; readonly rawText: string; readonly threadId: string | null }
   | {
@@ -152,6 +189,10 @@ async function invokeSingleTurn<T>(
   } catch (error) {
     if (isAborted() || isAbortError(error)) {
       return { ok: false, aborted: true, reason: "cancelled", threadId };
+    }
+    // The CLI did no work, so the turn can start over on a new session.
+    if (threadId !== null && isLostSession(error)) {
+      return invokeSingleTurn(options, promptWithoutSession, null, isAborted);
     }
     return { ok: false, aborted: false, reason: describeError(error), threadId };
   }
@@ -352,52 +393,6 @@ export function voiceLabelForIndex(index: number): string {
   return `${String.fromCharCode(65 + first)}${String.fromCharCode(65 + second)}`;
 }
 
-/** Formats anonymous Round 1 positions so Round 2 debate voices can rebut without seeing model names. */
-export function buildDebateRebuttalContext(
-  baseContext: string | null,
-  ownLabel: string,
-  round1Answers: readonly CouncilAnswerRecord[],
-): string {
-  const rebuttalLines: string[] = [
-    `## Round 1 Debate Positions (You are Voice ${ownLabel})`,
-    "Rebut the opposing stance directly, address weaknesses raised against your own position, and refine your final argument.",
-  ];
-  for (const answer of round1Answers) {
-    rebuttalLines.push(
-      "",
-      `### Voice ${answer.label} (Round 1 — confidence: ${answer.block.confidence})`,
-      `Position: ${answer.block.position}`,
-      answer.rawText,
-    );
-  }
-  const rebuttalSection = rebuttalLines.join("\n");
-  if (baseContext !== null && baseContext.trim() !== "") {
-    return `${baseContext.trim()}\n\n${rebuttalSection}`;
-  }
-  return rebuttalSection;
-}
-
-/** Summarizes the previous decision anonymously for follow-up rounds. */
-export function buildPreviousDecisionSummary(
-  decision: CouncilDecisionRecord | null,
-): string | null {
-  if (decision === null) return null;
-  const { block } = decision;
-  const parts: string[] = [
-    `Recommendation: ${block.recommendation} (agreement: ${block.agreement}, confidence: ${block.confidence})`,
-  ];
-  if (block.reasons.length > 0) {
-    parts.push(`Reasons: ${block.reasons.join("; ")}`);
-  }
-  if (block.dissent.length > 0) {
-    parts.push(`Dissent: ${block.dissent.map((d) => `Voice ${d.label}: ${d.point}`).join("; ")}`);
-  }
-  if (block.openQuestions.length > 0) {
-    parts.push(`Open questions: ${block.openQuestions.join("; ")}`);
-  }
-  return parts.join("\n");
-}
-
 export function formatInsufficientVoicesError(
   answeredCount: number,
   absentSeats: readonly CouncilSeat[],
@@ -412,6 +407,10 @@ export function formatInsufficientVoicesError(
 export function describeError(error: unknown): string {
   if (error instanceof Error && error.message.trim() !== "") return error.message;
   return String(error);
+}
+
+function isLostSession(error: unknown): boolean {
+  return error instanceof ProviderError && error.failure.code === LOST_SESSION;
 }
 
 function isAbortError(error: unknown): boolean {

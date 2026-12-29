@@ -11,3 +11,4 @@ apps/shell/src-tauri/gen/
 .claude-flow/
 .omc/
 .worktrees/
+apps/server/native/uriel-launcher/target/

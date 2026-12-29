@@ -1,5 +1,8 @@
 import type { PullRequestDetail, PullRequestSummary } from "@chorus/core";
 
+import type { Notice } from "@/app/state.js";
+import { detailLines } from "@/views/panel.js";
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { timeAgo } from "./format.js";
 import type { Screen, ScreenHost } from "./types.js";
@@ -7,7 +10,6 @@ import type { Screen, ScreenHost } from "./types.js";
 interface FilesData {
   readonly query: string;
   readonly results: readonly { path: string; kind: "file" | "dir" }[];
-  readonly selected: string | null;
 }
 
 type FileContent = {
@@ -20,9 +22,26 @@ type FileContent = {
 
 export function createFilesScreen(host: ScreenHost): Screen {
   let query = "";
-  let selectedPath: string | null = null;
   const cache = new Map<string, FileContent>();
   const pending = new Set<string>();
+  /** Why a file could not be read. Drawing it again must not ask again. */
+  const failed = new Map<string, string>();
+  /** The file the last load read, which its first selection has no need to ask for again. */
+  let preloaded: string | null = null;
+  let editing = false;
+  const dialogs = createDialogs(host, "files");
+  /** Where the text of a failed save is, until the owner has seen it. */
+  let unsaved: { readonly path: string; readonly notice: Notice } | null = null;
+
+  function tellUnsaved(): boolean {
+    if (unsaved === null) return false;
+    const isSeen = dialogs.tell(unsaved.notice, {
+      kind: "danger",
+      text: `Not saved, Files says where your text is: ${unsaved.path}`,
+    });
+    if (isSeen) unsaved = null;
+    return isSeen;
+  }
 
   function scope() {
     const thread = host.state().thread?.thread;
@@ -32,20 +51,58 @@ export function createFilesScreen(host: ScreenHost): Screen {
     };
   }
 
-  /** Fetches one file into the cache and asks for a repaint; failures leave it out. */
+  /** Reads one file into the cache, or notes why that failed in place of an older text. */
+  async function readContent(path: string): Promise<void> {
+    try {
+      const file = await host.client.request("files.read", { ...scope(), path });
+      cache.set(path, { path, ...file });
+    } catch (error) {
+      cache.delete(path);
+      failed.set(path, error instanceof Error ? error.message : String(error));
+    }
+  }
+
   function fetchContent(path: string): void {
-    if (cache.has(path) || pending.has(path)) return;
+    if (cache.has(path) || pending.has(path) || failed.has(path)) return;
     pending.add(path);
-    void host.client
-      .request("files.read", { ...scope(), path })
-      .then((file) => {
-        cache.set(path, { path, ...file });
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        pending.delete(path);
-        host.repaint();
+    void readContent(path).finally(() => {
+      pending.delete(path);
+      host.repaint();
+    });
+  }
+
+  /** Edits a file as it is on disk now: the text on screen can be older than an agent's change. */
+  async function editFile(path: string): Promise<"refresh" | void> {
+    const target = { ...scope(), path };
+    const content = await host.client.request("files.read", target);
+    cache.set(path, { path, ...content });
+    if (content.binary) {
+      host.toast("info", `${path} is binary and cannot be edited.`);
+      return;
+    }
+    // Only the start of a truncated file is here, so saving it would cut off the rest.
+    if (content.truncated) {
+      host.toast("danger", `${path} is too large to edit in Uriel. Open it in your own editor.`);
+      return;
+    }
+    const edited = await host.editText(path, content.text);
+    if (edited === null || edited === content.text) return;
+    cache.delete(path);
+    try {
+      await host.client.request("files.write", {
+        ...target,
+        text: edited,
+        ...(content.mtimeMs === undefined ? {} : { expectedMtimeMs: content.mtimeMs }),
       });
+      host.toast("success", `Saved ${path}.`);
+    } catch (error) {
+      const kept = host.keepEdit(path, edited);
+      const reason = error instanceof Error ? error.message : String(error);
+      const rows = [`${path} was not saved. ${reason}`, "", "Your text is in this file:", kept];
+      unsaved = { path, notice: { kind: "notice", title: "Not saved", rows } };
+      tellUnsaved();
+    }
+    return "refresh";
   }
 
   const spec: ListScreenSpec<FilesData> = {
@@ -54,8 +111,9 @@ export function createFilesScreen(host: ScreenHost): Screen {
     help: "/ search · Enter open · e edit · j/k select · r refresh",
 
     async load() {
+      failed.clear();
       const workspace = host.workspace();
-      if (workspace === null) return { query, results: [], selected: selectedPath };
+      if (workspace === null) return { query, results: [] };
       const results =
         query.trim() === ""
           ? []
@@ -65,13 +123,9 @@ export function createFilesScreen(host: ScreenHost): Screen {
               limit: 200,
             })) as { path: string; kind: "file" | "dir" }[]);
       // Preload the first file so the detail pane is never empty after a search.
-      const first = results.find((entry) => entry.kind === "file");
-      if (first !== undefined)
-        await host.client
-          .request("files.read", { ...scope(), path: first.path })
-          .then((file) => cache.set(first.path, { path: first.path, ...file }))
-          .catch(() => undefined);
-      return { query, results, selected: selectedPath };
+      preloaded = results.find((entry) => entry.kind === "file")?.path ?? null;
+      if (preloaded !== null) await readContent(preloaded);
+      return { query, results };
     },
 
     sections(_host, data) {
@@ -91,7 +145,7 @@ export function createFilesScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail(_host, data) {
+    detail(_host, data, path, width) {
       if (data.query.trim() === "") {
         return [
           `Workspace: ${host.workspace() ?? "no project"}`,
@@ -100,13 +154,17 @@ export function createFilesScreen(host: ScreenHost): Screen {
           "Enter opens the selected file; e edits it in your editor.",
         ];
       }
-      if (selectedPath === null) {
+      if (path === null) {
         return ["Select a file with j/k to read it.", "", "e edits it in $EDITOR."];
       }
-      const content = cache.get(selectedPath);
+      const content = cache.get(path);
+      const reason = failed.get(path);
+      if (content === undefined && reason !== undefined) {
+        return [path, "", ...detailLines([`Not read: ${reason}`], width), "", "r try again"];
+      }
       if (content === undefined) {
-        fetchContent(selectedPath);
-        return [`${selectedPath}`, "", "Loading…"];
+        fetchContent(path);
+        return [path, "", "Loading…"];
       }
       if (content.binary) return [`${content.path} is binary.`];
       const lines = content.text.split("\n").slice(0, 200);
@@ -131,46 +189,44 @@ export function createFilesScreen(host: ScreenHost): Screen {
       {
         key: "e",
         label: "Edit in your editor",
-        async run(screenHost) {
-          if (selectedPath === null) {
+        async run(screenHost, _data, path) {
+          if (path === null) {
             screenHost.toast("info", "Select a text file first.");
             return;
           }
-          const content = cache.get(selectedPath);
-          if (content === undefined) {
-            screenHost.toast("info", "That file is still loading.");
-            return;
+          // Reading the file takes a moment, and a second press must not open a second editor.
+          if (editing) return;
+          editing = true;
+          try {
+            return await editFile(path);
+          } finally {
+            editing = false;
           }
-          const edited = await screenHost.editText(content.path, content.text);
-          if (edited === null || edited === content.text) return;
-          await screenHost.client.request("files.write", {
-            ...scope(),
-            path: content.path,
-            text: edited,
-            ...(content.mtimeMs === undefined ? {} : { expectedMtimeMs: content.mtimeMs }),
-          });
-          cache.delete(content.path);
-          screenHost.toast("success", `Saved ${content.path}.`);
-          return "refresh";
         },
       },
     ],
 
-    onSelect(_screenHost, _data, rowId) {
-      if (rowId !== selectedPath) {
-        selectedPath = rowId;
-        if (rowId !== null) fetchContent(rowId);
-      }
+    onSelect(_screenHost, _data, path) {
+      if (path === null) return;
+      if (path !== preloaded) failed.delete(path);
+      preloaded = null;
+      fetchContent(path);
     },
   };
 
   const screen = createListScreen(host, spec);
   return {
     ...screen,
+    async enter() {
+      tellUnsaved();
+      await screen.enter();
+    },
+    async key(command, key) {
+      return tellUnsaved() || (await screen.key(command, key));
+    },
     async submit(command, value) {
       if (command !== "search") return;
       query = value;
-      selectedPath = null;
       cache.clear();
       await screen.enter();
     },
@@ -184,8 +240,19 @@ interface PrData {
   readonly detail: PullRequestDetail | null;
 }
 
+interface PrTarget {
+  readonly projectId: string | null;
+  readonly threadId?: string;
+  readonly number: number;
+}
+
+function itemFor(data: PrData, rowId: string | null): PullRequestSummary | undefined {
+  return data.items.find(({ number }) => String(number) === rowId);
+}
+
 export function createPullRequestsScreen(host: ScreenHost): Screen {
   let selectedNumber: number | null = null;
+  const dialogs = createDialogs(host, "pullRequests");
 
   function scope(): { projectId: string | null; threadId?: string } {
     const thread = host.state().thread?.thread;
@@ -196,6 +263,15 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
       };
     }
     return { projectId: host.state().shell.projects[0]?.id ?? null };
+  }
+
+  /** The pull request as it is asked about, wherever the selection is when the answer comes. */
+  function targetFor(number: number): PrTarget {
+    return { ...scope(), number };
+  }
+
+  function about({ projectId, number }: PrTarget): string {
+    return `${projectId ?? ""}#${number}`;
   }
 
   const spec: ListScreenSpec<PrData> = {
@@ -243,13 +319,15 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail(_host, data) {
+    detail(_host, data, rowId) {
       if (!data.available) {
         return [data.reason ?? "Pull requests need the GitHub CLI (`gh`) signed in."];
       }
-      const detail = data.detail;
-      if (detail === null)
-        return ["Select a pull request to load it.", "", "j/k moves, Enter reloads the detail."];
+      const selected = itemFor(data, rowId);
+      if (selected === undefined) return ["Select a pull request."];
+      const { detail } = data;
+      if (detail?.number !== selected.number)
+        return [`#${selected.number} ${selected.title}`, "", "Enter loads the detail."];
       return [
         `#${detail.number} ${detail.title}`,
         `${detail.state}${detail.draft ? " (draft)" : ""} · ${detail.author} · updated ${timeAgo(detail.updatedAt, Date.now())}`,
@@ -291,21 +369,34 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
       {
         key: "c",
         label: "Comment",
-        async run(screenHost) {
+        async run() {
           if (selectedNumber === null) return;
-          screenHost.prompt("Comment on the pull request", "Your comment", "comment");
+          const target = targetFor(selectedNumber);
+          dialogs.ask({
+            title: `Comment on pull request #${target.number}`,
+            command: "comment",
+            about: about(target),
+            label: "Your comment",
+            refusal: "Not posted",
+            later: `Comment on #${target.number} not posted, press c on it to try again`,
+            async send({ text }) {
+              await host.client.request("git.commentPullRequest", { ...target, body: text });
+              host.toast("success", "Comment posted.");
+            },
+          });
         },
       },
       {
         key: "m",
         label: "Merge",
-        async run(screenHost, data) {
+        async run(screenHost) {
           if (selectedNumber === null) return;
-          const detail = data.detail;
-          void detail;
-          screenHost.form(
-            "Merge the pull request",
-            [
+          const target = targetFor(selectedNumber);
+          dialogs.ask({
+            title: `Merge pull request #${target.number}`,
+            command: "merge",
+            about: about(target),
+            fields: [
               {
                 key: "method",
                 label: "Method",
@@ -314,31 +405,32 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
                 value: "squash",
               },
             ],
-            "merge",
-          );
+            refusal: "Not merged",
+            later: `#${target.number} not merged, press m on it to try again`,
+            async send({ values }) {
+              const method = (values.method ?? "squash") as "merge" | "squash" | "rebase";
+              await screenHost.client.request("git.mergePullRequest", { ...target, method });
+              screenHost.toast("success", `Merged #${target.number} (${method}).`);
+            },
+          });
         },
       },
       {
         key: "l",
         label: "Link or unlink this thread",
-        async run(screenHost, data) {
+        async run(screenHost, data, rowId) {
           const thread = screenHost.state().thread?.thread;
-          const detail = data.detail;
-          if (thread === undefined || detail === null) {
+          const item = itemFor(data, rowId);
+          if (thread === undefined || item === undefined) {
             screenHost.toast("info", "Open a thread and select a pull request first.");
             return;
           }
-          const linked = thread.linkedPr?.number === detail.number;
+          const linked = thread.linkedPr?.number === item.number;
           await screenHost.client.request("git.linkPullRequest", {
             threadId: thread.id,
             pullRequest: linked
               ? null
-              : {
-                  number: detail.number,
-                  url: detail.url,
-                  title: detail.title,
-                  state: detail.state,
-                },
+              : { number: item.number, url: item.url, title: item.title, state: item.state },
           });
           screenHost.toast("success", linked ? "Unlinked." : "Linked to this thread.");
           return "refresh";
@@ -347,9 +439,9 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
       {
         key: "o",
         label: "Open in the browser",
-        async run(screenHost, data) {
-          const detail = data.detail;
-          if (detail !== null) screenHost.openUrl(detail.url);
+        async run(screenHost, data, rowId) {
+          const item = itemFor(data, rowId);
+          if (item !== undefined) screenHost.openUrl(item.url);
           else screenHost.toast("info", "Select a pull request first.");
         },
       },
@@ -360,25 +452,7 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
   return {
     ...screen,
     async submit(command, value, values) {
-      if (selectedNumber === null) return;
-      const base = scope();
-      if (command === "comment") {
-        await host.client.request("git.commentPullRequest", {
-          ...base,
-          number: selectedNumber,
-          body: value,
-        });
-        host.toast("success", "Comment posted.");
-      }
-      if (command === "merge") {
-        const method = (values?.method ?? "squash") as "merge" | "squash" | "rebase";
-        await host.client.request("git.mergePullRequest", {
-          ...base,
-          number: selectedNumber,
-          method,
-        });
-        host.toast("success", `Merged #${selectedNumber} (${method}).`);
-      }
+      await dialogs.submit(command, value, values);
     },
   };
 }

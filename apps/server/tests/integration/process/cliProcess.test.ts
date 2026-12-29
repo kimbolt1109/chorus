@@ -1,4 +1,5 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,6 +13,7 @@ import {
   type SpawnCliOptions,
 } from "@/infrastructure/process/cliProcess.js";
 
+import { builtLauncher } from "@tests/support/launcher.js";
 import { nodeScript } from "@tests/support/nodeScript.js";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -40,17 +42,24 @@ setInterval(() => {}, 1000);
 `;
 
 let workDir: string;
+let launcher: string | null = null;
 const started: CliProcess[] = [];
 
 function start(source: string, overrides: Partial<SpawnCliOptions> = {}): CliProcess {
-  const proc = spawnCli({
-    ...nodeScript(source),
-    cwd: workDir,
-    env: {},
-    ...overrides,
-  });
+  const proc = spawnCli({ ...nodeScript(source), cwd: workDir, env: {}, ...overrides }, launcher);
   started.push(proc);
   return proc;
+}
+
+/**
+ * What must hold whether the CLI is started directly or through the launcher. Where the launcher
+ * was not built, its half is listed as skipped.
+ */
+function describeBothStarts(name: string, body: (launcherPath: string | null) => void): void {
+  describe(`${name}, started directly`, () => body(null));
+  describe.skipIf(builtLauncher === null)(`${name}, started through the launcher`, () =>
+    body(builtLauncher),
+  );
 }
 
 async function collect(source: AsyncIterable<string>): Promise<string[]> {
@@ -95,10 +104,16 @@ afterEach(async () => {
   for (const proc of started.splice(0)) {
     if (proc.pid > 0 && isAlive(proc.pid)) await killTree(proc.pid);
   }
-  rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  // A process that was just killed may hold its folder for a moment longer.
+  await rm(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  launcher = null;
 });
 
-describe("spawnCli", () => {
+describeBothStarts("spawnCli", (launcherPath) => {
+  beforeEach(() => {
+    launcher = launcherPath;
+  });
+
   it("echoes a written line back on stdout and exits 0 once stdin closes", async () => {
     const proc = start(ECHO_LINES);
     expect(proc.pid).toBeGreaterThan(0);
@@ -121,6 +136,13 @@ describe("spawnCli", () => {
       next();
     `);
     expect(await collect(proc.lines)).toEqual(["abcd", "ef", "gh"]);
+  });
+
+  it("joins a line that spans many chunks", async () => {
+    const proc = start("process.stdout.write('x'.repeat(3_000_000) + '\\r\\nshort\\n');");
+    const lines = await collect(proc.lines);
+    expect(lines.map((line) => line.length)).toEqual([3_000_000, 5]);
+    expect(lines[0] === "x".repeat(3_000_000)).toBe(true);
   });
 
   it("keeps a multi-byte character intact when its bytes arrive in separate chunks", async () => {
@@ -158,6 +180,35 @@ describe("spawnCli", () => {
     expect(realpathSync(line ?? "")).toBe(realpathSync(workDir));
   });
 
+  it("passes every argument on unchanged", async () => {
+    const args = [
+      "a b",
+      'q"uo"te',
+      "back\\slash\\",
+      'end \\\\"x',
+      "한글 😀",
+      "",
+      "%PATH% ^ & | < >",
+      "-x",
+    ];
+    const script = nodeScript(
+      "process.stdout.write(JSON.stringify(process.argv.slice(1)) + '\\n');",
+    );
+    const proc = start("", { command: script.command, args: [...script.args, "--", ...args] });
+    const [line] = await collect(proc.lines);
+    expect(JSON.parse(line ?? "null")).toEqual(args);
+  });
+
+  it("hands the process the three standard streams and no other", async () => {
+    const proc = start(`
+      const open = [0, 1, 2, 3, 4].filter((fd) => {
+        try { return require('node:fs').fstatSync(fd) !== undefined; } catch { return false; }
+      });
+      process.stdout.write(JSON.stringify(open) + '\\n');
+    `);
+    expect(await collect(proc.lines)).toEqual(["[0,1,2]"]);
+  });
+
   it("reports the exit code of a process that fails", async () => {
     const proc = start("process.exit(7);");
     expect(await proc.exited).toEqual({ code: 7, signal: null });
@@ -166,7 +217,7 @@ describe("spawnCli", () => {
 
   it("rejects exited with a transport error when the executable is missing", async () => {
     const missing = join(workDir, "no-such-cli.exe");
-    const proc = spawnCli({ command: missing, args: [], cwd: workDir, env: {} });
+    const proc = spawnCli({ command: missing, args: [], cwd: workDir, env: {} }, launcher);
     started.push(proc);
     expect(proc.pid).toBe(-1);
     const error = await rejection(proc.exited);
@@ -186,7 +237,7 @@ describe("spawnCli", () => {
     async () => {
       const shim = join(workDir, "tool.cmd");
       writeFileSync(shim, "@echo off\r\n");
-      const proc = spawnCli({ command: shim, args: [], cwd: workDir, env: {} });
+      const proc = spawnCli({ command: shim, args: [], cwd: workDir, env: {} }, launcher);
       expect(proc.pid).toBe(-1);
       expect(await rejection(proc.exited)).toMatchObject({
         failure: {
@@ -198,8 +249,23 @@ describe("spawnCli", () => {
     },
   );
 
+  it.runIf(process.platform === "win32")(
+    "rejects exited, and does not throw, when the file cannot even be looked at",
+    async () => {
+      const command = join(workDir, "a\\".repeat(17_000), "python.exe");
+      const proc = spawnCli({ command, args: [], cwd: workDir, env: {} }, launcher);
+      expect(proc.pid).toBe(-1);
+      expect(await rejection(proc.exited)).toMatchObject({
+        failure: { class: "transport_error", message: `could not start ${command}: ENOENT` },
+      });
+    },
+  );
+
   it("throws a transport error when writing after the process failed to start", async () => {
-    const proc = spawnCli({ command: join(workDir, "none.exe"), args: [], cwd: workDir, env: {} });
+    const proc = spawnCli(
+      { command: join(workDir, "none.exe"), args: [], cwd: workDir, env: {} },
+      launcher,
+    );
     await rejection(proc.exited);
     expect(() => proc.write("x")).toThrow(ProviderError);
     expect(await proc.terminate()).toEqual({ code: null, signal: null });
@@ -247,7 +313,11 @@ describe("spawnCli", () => {
   });
 });
 
-describe("terminate", () => {
+describeBothStarts("terminate", (launcherPath) => {
+  beforeEach(() => {
+    launcher = launcherPath;
+  });
+
   it("returns the exit without killing when the process leaves on stdin close", async () => {
     const proc = start(ECHO_LINES);
     const began = Date.now();
@@ -285,6 +355,23 @@ describe("killTree", () => {
     const exit = await proc.exited;
     expect(exit.code !== 0 || exit.signal !== null).toBe(true);
   });
+
+  it.runIf(process.platform === "win32")(
+    "ends it with the taskkill of Windows, not with one found first on PATH",
+    async () => {
+      const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+      // A harmless Windows program that cannot end a process.
+      copyFileSync(join(system32, "hostname.exe"), join(workDir, "taskkill.exe"));
+      const proc = start(IDLE);
+      vi.stubEnv("PATH", `${workDir};${process.env.PATH ?? ""}`);
+      try {
+        await killTree(proc.pid);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      expect(isAlive(proc.pid)).toBe(false);
+    },
+  );
 
   it("resolves for a process that already exited", async () => {
     const proc = start("process.exit(0);");

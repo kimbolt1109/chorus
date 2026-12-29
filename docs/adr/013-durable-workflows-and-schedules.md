@@ -4,7 +4,7 @@ Date 2026-12-07
 
 Status accepted
 
-Amended 2026-12-08 (hardening review; see "Hardening")
+Amended 2026-12-08 (hardening review; see "Hardening"), 2026-12-26 (see "Unattended timers")
 
 ## Context
 
@@ -126,6 +126,44 @@ differ, this section is current.
 - **Migration 4 adds `human_questions_by_run`** on `(workflow_run_id, status, created_at)` for
   per-run question lookups. The database is at `user_version` 4: the base schema, this feature, the
   usage records, and that index.
+
+## Unattended timers (2026-12-26)
+
+A review of long nights without a person at the desk changed these points. Where this section and
+the ones above differ, this section is current.
+
+- **A workflow keeps at most one timed run waiting.** While a run that an interval or daily slot
+  queued has not started, later slots only move `nextRunAt`, and the log says so once. A paused run
+  or an unanswered approval used to collect one queued run per slot, and all of them ran when it
+  ended. Runs a person or a webhook asked for still queue one by one. Turning a workflow off
+  cancels its waiting timed run. A start keeps the oldest waiting timed run of each workflow and
+  cancels the rest, so a pile from an earlier version goes away.
+- **A failure stays with its own workflow, schedule or step.** Each one a tick or a start handles is
+  tried on its own; an error is logged and the next one follows. A workflow's run and its next time
+  are stored in one transaction, so a refused write leaves the slot for the next tick. A retry the
+  database refused is tried again after 15 seconds.
+- **A refused write never leaves a run behind.** The result of a step that has ended is offered to
+  the database every 15 seconds until it is stored; the step itself does not run again, because its
+  command or its agent turn already did its work. Every tick also looks for stored runs that this
+  server is not moving, such as one whose start or recovery was refused, and recovers them the way a
+  restart does. A step that throws instead of returning a result ends its run as failed.
+- **A timer never opens a second session for a schedule that still has one.** While the run of the
+  schedule's last delivery is queued, running or waiting for an answer, a timed or catch-up slot is
+  logged as `skipped` with that reason. A finished run with an idle session does not count. A
+  message a person or a webhook sends is never held back.
+- **An account opens at most `maxConcurrentSessions` scheduled sessions from a timer.** A due slot
+  past that number is logged as `skipped` at once, with the reason. It still starts if one of them
+  ends before the schedule's own next slot, and its log entry then becomes `started`: skipping it
+  for good would mean that the third of three schedules at 09:00 never runs. `nextRunAt` stays in
+  the past until then. The count lives in memory, because a restart ends every run.
+- **A prompt a restart lost is logged as failed.** A message still queued when the server stops is
+  never sent. At the next start its delivery changes from `started` to `failed` with a note, and
+  the server sends `delivery.added` again with the same id. The reducer in `@chorus/core` replaces
+  the entry; a client from before this change ignores it, as it ignored any known id.
+- **A command step that does not pass keeps the end of its output** in its step state, also while it
+  waits for a retry. Later steps never see it: `CHORUS_PREV_OUTPUT`, the step output variables and
+  the prompt placeholders carry the output of completed steps only. NUL characters are left out of
+  the environment, because a process with one in its environment does not start.
 
 ## Consequences
 

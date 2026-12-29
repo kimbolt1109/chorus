@@ -83,13 +83,11 @@ function verificationBlock(input: {
       passed: input.passed,
       winningLabel: input.winningLabel,
       score: input.score,
-      checks: [
-        {
-          check: "Handles restart without data loss",
-          met: input.passed,
-          evidence: input.passed ? "WAL checkpoint verified" : "Missing WAL sync details",
-        },
-      ],
+      checks: ["Handles restart without data loss", "Bounded memory usage"].map((check) => ({
+        check,
+        met: input.passed,
+        evidence: input.passed ? "WAL checkpoint verified" : "Missing WAL sync details",
+      })),
       requiredFixes: input.requiredFixes ?? [],
     }),
     "```",
@@ -563,6 +561,8 @@ describe("CouncilService", () => {
     expect(result.council.decision?.block.recommendation).toBe(
       "Fallback chair decision from Voice B",
     );
+    // The stand-in chair starts fresh: it must not continue the session it argued in.
+    expect(chairRequests[1]?.threadId).toBeNull();
     const originalChair = result.council.seats.find((s) => s.seatId === "seat-chair");
     expect(originalChair?.status).toBe("failed");
     expect(chairRequests).toHaveLength(2);
@@ -688,6 +688,120 @@ describe("CouncilService", () => {
     expect(reduceCouncil(store.listEvents(started.id))).toEqual(cancelled);
   });
 
+  const reply = (req: CouncilTurnRequest, rawText: string): CouncilTurnResult => ({
+    rawText,
+    inputTokens: 1,
+    outputTokens: 1,
+    threadId: `th-${req.seatId}`,
+  });
+  const duo = {
+    voices: [{ model: VOICE_CLAUDE }, { model: VOICE_CODEX }],
+    chair: CHAIR_MODEL,
+  };
+
+  it("returns a follow-up's new round at once, while the voices are still answering", async () => {
+    let followingUp = false;
+    const { service } = makeHarness((req) => {
+      if (!followingUp) {
+        return reply(req, req.role === "chair" ? decisionBlock("Enable WAL") : answerBlock("Yes"));
+      }
+      return new Promise<CouncilTurnResult>((_resolve, reject) => {
+        const stop = () => reject(new DOMException("Aborted", "AbortError"));
+        req.signal?.addEventListener("abort", stop, { once: true });
+      });
+    });
+    const first = await service.run({ question: "Enable WAL?", format: "quick_poll", ...duo });
+    followingUp = true;
+
+    const next = service.startFollowUp(first.council.id, "And backups?");
+
+    expect(next).toMatchObject({ round: 2, question: "And backups?", status: "answering" });
+    await service.cancel(first.council.id);
+  });
+
+  it.each([
+    ["before the broken block", "Readers keep going during a write.\n```uriel-answer\n{oops}\n```"],
+    ["after the broken block", "```uriel-answer\n{oops}\n```\nReaders keep going during a write."],
+    [
+      "after naming the tag",
+      "I end with a ```uriel-answer block.\nReaders keep going during a write.\n```json\n{}\n```",
+    ],
+  ])("keeps the words %s when an answer had to be repaired", async (_where, broken) => {
+    const { service } = makeHarness((req) => {
+      if (req.role === "chair") return reply(req, decisionBlock("Enable WAL"));
+      if (req.prompt.includes("did not contain a valid")) {
+        const block = { position: "Yes", confidence: "high", keyPoints: [] };
+        return reply(req, `\`\`\`uriel-answer\n${JSON.stringify(block)}\n\`\`\``);
+      }
+      if (req.seatId !== "seat-voice-a") return reply(req, answerBlock("No"));
+      return reply(req, broken);
+    });
+
+    const result = await service.run({ question: "Enable WAL?", format: "quick_poll", ...duo });
+
+    const repaired = result.council.answers.find((answer) => answer.label === "A");
+    expect(repaired?.block.position).toBe("Yes");
+    expect(repaired?.rawText).toContain("Readers keep going during a write.");
+    expect(repaired?.rawText).not.toContain("{oops}");
+  });
+
+  it("tells a stand-in chair what was asked and decided before a follow-up", async () => {
+    let followingUp = false;
+    const chairPrompts: string[] = [];
+    const { service } = makeHarness((req) => {
+      if (req.role !== "chair") return reply(req, answerBlock("Yes"));
+      if (followingUp) {
+        chairPrompts.push(req.prompt);
+        if (req.seatId === "seat-chair") throw new Error("out of quota");
+      }
+      return reply(req, decisionBlock("Turn on write-ahead logging"));
+    });
+    const first = await service.run({
+      question: "Should the orders database use WAL?",
+      format: "quick_poll",
+      ...duo,
+    });
+    followingUp = true;
+
+    await service.followUp(first.council.id, "And what about backing it up?");
+
+    expect(chairPrompts).toHaveLength(2);
+    expect(chairPrompts[1]).toContain("Should the orders database use WAL?");
+    expect(chairPrompts[1]).toContain("Turn on write-ahead logging");
+  });
+
+  it("gives the cross-check, verifier and chair the council's context", async () => {
+    const { service, calls } = makeHarness((req) => {
+      if (req.role === "thinker") return reply(req, planBlock());
+      if (req.role === "chair") return reply(req, decisionBlock("Enable WAL"));
+      if (req.role === "verifier") {
+        const passed = verificationBlock({ passed: true, winningLabel: "A", score: 90 });
+        return reply(req, passed);
+      }
+      const checking = req.prompt.includes("anonymous peer cross-check");
+      return reply(req, checking ? critiqueBlock(["B"]) : answerBlock("Yes"));
+    });
+    const context = "The database lives on a network share.";
+
+    await service.run({
+      question: "Enable WAL?",
+      context,
+      format: "fugu",
+      thinker: THINKER_MODEL,
+      verifier: VERIFIER_MODEL,
+      ...duo,
+    });
+
+    const judges = calls.filter(
+      (call) =>
+        call.role === "chair" ||
+        call.role === "verifier" ||
+        call.prompt.includes("anonymous peer cross-check"),
+    );
+    expect(judges.length).toBeGreaterThanOrEqual(4);
+    for (const call of judges) expect(call.prompt).toContain(context);
+  });
+
   it("supports followUp, get, list(projectId), and group resolution", async () => {
     const group: Group = {
       id: "balanced",
@@ -761,9 +875,11 @@ describe("CouncilService", () => {
     });
 
     expect(service.get(first.council.id)?.id).toBe(first.council.id);
-    expect(service.list()).toHaveLength(2);
-    expect(service.list("proj-alpha").map((c) => c.id)).toEqual([first.council.id]);
-    expect(service.list(null).map((c) => c.id)).toEqual([second.council.id]);
+    const listed = (projectId?: string | null) =>
+      service.list({ projectId, limit: 50 }).councils.map((c) => c.id);
+    expect(listed()).toHaveLength(2);
+    expect(listed("proj-alpha")).toEqual([first.council.id]);
+    expect(listed(null)).toEqual([second.council.id]);
 
     const followed = await service.followUp(
       first.council.id,
@@ -773,7 +889,8 @@ describe("CouncilService", () => {
     expect(followed.round).toBe(2);
     expect(followed.question).toBe("How should we handle backup safety?");
     expect(followed.decision?.block.recommendation).toBe("Use online backup API");
-    expect(seenFollowUpPrompts).toHaveLength(2);
+    // Both voices, and the chair that has to weigh what they answer.
+    expect(seenFollowUpPrompts).toHaveLength(3);
     expect(seenFollowUpPrompts[0]).toContain("Enable WAL");
     expect(reduceCouncil(store.listEvents(first.council.id))).toEqual(followed);
   });
@@ -959,5 +1076,353 @@ describe("CouncilService", () => {
     await expect(
       service.run({ question: "  ", voices: [{ model: VOICE_CLAUDE }, { model: VOICE_CODEX }] }),
     ).rejects.toThrow(ValidationError);
+  });
+
+  /** A fugu run whose verifier never passes, scoring one round after another with `scores`. */
+  const scoredFugu = (scores: readonly number[], voiceFailsFrom = Infinity) => {
+    let verdicts = 0;
+    const drafts = new Map<string, number>();
+    const chairPrompts: string[] = [];
+    const harness = makeHarness((req) => {
+      if (req.role === "thinker") return reply(req, planBlock());
+      if (req.role === "chair") {
+        chairPrompts.push(req.prompt);
+        return reply(req, decisionBlock("Enable WAL"));
+      }
+      if (req.role === "verifier") {
+        const score = scores[verdicts] ?? 0;
+        verdicts += 1;
+        const fixes = [`fix ${verdicts}`];
+        const block = { passed: false, winningLabel: "A", score, requiredFixes: fixes };
+        return reply(req, verificationBlock(block));
+      }
+      if (req.prompt.includes("anonymous peer cross-check")) {
+        return reply(req, critiqueBlock(req.seatId === "seat-voice-a" ? ["B"] : ["A"]));
+      }
+      const draft = (drafts.get(req.seatId) ?? 0) + 1;
+      drafts.set(req.seatId, draft);
+      if (draft >= voiceFailsFrom) throw new Error("out of quota");
+      return reply(req, answerBlock(`Draft ${draft} from ${req.seatId}`));
+    });
+    const run = () =>
+      harness.service.run({
+        question: "Enable WAL?",
+        format: "fugu",
+        maxVerificationRounds: 2,
+        thinker: THINKER_MODEL,
+        verifier: VERIFIER_MODEL,
+        ...duo,
+      });
+    return { ...harness, run, chairPrompts };
+  };
+
+  it("decides on the best-scored round, and still counts a follow-up from the last one", async () => {
+    const { run, service, store, chairPrompts } = scoredFugu([80, 40]);
+
+    const { council } = await run();
+
+    expect(chairPrompts[0]).toContain("Draft 1 from seat-voice-a");
+    expect(chairPrompts[0]).not.toContain("Draft 2 from");
+    expect(chairPrompts[0]).toContain("answers of round 1");
+    expect(council.decision?.round).toBe(1);
+    expect(council.round).toBe(2);
+    expect(reduceCouncil(store.listEvents(council.id))).toEqual(council);
+
+    const next = await service.followUp(council.id, "And backups?");
+    expect(next.answers.filter((answer) => answer.round === 2)).toHaveLength(2);
+    expect(next.round).toBeGreaterThan(2);
+  });
+
+  it("decides on the last round when it scored best, without saying otherwise", async () => {
+    const { run, chairPrompts } = scoredFugu([40, 80]);
+
+    const { council } = await run();
+
+    expect(council.decision?.round).toBe(2);
+    expect(chairPrompts[0]).toContain("Draft 2 from seat-voice-a");
+    expect(chairPrompts[0]).not.toContain("which verification scored highest");
+  });
+
+  it("keeps a scored round when the next one loses its voices", async () => {
+    const { run, chairPrompts } = scoredFugu([55], 2);
+
+    const { council } = await run();
+
+    expect(council.status).toBe("decided");
+    expect(council.decision?.round).toBe(1);
+    expect(chairPrompts[0]).toContain("Draft 1 from seat-voice-b");
+  });
+
+  const PLAN_CHECKS = ["Handles restart without data loss", "Bounded memory usage"];
+  const RESTART_FIX = "add the missing restart handling";
+
+  /** A verdict that claims a pass, with whatever a case changes about it. */
+  const claimedPass = (changes: object = {}): string => {
+    const checks = PLAN_CHECKS.map((check) => ({ check, met: true, evidence: "seen" }));
+    const block = { passed: true, winningLabel: "A", score: 90, checks, requiredFixes: [] };
+    return `\`\`\`uriel-verification\n${JSON.stringify({ ...block, ...changes })}\n\`\`\``;
+  };
+
+  /** A fugu run whose verifier gives `turns` in order, then passes. A null turn throws. */
+  const refusedFugu = (turns: readonly (string | null)[], maxVerificationRounds = 3) => {
+    let turn = 0;
+    const chairPrompts: string[] = [];
+    const harness = makeHarness((req) => {
+      if (req.role === "thinker") return reply(req, planBlock());
+      if (req.role === "chair") {
+        chairPrompts.push(req.prompt);
+        return reply(req, decisionBlock("Enable WAL"));
+      }
+      if (req.role === "verifier") {
+        const scripted = turn < turns.length ? turns[turn] : claimedPass();
+        turn += 1;
+        if (typeof scripted !== "string") throw new Error("verifier out of quota");
+        return reply(req, scripted);
+      }
+      if (req.prompt.includes("anonymous peer cross-check")) {
+        return reply(req, critiqueBlock(req.seatId === "seat-voice-a" ? ["B"] : ["A"]));
+      }
+      return reply(req, answerBlock(`Draft from ${req.seatId}`));
+    });
+    const run = () =>
+      harness.service.run({
+        question: "Enable WAL?",
+        format: "fugu",
+        maxVerificationRounds,
+        thinker: THINKER_MODEL,
+        verifier: VERIFIER_MODEL,
+        ...duo,
+      });
+    return { ...harness, run, chairPrompts };
+  };
+
+  it.each([
+    ["a fix it still asks for", { requiredFixes: [RESTART_FIX] }],
+    ["no winner", { winningLabel: null }],
+    ["one check too few", { checks: [{ check: PLAN_CHECKS[0], met: true, evidence: "seen" }] }],
+  ])("keeps a refused pass with %s as a failed verdict and goes on", async (_what, changes) => {
+    const refused = claimedPass(changes);
+    const { run, store, chairPrompts } = refusedFugu([refused, refused]);
+
+    const { council } = await run();
+
+    expect(council.verifications.map((entry) => [entry.round, entry.block.passed])).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+    expect(council.verifications[0]?.block).toMatchObject(changes);
+    expect(council.decision?.round).toBe(2);
+    expect(chairPrompts[0]).toContain("Round 1: passed=false, score=90");
+    expect(reduceCouncil(store.listEvents(council.id))).toEqual(council);
+  });
+
+  it("sends the fixes of a refused pass to the voices and the chair", async () => {
+    const refused = claimedPass({ requiredFixes: [RESTART_FIX] });
+    const { run, calls, chairPrompts } = refusedFugu([refused, refused]);
+
+    await run();
+
+    const secondRound = calls.filter(
+      (call) => call.role === "voice" && call.prompt.includes(RESTART_FIX),
+    );
+    expect(secondRound.map((call) => call.seatId)).toEqual(["seat-voice-a", "seat-voice-b"]);
+    expect(chairPrompts[0]).toContain(`Open issues: ${RESTART_FIX}`);
+  });
+
+  it.each([
+    ["fails", null],
+    ["holds no block", "It passes, as I said."],
+  ])("keeps a refused pass when the repair turn %s", async (_what, repair) => {
+    const refused = claimedPass({ requiredFixes: [RESTART_FIX] });
+    const { run } = refusedFugu([refused, repair], 1);
+
+    const { council } = await run();
+
+    expect(council.verifications).toHaveLength(1);
+    expect(council.verifications[0]?.block).toMatchObject({
+      passed: false,
+      requiredFixes: [RESTART_FIX],
+    });
+    const verifier = council.seats.find((entry) => entry.role === "verifier");
+    expect(verifier?.status).toBe("done");
+    expect(verifier?.absentReason).not.toBeNull();
+    expect(council.decision?.round).toBe(1);
+  });
+
+  it("keeps the first reply's fixes when the repair drops them and is refused too", async () => {
+    const first = claimedPass({ requiredFixes: [RESTART_FIX] });
+    const repair = claimedPass({ winningLabel: null });
+    const { run } = refusedFugu([first, repair], 1);
+
+    const { council } = await run();
+
+    expect(council.verifications[0]?.block.requiredFixes).toEqual([RESTART_FIX]);
+  });
+
+  it("does not accept a repaired pass that only dropped the fixes it asked for", async () => {
+    const first = claimedPass({ requiredFixes: [RESTART_FIX] });
+    const { run, calls, store } = refusedFugu([first, claimedPass()]);
+
+    const { council } = await run();
+
+    expect(council.verifications.map((entry) => [entry.round, entry.block.passed])).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+    expect(council.verifications[0]?.block.requiredFixes).toEqual([RESTART_FIX]);
+    expect(
+      calls.filter((call) => call.role === "voice" && call.prompt.includes(RESTART_FIX)),
+    ).toHaveLength(2);
+    expect(council.decision?.round).toBe(2);
+    expect(reduceCouncil(store.listEvents(council.id))).toEqual(council);
+  });
+
+  it("accepts a repaired pass when the first reply was refused without asking for a fix", async () => {
+    const first = claimedPass({ winningLabel: null });
+    const { run } = refusedFugu([first, claimedPass()]);
+
+    const { council } = await run();
+
+    expect(council.verifications.map((entry) => [entry.round, entry.block.passed])).toEqual([
+      [1, true],
+    ]);
+  });
+
+  /** The reply with a comma too many, so that it is not JSON. */
+  const withStrayComma = (reply: string): string => reply.replace(/\}\n```$/, ",}\n```");
+  const NO_EVIDENCE = PLAN_CHECKS.map((check) => ({ check, met: true, evidence: "" }));
+
+  it.each([
+    ["a score with a decimal", claimedPass({ score: 92.5, requiredFixes: [RESTART_FIX] })],
+    [
+      "a check without evidence",
+      claimedPass({ checks: NO_EVIDENCE, requiredFixes: [RESTART_FIX] }),
+    ],
+    ["a fix that is not in a list", claimedPass({ requiredFixes: RESTART_FIX })],
+    ["a stray comma", withStrayComma(claimedPass({ requiredFixes: [RESTART_FIX] }))],
+  ])("keeps the fixes of a pass with %s when the repair drops them", async (_what, first) => {
+    const { run, calls, chairPrompts, store } = refusedFugu([first, claimedPass()]);
+
+    const { council } = await run();
+
+    expect(council.verifications.map((entry) => [entry.round, entry.block.passed])).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+    expect(council.verifications[0]?.block.requiredFixes).toEqual([RESTART_FIX]);
+    expect(
+      calls.filter((call) => call.role === "voice" && call.prompt.includes(RESTART_FIX)),
+    ).toHaveLength(2);
+    expect(chairPrompts[0]).toContain(`Open issues: ${RESTART_FIX}`);
+    expect(reduceCouncil(store.listEvents(council.id))).toEqual(council);
+  });
+
+  const ONE_UNMET = PLAN_CHECKS.map((check, index) => ({
+    check,
+    met: index > 0,
+    evidence: "seen",
+  }));
+
+  it.each([
+    ["a pass the rules refuse", claimedPass({ checks: ONE_UNMET })],
+    ["a pass with a score with a decimal", claimedPass({ checks: ONE_UNMET, score: 92.5 })],
+    [
+      "a failure that could not be read",
+      claimedPass({ passed: false, checks: ONE_UNMET, score: 1.5 }),
+    ],
+    ["a reply with a stray comma", withStrayComma(claimedPass({ checks: ONE_UNMET }))],
+    [
+      "a block under another tag",
+      claimedPass({ checks: ONE_UNMET }).replace("uriel-verification", "json"),
+    ],
+  ])("does not let the repair turn pass a check left unmet in %s", async (_what, first) => {
+    const { run } = refusedFugu([first, claimedPass()]);
+
+    const { council } = await run();
+
+    expect(council.verifications.map((entry) => [entry.round, entry.block.passed])).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+    expect(council.verifications[0]?.block.checks.map((check) => check.met)).toEqual([false, true]);
+  });
+
+  it("accepts the repair of an unreadable reply that held nothing against the answers", async () => {
+    const { run } = refusedFugu([claimedPass({ score: 92.5 }), claimedPass()]);
+
+    const { council } = await run();
+
+    expect(council.verifications.map((entry) => [entry.round, entry.block.passed])).toEqual([
+      [1, true],
+    ]);
+  });
+
+  it("shows each reader the answers in an order of its own, the same every time", async () => {
+    const voices = [VOICE_CLAUDE, VOICE_CODEX, VOICE_GEMINI, VOICE_CLAUDE, VOICE_CODEX];
+    const labels = ["A", "B", "C", "D", "E"];
+    const shownTo = async () => {
+      const { service, calls } = makeHarness((req) => {
+        if (req.role === "thinker") return reply(req, planBlock());
+        if (req.role === "chair") return reply(req, decisionBlock("Enable WAL"));
+        if (req.role === "verifier") {
+          const passed = { passed: true, winningLabel: "A", score: 90 };
+          return reply(req, verificationBlock(passed));
+        }
+        if (!req.prompt.includes("anonymous peer cross-check")) {
+          return reply(req, answerBlock("Yes"));
+        }
+        const own = /You are Voice (\w)/.exec(req.prompt)?.[1];
+        return reply(req, critiqueBlock(labels.filter((label) => label !== own)));
+      });
+      await service.run({
+        question: "Enable WAL?",
+        format: "fugu",
+        voices: voices.map((model) => ({ model })),
+        chair: CHAIR_MODEL,
+        thinker: THINKER_MODEL,
+        verifier: VERIFIER_MODEL,
+      });
+      return calls
+        .filter((call) => call.prompt.includes("### Answer "))
+        .map((call) => [
+          call.seatId,
+          [...call.prompt.matchAll(/### Answer (\w)/g)].map((match) => match[1]).join(""),
+        ])
+        .sort();
+    };
+
+    const first = await shownTo();
+
+    expect(first).toEqual(await shownTo());
+    expect(first).toHaveLength(7);
+    const everyone = first.filter(([seat]) => !seat!.startsWith("seat-voice"));
+    expect(new Set(everyone.map(([, order]) => order)).size).toBeGreaterThan(1);
+    expect(first.some(([, order]) => order !== [...order!].sort().join(""))).toBe(true);
+  });
+
+  it("asks a voice to repair its ballot with the labels it was shown", async () => {
+    const repairs: string[] = [];
+    const { service } = makeHarness((req) => {
+      if (req.role === "chair") return reply(req, decisionBlock("Enable WAL"));
+      if (req.prompt.includes("did not contain a valid")) {
+        repairs.push(req.prompt);
+        return reply(req, critiqueBlock(["B", "C"]));
+      }
+      if (!req.prompt.includes("anonymous peer cross-check")) return reply(req, answerBlock("Yes"));
+      if (req.seatId === "seat-voice-a") return reply(req, critiqueBlock(["B", "B"]));
+      return reply(req, critiqueBlock(req.seatId === "seat-voice-b" ? ["A", "C"] : ["A", "B"]));
+    });
+
+    const { council } = await service.run({
+      question: "Enable WAL?",
+      format: "council",
+      voices: [{ model: VOICE_CLAUDE }, { model: VOICE_CODEX }, { model: VOICE_GEMINI }],
+      chair: CHAIR_MODEL,
+    });
+
+    expect(repairs).toHaveLength(1);
+    expect(repairs[0]).toContain("more than once");
+    expect(repairs[0]).toMatch(/"ranking":\["(B","C|C","B)"\]/);
+    expect(council.critiques).toHaveLength(3);
   });
 });

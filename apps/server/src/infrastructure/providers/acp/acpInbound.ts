@@ -38,6 +38,8 @@ export interface InboundOptions {
   onSignInLink: () => void;
   /** True while the session is held read-only: a request for any tool that is not a read is declined. */
   readOnly?: () => boolean;
+  /** True when no grant may outlast the session. */
+  sessionGrantsOnly?: () => boolean;
 }
 
 const CONFIG_UPDATES: ReadonlySet<string> = new Set([
@@ -104,7 +106,10 @@ export class InboundRouter {
       );
     }
     const turn = this.options.turn();
-    const options = offeredOptions(parsed.data);
+    const options = offeredOptions(parsed.data, {
+      sessionGrantsOnly: this.options.sessionGrantsOnly?.(),
+      nameLastingGrant: flavor.nameLastingGrant,
+    });
     if (
       turn === null ||
       turn.interrupted ||

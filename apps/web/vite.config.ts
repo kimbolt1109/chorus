@@ -48,5 +48,12 @@ export default defineConfig({
       },
     },
   },
-  test: { environment: "happy-dom", exclude: [...configDefaults.exclude, "tests/e2e/**"] },
+  test: {
+    environment: "happy-dom",
+    exclude: [...configDefaults.exclude, "tests/e2e/**"],
+    setupFiles: ["src/lib/patientQueries.fixtures.ts"],
+    // A test that types and clicks through a whole page works for seconds when the PC is busy.
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
+  },
 });

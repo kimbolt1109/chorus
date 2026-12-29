@@ -33,6 +33,9 @@ describe("PreferencesSchema", () => {
     expect(decoded.keybindings).toEqual({});
     expect(decoded.customPrices).toEqual({});
     expect(decoded.leanTeamAgents).toBe(true);
+    expect(decoded.turnIdleMinutes).toBe(30);
+    expect(decoded.commandIdleMinutes).toBe(120);
+    expect(decoded.terminalJoin).toBe(false);
   });
 
   it("keeps the persisted keybindings, prices and new preference values", () => {

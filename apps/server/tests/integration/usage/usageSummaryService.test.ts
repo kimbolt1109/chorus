@@ -6,6 +6,7 @@ import { DEFAULT_PREFERENCES, UsageSummarySchema, type ModelPrice } from "@choru
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Store } from "@/domain/persistence/store.js";
+import { FolderRestores } from "@/domain/threads/folderRestores.js";
 import { ThreadService } from "@/domain/threads/threadService.js";
 import { ExternalUsageScanner } from "@/domain/usage/externalUsageScanner.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
@@ -265,6 +266,7 @@ describe("session ledger through the thread service (integration)", () => {
       providers: rig.providers,
       projects: rig.projects,
       git: rig.git,
+      restores: new FolderRestores(rig.git),
       worktreesDir: rig.worktreesDir,
       scratchDir: createTempDir("chorus-scratch-"),
       providerSessions,

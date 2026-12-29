@@ -16,13 +16,15 @@ import type { Store } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
-import { defaultProviderProfiles } from "./defaultProfiles.js";
+import { defaultProviderProfiles, withoutUnfoundHermes } from "./defaultProfiles.js";
 import type { AdapterFactory, ProviderRegistryPort } from "./providerPorts.js";
 import { hasSameWindows, isQuotaReadDue, type QuotaReadFacts } from "./quotaWindows.js";
 
 export const PROVIDER_PROFILES_KEY = "providers.profiles";
 /** The last probe result per profile, so the next start shows models before the CLIs answer. */
 export const PROVIDER_STATUSES_KEY = "providers.statuses";
+/** Set once Hermes is only on when the owner wants it; before, it was on in every new profile list. */
+export const HERMES_ASKS_FIRST_KEY = "providers.hermesAsksFirst";
 /** How long `close()` waits for probes still running; slower CLIs are left to finish unheard. */
 export const PROVIDER_CLOSE_GRACE_MS = 1_000;
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
@@ -70,16 +72,24 @@ export class ProviderRegistry implements ProviderRegistryPort {
     this.logger = deps.logger ?? getLogger("providers.registry");
 
     const stored = this.store.getValue(PROVIDER_PROFILES_KEY, PROFILES_SCHEMA);
-    const initial = stored ?? defaultProviderProfiles();
-    if (stored === null) {
+    const statuses = this.readStoredStatuses();
+    const isUpToDate = this.store.getValue(HERMES_ASKS_FIRST_KEY, z.literal(true)) === true;
+    const initial =
+      stored === null
+        ? defaultProviderProfiles()
+        : isUpToDate
+          ? stored
+          : withoutUnfoundHermes(stored, statuses);
+    if (stored === null || !isUpToDate) {
       this.store.transaction((tx) => {
         tx.setValue(PROVIDER_PROFILES_KEY, initial);
+        tx.setValue(HERMES_ASKS_FIRST_KEY, true);
       });
     }
     for (const profile of initial) {
       this.profiles.set(profile.id, profile);
     }
-    for (const [profileId, status] of Object.entries(this.readStoredStatuses())) {
+    for (const [profileId, status] of Object.entries(statuses)) {
       if (this.profiles.has(profileId)) this.statuses.set(profileId, status);
     }
   }

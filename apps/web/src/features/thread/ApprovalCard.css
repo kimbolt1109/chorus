@@ -83,6 +83,35 @@
   font: var(--text-small);
 }
 
+.dock__facts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  color: var(--ink);
+  font: var(--text-small);
+  overflow-wrap: anywhere;
+}
+
+.dock__facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+}
+
+.dock__facts dt {
+  color: var(--ink-3);
+}
+
+.dock__facts dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.dock__facts code {
+  font: var(--text-code);
+  white-space: pre-wrap;
+}
+
 .dock__risks > li {
   display: flex;
   align-items: center;
@@ -94,11 +123,47 @@
   color: var(--red);
 }
 
+.dock__diff {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.dock__whole {
+  justify-self: start;
+}
+
 .dock__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+/* A long card scrolls under its answers, so that they are always in reach. */
+@media (min-height: 481px) {
+  .dock > .dock__actions {
+    position: sticky;
+    bottom: 0;
+    margin-bottom: -10px;
+    padding-bottom: 10px;
+    background: var(--surface);
+  }
+
+  .dock > .dock__actions::before {
+    content: "";
+    position: absolute;
+    inset: -12px 0 100%;
+    background: linear-gradient(transparent, var(--surface));
+    pointer-events: none;
+  }
+}
+
+/* What a lasting approval covers is in its label, so a label may take more than one line. */
+.dock__actions .btn {
+  max-width: 100%;
+  padding-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .dock__form {

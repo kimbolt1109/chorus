@@ -1,5 +1,10 @@
 # Checks that need the owner's account or device
 
+- **Playbook with a real model (your account).** The learning turn, the trials and both screens are
+  tested with scripted agents and a live server, but no real model has written a lesson yet. In a
+  project with a check command, start a team run that is likely to need a fix. When it reaches the
+  final approval, open **Playbook**: **Learned from** must show the run with a note and its tokens. If
+  the suggestions are poor, the instructions are in `packages/core/src/playbook/reflectPrompt.ts`.
 - **Quit Uriel from the tray and run the 0.2.10 installer smoke (your install).** Uriel 0.2.10 was
   built and published on 2026-12-14 without `pnpm run smoke:installer`: it refuses to run while a
   real Uriel install is open, and Uriel was running (`%LOCALAPPDATA%\Uriel\Uriel.exe`, pid 11816),
@@ -23,11 +28,6 @@
   and `.claude/worktrees/` from earlier builds. To remove one whose work is merged: check
   `git -C <path> status --porcelain` prints nothing, then `git worktree remove <path>` (its
   branch is kept). The ones under your Orca workspaces are yours and in use.
-- **Quit Uriel from the tray and run the shell smoke (your install).** The check "a thread
-  streams after the window comes back from the tray" is written in
-  `apps/shell/tests/smoke/shell.mjs` (Task 5 of the 0.2.7 plan) but was not run on 2026-12-11
-  because Uriel was running and must never be stopped by an agent. Quit Uriel from the tray,
-  run `pnpm --filter @chorus/shell run test:smoke`, expect every check ok.
 - **Team live check (two real providers).** Still blocked on 2026-12-09: Uriel's usage panel
   showed Codex at 100% of its weekly window, and Antigravity reports no Plan mode (Uriel does not
   claim a read-only guarantee agy does not provide). OpenCode now offers a read-only `plan` mode
@@ -71,6 +71,9 @@
   terminal and confirm it talks to the new endpoint. The first edit left a copy of the tool's settings
   file next to it, named `<file>.switchboard.bak`; restore it, or pick the tool's default in
   Settings, to undo. Also confirm the token never shows in full except after **Reveal** on this PC.
+
+Resolved on 2026-12-30: the shell smoke ran against the 0.2.12 build with Uriel closed. All 22 checks
+passed, with "a thread streams after the window comes back from the tray" among them.
 
 Resolved on 2026-12-09: the OpenCode live turn. `smoke:provider opencode
 opencode-go/muse-ember-1.1-free --without-quota-report` completed a real turn through the built

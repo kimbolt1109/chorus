@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { orderRemovals, planRestore } from "./restorePlan.js";
+import { filesListed, orderRemovals, planRestore } from "./restorePlan.js";
 
 const SHA = "1111111111111111111111111111111111111111";
 const ZERO = "0000000000000000000000000000000000000000";
@@ -18,6 +18,7 @@ describe("planRestore", () => {
     );
     expect(plan).toEqual({
       write: ["deleted since.txt", "edited since.sh"],
+      lacking: ["deleted since.txt"],
       delete: ["created since.txt"],
       retype: [],
       ignoreRulesDiffer: false,
@@ -54,6 +55,7 @@ describe("planRestore", () => {
   it("returns an empty plan for no changes", () => {
     expect(planRestore("")).toEqual({
       write: [],
+      lacking: [],
       delete: [],
       retype: [],
       ignoreRulesDiffer: false,
@@ -100,5 +102,14 @@ describe("orderRemovals", () => {
   it("leaves unrelated removals for after the writes", () => {
     const result = orderRemovals(["a/b.txt", "c.txt"], ["a/other.txt", "d/e.txt"]);
     expect(result).toEqual({ beforeWrite: [], afterWrite: ["a/b.txt", "c.txt"] });
+  });
+});
+
+describe("filesListed", () => {
+  it("reads the files of an index or a tree, and leaves other repositories out", () => {
+    const index = "100644 abc 0\tsrc/a b.ts\x00160000 def 0\ttools/nested\x00";
+    expect(filesListed(index)).toEqual(["src/a b.ts"]);
+    expect(filesListed("100755 blob abc\trun.sh\x00")).toEqual(["run.sh"]);
+    expect(filesListed("")).toEqual([]);
   });
 });

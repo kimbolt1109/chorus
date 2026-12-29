@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
+import type { WorkflowStep } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AdapterFactory } from "@/domain/providers/providerPorts.js";
@@ -229,6 +230,62 @@ describe("the desktop shell link through createChorusApp", () => {
       body: "Say hello",
       route: `/t/${threadId}`,
     });
+  });
+
+  it("tells the shell about a workflow that needs an answer and one whose command fails", async () => {
+    const rig = await startRig();
+    const workflow = async (name: string, step: WorkflowStep): Promise<void> => {
+      const saved = await rig.rpc.call("workflows.save", {
+        workflow: {
+          name,
+          description: "",
+          projectId: rig.projectId,
+          enabled: true,
+          steps: [step],
+          triggers: [{ kind: "manual" }],
+          concurrencyCap: 1,
+          tags: [],
+        },
+      });
+      await rig.rpc.call("workflows.start", { workflowId: saved.id });
+    };
+
+    await workflow("Release", {
+      id: "ship",
+      title: "Ship it?",
+      kind: "approval",
+      prompt: "Ship the build?",
+      questionKind: "approval",
+      choices: ["Approve", "Reject"],
+      requireReason: false,
+    });
+    await vi.waitFor(() => expect(rig.notifies()).toHaveLength(1), WAIT);
+    await workflow("Nightly", {
+      id: "check",
+      title: "Run the checks",
+      kind: "command",
+      command: "exit 1",
+      timeoutMs: 20_000,
+      retryDelaysMinutes: [],
+    });
+    await vi.waitFor(() => expect(rig.notifies()).toHaveLength(2), WAIT);
+
+    expect(rig.notifies()).toEqual([
+      {
+        type: "chorus.notify",
+        id: expect.stringMatching(/^workflow-question:/),
+        title: "Uriel — Approval needed",
+        body: "Release: Ship it?",
+        route: "/workflows",
+      },
+      {
+        type: "chorus.notify",
+        id: expect.stringMatching(/^workflow-failed:/),
+        title: "Uriel — Workflow failed",
+        body: "Nightly: Run the checks",
+        route: "/workflows/workflows",
+      },
+    ]);
   });
 
   it("stays quiet while the window has focus, then speaks for the next event once it has not", async () => {

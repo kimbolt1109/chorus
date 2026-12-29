@@ -3,11 +3,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   addComposerReference,
-  clearComposerReferences,
   formatReference,
   formatReferencesForMessage,
   referenceLabel,
   removeComposerReference,
+  removeSentReferences,
   useComposerReferences,
   type ComposerReference,
 } from "./composerDraftBus";
@@ -52,9 +52,20 @@ describe("composerDraftBus", () => {
     expect(b.result.current).toHaveLength(1);
     expect(b.result.current[0]?.kind).toBe("preview_annotation");
 
-    act(() => clearComposerReferences("thread-a"));
-    act(() => clearComposerReferences("thread-b"));
+    act(() => removeSentReferences("thread-a", a.result.current));
+    act(() => removeSentReferences("thread-b", b.result.current));
     expect(a.result.current).toHaveLength(0);
+  });
+
+  it("keeps a chip that was added after the message went out", () => {
+    const thread = renderHook(() => useComposerReferences("thread-sent"));
+    act(() => addComposerReference("thread-sent", DIFF_REFERENCE));
+    const sent = thread.result.current;
+    act(() => addComposerReference("thread-sent", FILE_REFERENCE));
+
+    act(() => removeSentReferences("thread-sent", sent));
+    expect(thread.result.current.map(({ kind }) => kind)).toEqual(["file_comment"]);
+    act(() => removeSentReferences("thread-sent", thread.result.current));
   });
 
   it("removes one chip and ignores an unknown id", () => {
@@ -70,7 +81,7 @@ describe("composerDraftBus", () => {
     act(() => removeComposerReference("thread-remove", first.id));
     expect(thread.result.current).toHaveLength(1);
     expect(thread.result.current[0]?.kind).toBe("file_comment");
-    act(() => clearComposerReferences("thread-remove"));
+    act(() => removeSentReferences("thread-remove", thread.result.current));
   });
 
   it("labels a reference by its anchored location, never by the note", () => {

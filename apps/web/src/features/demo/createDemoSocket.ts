@@ -9,6 +9,7 @@ import { createDemoData } from "./demoData";
 import { demoFoldersCall } from "./demoFolders";
 import { demoLayersCall } from "./demoLayers";
 import { demoModelPreferences, withDemoOpenCode } from "./demoModels";
+import { demoPlaybookCall } from "./demoPlaybook";
 import { demoThreadSnapshot } from "./demoThread";
 import { demoTimersCall } from "./demoTimers";
 import { demoTodayCall } from "./demoToday";
@@ -289,6 +290,7 @@ function demoCall(method: string, params: unknown, state: DemoState): unknown | 
         demoBackendCall(method, args) ??
         demoTimersCall(method, args, state.shell) ??
         demoLayersCall(method, state.shell, state.getPreferences()) ??
+        demoPlaybookCall(method, args, state.shell, state.getPreferences()) ??
         demoFoldersCall(method, args, state.shell) ??
         demoTodayCall(method, args, state)
       );

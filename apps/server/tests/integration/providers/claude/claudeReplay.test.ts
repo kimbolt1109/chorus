@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 
 import { items, replay, verifyEvents } from "./replaySession.js";
@@ -39,6 +41,18 @@ describe("Claude turns", () => {
       { id: "tool_command", status: "running", command: "node --version" },
       { id: "tool_command", status: "completed", exitCode: 0, outputPreview: "v24.17.0\n" },
     ]);
+  });
+
+  it("titles a file read with its path inside the session's folder", async () => {
+    const scenario = replay("read-file");
+    const session = await scenario.open();
+    await scenario.send(session);
+    const events = await verifyEvents(session, 1);
+    const reads = items(events).filter((item) => item.type === "tool_call");
+    expect(reads.at(-1)).toMatchObject({
+      status: "completed",
+      title: `${join("docs", "notes.md")} lines 1-20`,
+    });
   });
 
   it("reads the exit code from a failed Bash tool result with no numeric exit metadata", async () => {
@@ -138,6 +152,8 @@ describe("Claude turns", () => {
       { type: "background.updated", pendingCount: 1 },
       { type: "background.updated", pendingCount: 0 },
     ]);
+    const started = events.filter((event) => event.type === "turn.started");
+    expect(started.map((event) => event.unprompted ?? false)).toEqual([false, true]);
     const agent = items(events).find(
       (item) => item.type === "subagent" && item.status === "completed" && item.summary === "pong",
     );

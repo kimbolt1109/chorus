@@ -1,5 +1,13 @@
-import type { AutomationSnapshot, ScheduleDelivery, ScheduledTask } from "@chorus/core";
+import {
+  PERMISSION_MODE_ORDER,
+  type AutomationSnapshot,
+  type ScheduleDelivery,
+  type ScheduledTask,
+} from "@chorus/core";
 
+import { chooseDefaultProvider } from "@/app/launch.js";
+
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { projectName, shortModel, timeAgo, timeUntil } from "./format.js";
 import type { AutomationStore } from "./automationStore.js";
@@ -16,6 +24,12 @@ function specLabel(task: ScheduledTask): string {
   return "webhook";
 }
 
+function scheduleFor(when: string) {
+  return when.startsWith("every ")
+    ? { kind: "interval" as const, everyMinutes: Number(when.replace(/\D/g, "")) || 60 }
+    : { kind: "daily" as const, time: when.replace("daily ", "") };
+}
+
 function detail(
   task: ScheduledTask,
   deliveries: readonly ScheduleDelivery[],
@@ -24,7 +38,7 @@ function detail(
   return [
     task.name,
     `Enabled ${task.enabled ? "yes" : "no"} · ${specLabel(task)} · ${task.destination}`,
-    `Project ${projectName(projects, task.projectId)} · ${shortModel(task.modelRef)} · mode ${task.mode}`,
+    `Project ${projectName(projects, task.projectId)} · ${shortModel(task.modelRef)} · mode ${task.mode}${task.light === true ? " · light threads" : ""}`,
     `Last run ${timeAgo(task.lastRunAt, Date.now())} · next ${timeUntil(task.nextRunAt, Date.now())}`,
     "",
     "Prompt:",
@@ -43,14 +57,20 @@ function detail(
 }
 
 export function createSchedulesScreen(host: ScreenHost, store: AutomationStore): Screen {
+  const dialogs = createDialogs(host, "schedules");
+
   const spec: ListScreenSpec<ScheduleData> = {
     id: "schedules",
     title: "Scheduled tasks",
-    help: "j/k select · r run now · t toggle · x delete · n new · r refresh",
+    help: "j/k select · r run now · t toggle · x delete · n new",
 
     async load() {
       store.ensure();
-      return { snapshot: store.snapshot() };
+      return {
+        get snapshot() {
+          return store.snapshot();
+        },
+      };
     },
 
     sections(_host, data) {
@@ -108,33 +128,46 @@ export function createSchedulesScreen(host: ScreenHost, store: AutomationStore):
         key: "x",
         label: "Delete",
         async run(screenHost, data, taskId) {
-          if (taskId === null || data.snapshot === null) return;
-          await screenHost.client.request("schedules.delete", { taskId });
-          screenHost.toast("success", "Deleted.");
+          const task = data.snapshot?.schedules.find((candidate) => candidate.id === taskId);
+          if (task === undefined) return;
+          dialogs.confirm({
+            title: "Delete this scheduled task?",
+            body: `${task.name}\n\nIts delivery log is removed too. New runs stop immediately.`,
+            label: "Delete",
+            command: "delete",
+            run: async () => {
+              await screenHost.client.request("schedules.delete", { taskId: task.id });
+              screenHost.toast("success", "Deleted.");
+            },
+          });
         },
       },
       {
         key: "n",
         label: "New schedule",
         async run(screenHost) {
-          const projectId = screenHost.state().shell.projects[0]?.id ?? "";
-          if (projectId === "") {
+          const { shell, preferredProfileId } = screenHost.state();
+          const [project] = shell.projects;
+          if (project === undefined) {
             screenHost.toast("danger", "Add a project first.");
             return;
           }
-          const model = screenHost
-            .state()
-            .shell.providers.flatMap((entry) =>
-              (entry.status?.models ?? []).map((info) => ({ entry, info })),
-            )
-            .find(({ entry }) => entry.profile.enabled);
-          if (model === undefined) {
+          const entry = chooseDefaultProvider(shell.providers, preferredProfileId, null);
+          const model = entry?.status?.models[0]?.id;
+          if (entry === undefined || model === undefined) {
             screenHost.toast("danger", "No provider reports a model yet.");
             return;
           }
-          screenHost.form(
-            "New scheduled task",
-            [
+          const profileId = entry.profile.id;
+          const modes = entry.capabilities.permissionModes;
+          const mode = modes.includes("ask")
+            ? "ask"
+            : (PERMISSION_MODE_ORDER.find((candidate) => modes.includes(candidate)) ?? "ask");
+          dialogs.ask({
+            title: "New scheduled task",
+            command: `create:${project.id}:${profileId}:${model}`,
+            about: "new",
+            fields: [
               { key: "name", label: "Name", kind: "text", hint: "what this schedule is for" },
               { key: "prompt", label: "Prompt", kind: "text", hint: "sent to a new thread" },
               {
@@ -145,8 +178,25 @@ export function createSchedulesScreen(host: ScreenHost, store: AutomationStore):
                 value: "daily 09:00",
               },
             ],
-            `create:${projectId}:${model.entry.profile.id}:${model.info.id}`,
-          );
+            refusal: "Not created",
+            later: "Schedule not created, press n to try again",
+            async send({ values }) {
+              await screenHost.client.request("schedules.save", {
+                task: {
+                  name: values.name?.trim() || "Scheduled task",
+                  projectId: project.id,
+                  prompt:
+                    values.prompt?.trim() || "Check the project and report anything that needs me.",
+                  modelRef: { profileId, model },
+                  mode,
+                  schedule: scheduleFor(values.when ?? "daily 09:00"),
+                  destination: "new_thread",
+                  enabled: true,
+                },
+              });
+              screenHost.toast("success", "Schedule created.");
+            },
+          });
         },
       },
     ],
@@ -159,34 +209,8 @@ export function createSchedulesScreen(host: ScreenHost, store: AutomationStore):
       store.ensure();
       await screen.enter();
     },
-    async submit(command, _value, values) {
-      if (!command.startsWith("create:")) return;
-      const [, projectId, profileId, modelId] = command.split(":");
-      if (projectId === undefined || profileId === undefined || modelId === undefined) return;
-      const when = values?.when ?? "daily 09:00";
-      const schedule = when.startsWith("every ")
-        ? { kind: "interval" as const, everyMinutes: Number(when.replace(/\D/g, "")) || 60 }
-        : { kind: "daily" as const, time: when.replace("daily ", "") };
-      await host.client.request("schedules.save", {
-        task: {
-          name: values?.name?.trim() || "Scheduled task",
-          projectId,
-          prompt: values?.prompt?.trim() || "Check the project and report anything that needs me.",
-          modelRef: { model: modelId },
-          mode: "ask",
-          schedule,
-          destination: "new_thread",
-          enabled: true,
-        },
-      });
-      host.toast("success", "Schedule created.");
-    },
-    async key(command, key) {
-      const handled = await screen.key(command, key);
-      return handled;
-    },
-    leave() {
-      screen.leave();
+    async submit(command, value, values) {
+      await dialogs.submit(command, value, values);
     },
   };
 }

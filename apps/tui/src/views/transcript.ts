@@ -1,4 +1,11 @@
-import type { Run, ThreadItem, ThreadSnapshot, TurnItem } from "@chorus/core";
+import {
+  newestText,
+  type Failure,
+  type Run,
+  type ThreadItem,
+  type ThreadSnapshot,
+  type TurnItem,
+} from "@chorus/core";
 
 import { cleanText, truncateText, visibleWidth, wrapText } from "@/ui/ansi.js";
 import { cutToRows } from "@/ui/frame.js";
@@ -6,13 +13,14 @@ import { shimmerText } from "@/ui/gradient.js";
 import { renderMarkdown } from "@/ui/markdown.js";
 import { band, fadingRule, splitRow } from "@/ui/rows.js";
 import { spinnerGlyph, type Theme } from "@/ui/theme.js";
+import { itemsByRun, withOwnMessage } from "./ownMessage.js";
 import { groupHeading, groupWork, isLive, type WorkGroup } from "./workGroups.js";
 
 export interface TranscriptOptions {
   /** Cells available to a card, excluding the two-cell gutter this module adds. */
   readonly width: number;
   readonly theme: Theme;
-  /** Live output of a running command, keyed by the item id. */
+  /** What running commands, thoughts and replies have streamed, keyed by the item id. */
   readonly liveOutput?: Readonly<Record<string, string>>;
   /** Item ids the owner collapsed with `Tab`/`z`. */
   readonly collapsed?: ReadonlySet<string>;
@@ -387,14 +395,17 @@ function errorLines(
   const meta = [failure.retryable ? "retryable" : "not retryable", failure.code]
     .filter((part) => part !== undefined && part !== "")
     .join(" · ");
-  const lines = [head + (meta === "" ? "" : " " + styler.dim(meta))];
-  lines.push(
-    ...wrapText(cleanText(failure.message), Math.max(8, options.width - 4)).map(
-      (line) => GUTTER + styler.fgHex(palette.danger, line),
-    ),
+  return [head + (meta === "" ? "" : " " + styler.dim(meta)), ...failureLines(failure, options)];
+}
+
+/** What went wrong, and when the limit resets if that is known. */
+function failureLines(failure: Failure, options: TranscriptOptions): string[] {
+  const { styler, palette } = options.theme;
+  const lines = wrapText(cleanText(failure.message), Math.max(8, options.width - 4)).map(
+    (line) => GUTTER + styler.fgHex(palette.danger, line),
   );
   if (failure.resetsAt !== undefined) {
-    lines.push(GUTTER + styler.dim(`resets ${failure.resetsAt}`));
+    lines.push(GUTTER + styler.dim(`resets ${new Date(failure.resetsAt).toLocaleString()}`));
   }
   return lines;
 }
@@ -414,6 +425,14 @@ function planLines(
   return lines;
 }
 
+/** The saved text, or the fuller live one while the thought or reply is still being written. */
+function writtenText(
+  item: Extract<TurnItem, { type: "reasoning" | "assistant_message" }>,
+  options: TranscriptOptions,
+): string {
+  return item.streaming ? newestText(item.text, options.liveOutput?.[item.id]) : item.text;
+}
+
 function reasoningLines(
   item: Extract<TurnItem, { type: "reasoning" }>,
   options: TranscriptOptions,
@@ -424,7 +443,7 @@ function reasoningLines(
   const head = streaming
     ? `${styler.fgHex(palette.plan, spinnerGlyph(options.theme, options.frame ?? 0))} ${shimmerText(styler, "Thinking", options.frame ?? 0, palette.plan, "#ffffff")}`
     : `${styler.fgHex(palette.plan, "◇")} ${styler.dim("Thought")}`;
-  const all = cleanText(item.text)
+  const all = cleanText(writtenText(item, options))
     .split("\n")
     .filter((line) => line.trim() !== "");
   const limit = collapsed ? THOUGHT_LINES : all.length;
@@ -466,7 +485,10 @@ function canFold(item: TurnItem, options: TranscriptOptions): boolean {
         return isCut(lines, DIFF_LINES, options.width - 5);
       });
     case "reasoning":
-      return split(item.text).filter((line) => line.trim() !== "").length > THOUGHT_LINES;
+      return (
+        split(writtenText(item, options)).filter((line) => line.trim() !== "").length >
+        THOUGHT_LINES
+      );
     default:
       return false;
   }
@@ -492,7 +514,8 @@ export function renderTurnItem(item: TurnItem, options: TranscriptOptions): stri
     }
     case "assistant_message": {
       const lines: string[] = [];
-      if (item.text.trim() !== "") lines.push(...markdown(item.text, width, options));
+      const text = writtenText(item, options);
+      if (text.trim() !== "") lines.push(...markdown(text, width, options));
       if (item.streaming) lines.push(styler.fgHex(palette.flameHigh, "▊"));
       if (item.status === "failed") lines.push(GUTTER + styler.fgHex(palette.danger, "(failed)"));
       return lines.length > 0 ? lines : [""];
@@ -674,12 +697,7 @@ export function layoutTranscript(
   snapshot: ThreadSnapshot,
   options: TranscriptOptions,
 ): TranscriptLayout {
-  const byRun = new Map<string, ThreadItem[]>();
-  for (const entry of snapshot.items) {
-    const list = byRun.get(entry.runId);
-    if (list === undefined) byRun.set(entry.runId, [entry]);
-    else list.push(entry);
-  }
+  const byRun = itemsByRun(snapshot.items);
   const { styler } = options.theme;
   const lines: string[] = [];
   const itemRows = new Map<string, number>();
@@ -739,10 +757,15 @@ export function layoutTranscript(
     lines.push("");
   }
   for (const run of runs) {
-    const items = byRun.get(run.id) ?? [];
+    const items = withOwnMessage(run, byRun.get(run.id) ?? []);
     if (items.length === 0 && run.status === "queued") continue;
     drawItems(items);
-    lines.push("", renderRunSummary(run, options), "", "");
+    const { failure } = run;
+    const isShown = items.some(
+      ({ item }) => item.type === "error" && item.failure.message === failure?.message,
+    );
+    const reason = failure && !isShown ? failureLines(failure, options) : [];
+    lines.push("", renderRunSummary(run, options), ...reason, "", "");
   }
   while (lines[lines.length - 1] === "") lines.pop();
   return { lines, itemRows, groupOf, folds };

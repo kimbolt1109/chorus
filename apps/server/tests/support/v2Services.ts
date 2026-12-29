@@ -6,6 +6,7 @@ import {
   emptyUsageAmounts,
   type BackendCliOverview,
   type BackendView,
+  type ProjectFactProposal,
   type Timer,
   type UsageSummary,
   type UsageSummaryRange,
@@ -14,8 +15,10 @@ import { vi } from "vitest";
 
 import type { RpcRouterDeps } from "@/api/rpcRouter.js";
 import type { BackendServicePort } from "@/domain/backends/backendServicePort.js";
+import { summarizeCouncil } from "@/domain/council/councilSummary.js";
 
 import { aCouncil } from "./councils.js";
+import { aLesson, aPlaybookSnapshot, aReflection } from "./playbook.js";
 
 export function aUsageSummary(range: UsageSummaryRange = "7d"): UsageSummary {
   return UsageSummarySchema.parse({
@@ -98,10 +101,21 @@ export function aBackendServiceStub(): BackendServicePort {
   };
 }
 
-/** Fakes for the router's usage summary, backends, timers and councils services. */
+function aFactProposal(): ProjectFactProposal {
+  return {
+    file: "CLAUDE.md",
+    fileExists: true,
+    lines: [{ kind: "added", text: "- The dev port is 4173. (2026-12-27)" }],
+    firstLine: 3,
+    note: null,
+    revision: "revision-1",
+  };
+}
+
+/** Fakes for the router's newer services, such as usage summary, timers, councils and playbook. */
 export function aV2RpcStubs(): Pick<
   RpcRouterDeps,
-  "usageSummary" | "backends" | "timers" | "councils"
+  "usageSummary" | "backends" | "timers" | "councils" | "playbook" | "projectFacts"
 > {
   return {
     usageSummary: {
@@ -121,10 +135,24 @@ export function aV2RpcStubs(): Pick<
     },
     councils: {
       start: vi.fn(() => aCouncil()),
-      list: vi.fn(() => [aCouncil()]),
+      list: vi.fn(() => ({
+        councils: [summarizeCouncil(aCouncil())],
+        nextCursor: "council-1",
+      })),
       get: vi.fn((id: string) => (id === "council-1" ? aCouncil() : null)),
-      followUp: vi.fn(async () => aCouncil()),
+      startFollowUp: vi.fn(() => aCouncil()),
       cancel: vi.fn(async () => aCouncil({ status: "cancelled" })),
+    },
+    playbook: {
+      snapshot: vi.fn(() => aPlaybookSnapshot()),
+      save: vi.fn(() => aLesson({ status: "in_use", origin: "user" })),
+      decide: vi.fn(() => ({ ok: true as const })),
+      reflect: vi.fn(() => aReflection({ status: "running" })),
+    },
+    projectFacts: {
+      list: vi.fn(async () => ({ facts: [] })),
+      propose: vi.fn(async () => aFactProposal()),
+      apply: vi.fn(async () => ({ status: "written" as const, file: "CLAUDE.md" })),
     },
   };
 }

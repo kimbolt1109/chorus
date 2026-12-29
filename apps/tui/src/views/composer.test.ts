@@ -65,6 +65,11 @@ describe("boxed composer", () => {
     expect(bottom.endsWith("╝")).toBe(true);
   });
 
+  it("says in the bottom edge that the thread is light", () => {
+    const rows = plain(renderComposer(options({ light: true })).lines);
+    expect(rows.at(-1)).toContain("ask · light · claude-opus-5 · Claude Code");
+  });
+
   it("puts the context usage on the right of the bottom edge", () => {
     const rows = plain(
       renderComposer(

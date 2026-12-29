@@ -1,5 +1,11 @@
-import type { AutomationSnapshot, WorkflowDefinition, WorkflowRun } from "@chorus/core";
+import type {
+  AutomationSnapshot,
+  HumanQuestion,
+  WorkflowDefinition,
+  WorkflowRun,
+} from "@chorus/core";
 
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { timeAgo, timeUntil } from "./format.js";
 import type { AutomationStore } from "./automationStore.js";
@@ -47,12 +53,39 @@ function runDetail(run: WorkflowRun): string[] {
         `${index + 1}. ${state.status.padEnd(14)} ${run.steps?.[index]?.title ?? state.stepId}`,
     ),
     "",
-    "Enter opens a step's thread · R resume · x cancel",
+    "Enter opens a step's thread · u resume · x cancel",
   ].filter((line) => line !== "");
 }
 
 export function createWorkflowsScreen(host: ScreenHost, store: AutomationStore): Screen {
-  let selectedId: string | null = null;
+  const dialogs = createDialogs(host, "workflows");
+
+  function askForAnswer(question: HumanQuestion): void {
+    dialogs.ask({
+      title: "Answer",
+      command: "answer",
+      about: question.id,
+      label: "Your answer",
+      ...(question.requireReason
+        ? {
+            fields: [
+              { key: "answer", label: "Answer", kind: "text" },
+              { key: "reason", label: "Reason", kind: "text", hint: "this question needs one" },
+            ],
+          }
+        : {}),
+      refusal: "Not answered",
+      later: "Answer not sent, press Enter on that question to try again",
+      async send({ text, values }) {
+        await host.client.request("humanQueue.answer", {
+          questionId: question.id,
+          answer: values.answer ?? text,
+          ...(values.reason === undefined ? {} : { reason: values.reason }),
+        });
+        host.toast("success", "Answer sent.");
+      },
+    });
+  }
 
   const spec: ListScreenSpec<WorkflowData> = {
     id: "workflows",
@@ -61,7 +94,11 @@ export function createWorkflowsScreen(host: ScreenHost, store: AutomationStore):
 
     async load() {
       store.ensure();
-      return { snapshot: store.snapshot() };
+      return {
+        get snapshot() {
+          return store.snapshot();
+        },
+      };
     },
 
     sections(_host, data) {
@@ -111,7 +148,6 @@ export function createWorkflowsScreen(host: ScreenHost, store: AutomationStore):
     },
 
     detail(_host, data, rowId) {
-      selectedId = rowId;
       const snapshot = data.snapshot;
       if (snapshot === null) return ["Loading the automation state…"];
       if (rowId === null) return ["Select a workflow, a run, or a question."];
@@ -142,8 +178,9 @@ export function createWorkflowsScreen(host: ScreenHost, store: AutomationStore):
         async run(screenHost, data, rowId) {
           const snapshot = data.snapshot;
           if (snapshot === null || rowId === null) return;
-          if (rowId.startsWith("q:")) {
-            screenHost.prompt("Answer", "Your answer", "answer");
+          const question = snapshot.questions.find(({ id }) => rowId === `q:${id}`);
+          if (question !== undefined) {
+            askForAnswer(question);
             return;
           }
           if (rowId.startsWith("run:")) {
@@ -194,13 +231,22 @@ export function createWorkflowsScreen(host: ScreenHost, store: AutomationStore):
       {
         key: "d",
         label: "Delete the workflow",
-        async run(screenHost, _data, rowId) {
-          if (rowId?.startsWith("wf:") !== true) {
+        async run(screenHost, data, rowId) {
+          const workflow = data.snapshot?.workflows.find(({ id }) => rowId === `wf:${id}`);
+          if (workflow === undefined) {
             screenHost.toast("info", "Select a workflow first.");
             return;
           }
-          await screenHost.client.request("workflows.delete", { workflowId: rowId.slice(3) });
-          screenHost.toast("success", "Workflow deleted.");
+          dialogs.confirm({
+            title: "Delete this workflow?",
+            body: `${workflow.name}\n\nIts runs and questions are removed too. This cannot be undone.`,
+            label: "Delete",
+            command: "delete",
+            run: async () => {
+              await screenHost.client.request("workflows.delete", { workflowId: workflow.id });
+              screenHost.toast("success", "Workflow deleted.");
+            },
+          });
         },
       },
       {
@@ -220,12 +266,21 @@ export function createWorkflowsScreen(host: ScreenHost, store: AutomationStore):
         key: "x",
         label: "Cancel the run",
         async run(screenHost, data, rowId) {
-          if (rowId?.startsWith("run:") !== true) {
+          const run = data.snapshot?.runs.find(({ id }) => rowId === `run:${id}`);
+          if (run === undefined) {
             screenHost.toast("info", "Select a run first.");
             return;
           }
-          await screenHost.client.request("workflows.cancel", { runId: rowId.slice(4) });
-          screenHost.toast("success", "Run cancelled.");
+          dialogs.confirm({
+            title: "Cancel this workflow run?",
+            body: `${run.workflowName}, started ${timeAgo(run.createdAt, Date.now())}\n\nThe step under way is stopped, and the steps after it do not run.`,
+            label: "Cancel the run",
+            command: "cancel",
+            run: async () => {
+              await screenHost.client.request("workflows.cancel", { runId: run.id });
+              screenHost.toast("success", "Run cancelled.");
+            },
+          });
         },
       },
     ],
@@ -238,21 +293,8 @@ export function createWorkflowsScreen(host: ScreenHost, store: AutomationStore):
       store.ensure();
       await screen.enter();
     },
-    async submit(command, value) {
-      if (command !== "answer") return;
-      const snapshot = store.snapshot();
-      const question = snapshot?.questions.find(
-        (candidate) => candidate.id === selectedId?.slice(2),
-      );
-      if (question === undefined) {
-        host.toast("info", "Select an open question first.");
-        return;
-      }
-      await host.client.request("humanQueue.answer", {
-        questionId: question.id,
-        answer: value,
-      });
-      host.toast("success", "Answer sent.");
+    async submit(command, value, values) {
+      await dialogs.submit(command, value, values);
     },
   };
 }

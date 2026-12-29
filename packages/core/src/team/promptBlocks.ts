@@ -24,9 +24,19 @@ export function renderBlockFormat(tag: TeamBlockTag, example: unknown): string {
   return `${BLOCK_FENCE}${tag}\n${JSON.stringify(example, null, 2)}\n${BLOCK_FENCE}`;
 }
 
+const FORMAT_LEAD = `Finish your reply with exactly one ${BLOCK_FENCE}`;
+
 /** Sentence that introduces a format example, shared so every prompt says it the same way. */
 export function introduceBlockFormat(tag: TeamBlockTag): string {
-  return `Finish your reply with exactly one ${BLOCK_FENCE}${tag} block in this format. The values are an example of the shape only; write your own.`;
+  return `${FORMAT_LEAD}${tag} block in this format. The values are an example of the shape only; write your own.`;
+}
+
+/** `prompt` with `section` ahead of its closing reply format, or at its end when it asks for none. */
+export function insertBeforeBlockFormat(prompt: string, section: string): string {
+  const at = prompt.lastIndexOf(`\n\n${FORMAT_LEAD}`);
+  return at === -1
+    ? `${prompt}\n\n${section}`
+    : `${prompt.slice(0, at)}\n\n${section}${prompt.slice(at)}`;
 }
 
 export const PLAN_EXAMPLE: TeamPlan = {

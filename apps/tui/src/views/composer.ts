@@ -29,6 +29,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: "/teams", description: "Team runs: plan, tasks, approvals" },
   { name: "/councils", description: "Councils and their decisions" },
   { name: "/layers", description: "GrokBot topology and scorecard" },
+  { name: "/playbook", description: "What Uriel learned from its team runs" },
   { name: "/workflows", description: "Workflows, runs and questions" },
   { name: "/schedules", description: "Scheduled tasks" },
   { name: "/timers", description: "Timers and send later" },
@@ -43,6 +44,12 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: "/revert", description: "Undo the last turn from its checkpoint" },
   { name: "/attach", description: "Attach a file: /attach <path>", argument: "<path>" },
   { name: "/rename", description: "Rename this thread: /rename <title>", argument: "<title>" },
+  { name: "/light", description: "Leave your own setup out, or bring it back" },
+  {
+    name: "/remember",
+    description: "Write one line into the project's CLAUDE.md or AGENTS.md",
+    argument: "<text>",
+  },
   { name: "/pin", description: "Pin or unpin this thread" },
   { name: "/settle", description: "Settle or reopen this thread" },
   { name: "/archive", description: "Archive this thread" },
@@ -55,7 +62,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
 ];
 
 /** Commands whose rest-of-line is an argument rather than a search. */
-const ARGUMENT_COMMANDS = new Set(["/attach", "/rename"]);
+const ARGUMENT_COMMANDS = new Set(["/attach", "/rename", "/remember"]);
 
 export interface SlashMatch {
   readonly command: SlashCommand;
@@ -136,6 +143,8 @@ export interface ComposerOptions {
   /** The reasoning effort, shown after the provider when the model has one. */
   readonly effort?: string | null;
   readonly mode: PermissionMode;
+  /** True when the thread's sessions leave out the owner's own setup. */
+  readonly light?: boolean;
   readonly branch: string | null;
   readonly tokens: TokenUsage | null;
   readonly busy: boolean;
@@ -297,6 +306,7 @@ export function renderComposer(options: ComposerOptions): ComposerRender {
   const contextText = context === "" ? "" : ` ${meter}${styler.dim(context)} `;
   const metaParts: string[] = [
     styler.bold(styler.fgHex(modeColor(palette, options.mode), modeLabel(options.mode))),
+    ...(options.light === true ? [styler.fgHex(palette.text, "light")] : []),
     styler.fgHex(palette.text, truncateText(options.model, 28)),
   ];
   if (options.provider !== undefined && options.provider !== "") {

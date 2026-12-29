@@ -1,3 +1,5 @@
+import { looksLikeTailscaleHost } from "@chorus/core";
+
 /** The pairing page with the code filled in, so scanning it pairs the phone in one step. */
 export function pairingLink(url: string, code: string): string {
   const link = new URL(url);
@@ -7,13 +9,23 @@ export function pairingLink(url: string, code: string): string {
 
 /** True for an address only this computer can open, never a phone. */
 export function isLoopbackUrl(url: string): boolean {
-  let host: string;
-  try {
-    host = new URL(url).hostname;
-  } catch {
-    return false;
-  }
+  const host = parseUrl(url)?.hostname;
+  if (host === undefined) return false;
   return host === "localhost" || host.startsWith("127.") || host === "[::1]" || host === "::1";
+}
+
+/** True for an address that is probably Tailscale's; some Wi-Fi networks use the same range. */
+export function looksLikeTailscaleUrl(url: string): boolean {
+  return looksLikeTailscaleHost(parseUrl(url)?.hostname ?? "");
+}
+
+/** True when only the network itself, such as Tailscale, can keep others from reading the link. */
+export function isUnencryptedLink(url: string): boolean {
+  return parseUrl(url)?.protocol === "http:" && !isLoopbackUrl(url);
+}
+
+function parseUrl(url: string): URL | null {
+  return URL.canParse(url) ? new URL(url) : null;
 }
 
 /** The address a phone should open: the first one that is not this computer's own. */

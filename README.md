@@ -30,8 +30,9 @@ code-signed, so if Windows SmartScreen warns about a browser download, choose **
 **Run anyway**.
 
 Uriel drives the agent CLIs you already use. Install Claude Code, Codex, Antigravity (`agy`),
-OpenCode, Qwen Code or Hermes and sign in through that CLI first. Replay (dev) is built in and
-needs no account.
+OpenCode, Qwen Code or Hermes and sign in through that CLI first. Hermes runs every command without
+asking, so it is off until you switch it on in Settings, and its threads need **Full access**.
+Replay (dev) is built in and needs no account.
 
 To uninstall, quit Uriel from its tray icon, then run:
 
@@ -42,7 +43,7 @@ To uninstall, quit Uriel from its tray icon, then run:
 ## Run from source
 
 Use Node.js 24 or newer, pnpm, and Git. Install a provider's CLI and sign in through that CLI
-before using it in Chorus. If the provider is missing in Settings, check its installation or set
+before using it in Uriel. If the provider is missing in Settings, check its installation or set
 its native executable path. Replay (dev) is built in and needs no account.
 
 ```powershell
@@ -73,22 +74,52 @@ watch mode. See [.env.example](.env.example) for configuration and the location 
 3. For a team run, use a Git project with at least one commit. In the **New team run** window,
    choose the lead, the builders and the reviewers, each with the model picker; the window starts
    with the team of your last run. Review the proposed plan, approve it, then choose whether to
-   merge, open a pull request, or keep the integration branch at the final gate.
+   merge, open a pull request, or keep the integration branch at the final gate. After a merge the
+   run's branches that your branch now contains are deleted; an attempt that was not merged keeps
+   its branch.
 4. A task that needs several steps can use the `pipeline` topology: two to six ordered stages run
    in one shared worktree, commit after each stage, and pass their outputs forward before the
    usual cross-provider review.
 
 The lead needs a tool with Plan mode. Each builder is light, standard or heavy, which decides how
-hard the tasks it gets may be. A review that the run requires must come from a different provider
+hard the tasks it gets may be. A builder whose tool does not have the project's permission mode gets
+no tasks, and the run says so. A review that the run requires must come from a different provider
 with read-only Plan mode; the window warns when no reviewer can check a builder's work, and such a
 task waits for you. The rarely used numbers (tasks at once, reviewers per task, review rounds, pass
 score, usage cutoff, approvals, check command) sit under **More options**. See
 [ADR 033](docs/adr/033-team-and-council-chosen-per-run-and-phone.md).
 
 **Settings → Data and maintenance** has a **Lean team agents** switch, on by default. Workers,
-reviewers and judges on Claude Code then start without your hooks, plugins and MCP servers,
-about 500 MB less each; the Conductor and your own threads keep them. Turn it off and team
-sessions start exactly as before. See [ADR 032](docs/adr/032-memory-usage-prices-and-what-was-left.md).
+reviewers, judges, council seats and the playbook's own turns on Claude Code and Codex then start
+without your hooks, plugins and MCP servers (on Claude Code also without your personal skills), up
+to 500 MB less each; the Conductor and your own full threads keep them. On Claude Code they still
+follow the permission rules and the backend in your settings, so a rule that asks can stop a worker
+until you answer. Claude Code can only turn off all hooks at once: if your settings have hooks, the
+project's hooks do not run in these sessions either. A hook that can stop a tool (`PreToolUse`) is
+different: with one in your settings, a plugin of yours or the project's settings, council seats,
+the playbook's turns and workers on Codex keep all hooks. Team agents on Claude Code leave yours
+out, and then no allow rule counts for them, yours or the project's, so they ask or go without.
+Reviewers and judges run no hooks and count no allow rules then, also with the switch off; on Codex,
+which cannot leave allow rules out, they keep your own hooks of that kind. Turn the switch off and
+all of them start with everything, as the seats of a council that a paired device without write
+access starts always do. Whatever the switch says, team agents and council members do not use the
+notes that Claude Code and Codex keep for themselves about a repository. See
+[ADR 032](docs/adr/032-memory-usage-prices-and-what-was-left.md).
+
+**Start MCP servers only when they are used**, in the same place and on by default, keeps your MCP
+servers from running in every Claude Code session. Claude Code sees all their tools, and Uriel starts
+a server at its first call. Below the switch you choose for each server: one per session, one for all
+sessions, or started with every session as before. A server appears there after a Claude Code session
+has started it once. See [ADR 041](docs/adr/041-mcp-servers-start-when-used.md).
+
+**Light threads** start without your own hooks, plugins, skills and MCP servers. Choose it in the
+**New thread** window, with the feather button or `/light` in a thread, or for a scheduled task;
+it counts from the next message, or once background work is done, and the conversation goes on. Your
+permission rules and backend still count. On Claude Code the project's own servers, skills and
+agents stay, and so do its hooks unless you have hooks of your own. On Codex the project's hooks and
+servers are left out too. If a hook can stop a tool (`PreToolUse`), all hooks stay, and so does all
+of the plugin that brings it. On Claude Code it saves little unless you have many skills or plugins,
+or let MCP servers start with every session. See [ADR 043](docs/adr/043-light-threads.md).
 
 Projects can configure a check command for team integration. Pull requests require GitHub CLI
 sign-in and a Git remote. Approvals that arise during a team task are available in the worker's
@@ -116,21 +147,24 @@ api-key, auth, cookie, password, or session.
 
 The **Needs you** tab holds approvals and questions from workflows; answer one to let the run
 continue. **Scheduled tasks** send a prompt to a new thread, an existing thread, or a fresh
-session, and keep a delivery log. A workflow or schedule that was in flight when Chorus stopped
+session, and keep a delivery log. A workflow or schedule that was in flight when Uriel stopped
 recovers when it starts again; a missed interval fires one catch-up delivery, not one per slot.
 Webhook tokens and their optional HMAC secrets are stored in the workflow or schedule. Leave a
-token empty and Chorus generates one; to rotate a token, save with a new value or an empty one.
+token empty and Uriel generates one; to rotate a token, save with a new value or an empty one.
 Removing a project is refused while one of its workflows has an active run; otherwise its
 workflows and scheduled tasks are deleted with it.
 
 ## Scratch threads and lifecycle
 
 Create a thread without a project from **New scratch thread**. It works in its own folder under
-Chorus's data directory and can **Turn into project** in place, keeping its thread id, transcript,
+Uriel's data directory and can **Turn into project** in place, keeping its thread id, transcript,
 and files. **Thread actions** also settles, snoozes, reopens, moves a thread to another project,
 and manages auto-settle. Settling closes the thread's terminals and idle provider session; a new
 message reopens it. A thread whose worktree directory disappeared shows a banner with **Recreate
-worktree** or **Switch to project checkout**. The sidebar groups threads into Working, Pinned,
+worktree** or **Switch to project checkout**. Deleting a thread also deletes its worktree, ignored
+files such as `.env` included, but keeps the branch. A worktree with uncommitted changes, or one that
+is a project of its own, stays, and the message names its folder. The
+sidebar groups threads into Working, Pinned,
 Scratch, projects, Snoozed, and Settled; drag a row to reorder it, and use Undo within five
 seconds for unpin, settle, snooze, or archive.
 
@@ -146,17 +180,21 @@ requests, shows checks, comments, commits, and changed files, and merges through
 it explains that pull requests are unavailable.
 
 **Preview** proxies a local development server whose address is `127.0.0.1`, `localhost`, or
-`[::1]` with an explicit port, never one of Chorus's own ports, with viewport presets and
+`[::1]` with an explicit port, never one of Uriel's own ports, with viewport presets and
 annotations. A redirect to another loopback spelling of the same server and port, such as
-`127.0.0.1` to `localhost`, is followed; any other redirect is refused. Chorus lists the loopback
+`127.0.0.1` to `localhost`, is followed; any other redirect is refused. Uriel lists the loopback
 servers it finds on Windows over IPv4 and IPv6. In a browser opened on `127.0.0.1`, the preview
 loads from a separate loopback port that serves only previews, through a single-use link that
 expires after 60 seconds. Any other browser, such as a paired device or a page opened on
-`localhost`, loads it through the main server in a stricter sandbox whose pages never get Chorus's
+`localhost`, loads it through the main server in a stricter sandbox whose pages never get Uriel's
 origin, and revoking a device ends its preview on the next request. Comments and annotations become
-removable chips on the thread composer and are sent with the next message. A paired device can edit
-files only while **Can edit files** is enabled for it. That setting covers file writes only: a
-paired device otherwise controls Chorus as the host does, so pair only devices you trust.
+removable chips on the thread composer and are sent with the next message. While **Can edit
+files** is off for a paired device, it can read, talk to agents in Plan or Ask mode, use councils
+and turn approvals down. It cannot write files, start anything that runs unattended, open or watch a
+terminal or a preview, change settings, or see webhook secrets, and the files it attaches may take
+200 MB in all. It can still read your projects, and an agent in Ask mode follows the allow rules
+saved in that CLI's own settings. With the setting on, a paired device controls Uriel as the host
+does, so pair only devices you trust.
 
 ## Councils
 
@@ -168,16 +206,69 @@ answer and cross-check, and a verifier sends the work back until it passes or th
 two to eight voices, the chair, and for Fugu the verifier, each with the model picker; the sheet
 starts with the seats of your last council. The decision
 keeps the dissent visible, lists open questions and next steps, and can start a thread. Voices run
-read-only, in Plan mode only. The same engines answer as the models `uriel/quick-poll`,
+read-only, in Plan mode only. The cross-check and the verifier see at most about 4,000 characters
+of each answer: a longer one loses its middle and keeps its closing block of position and key
+points. The same engines answer as the models `uriel/quick-poll`,
 `uriel/council`, `uriel/debate`, and `uriel/fugu` on an OpenAI-compatible endpoint
-(`GET /v1/models`, `POST /v1/chat/completions`) on the server's own port, with the session token as a bearer token or a `token` query parameter. See [ADR 023](docs/adr/023-council.md).
+(`GET /v1/models`, `POST /v1/chat/completions`) on the server's own port, with the session token as a bearer token or a `token` query parameter.
+`uriel/group/<id>` runs a saved group as fugu. Any model id the endpoint does not know, such as
+`gpt-4o`, runs `uriel/council`; a request that names no model runs `uriel/fugu`.
+See [ADR 023](docs/adr/023-council.md).
+
+## Remember this: facts for every agent
+
+When a message of yours says something that will stay true, such as "The dev port is 4173", choose
+the pin next to it, or type `/remember The dev port is 4173` in the terminal app. Uriel shows the
+exact line and its place in the project's own `CLAUDE.md` or `AGENTS.md`. You can change the words,
+and nothing is written before you confirm. The line goes under the heading "Project facts" with the
+date, and agents read it when a new session starts, also in a CLI you start without Uriel. When a CLI
+reads only the other of the two files, Uriel says so.
+
+**Project facts** in a project's menu lists them. A fact older than 60 days is marked, so you can check
+whether it still holds, and **Remove** takes it out of the file the same way. Keys and passwords are
+refused, and so is a line that would tell agents to weaken a check. A paired device without write
+access sees the list only. See [ADR 044](docs/adr/044-facts-in-the-projects-instruction-file.md).
+
+## Playbook: Uriel learns from its own runs
+
+When a team run finishes and a reviewer had to send a task back, a check failed or you sent the result
+back, Uriel takes one read-only turn to look for the cause. It may suggest up to two lessons: one that
+would hold in any project and one about this project. A lesson is a single instruction, such as "Read
+every caller before you change what a function returns", and it goes into the builders' or the
+planner's prompt. The model itself never changes.
+
+Open **Playbook** in the rail, or type `/playbook` in the terminal app:
+
+- **Try it** puts a lesson on trial. Half of the matching tasks get it, the other half do not, and
+  Uriel compares how often each half passes review the first time. After 6 to 30 tasks on each side it
+  keeps the lesson or retires it, and says why in the run's feed.
+- **Use it now** skips the trial. A lesson you write yourself is used at once.
+- **Discard** and **Retire** keep it away from every agent. Uriel remembers it so it is not suggested
+  again.
+
+**How Uriel learns** has three settings. **Suggest** (the default) waits for you before any agent sees a
+lesson. **Automatic** starts trials alone for lessons about one project, but one that names a command,
+a package, an env or config file or which tests to run still waits for you. **Off** learns nothing and
+changes no prompt. A lesson can never change a reviewer, a judge, a check command, a pass score or an
+approval, and one that would weaken a test or a check is refused.
+
+When a project has a check command, Uriel also runs it on each task before the review, so reviewers see
+the real result and not the builder's word for it. Turn that off for one run under **More options →
+Check each task before its review**. See [ADR 036](docs/adr/036-playbook-learned-from-team-runs.md).
+
+## Does a team beat one agent?
+
+`scripts/compare-team.mjs` finds out on tasks of your own: a team and its lead model alone get the same
+work, and a check that neither sees decides. A real run uses your quota and asks first.
+See [the guide](docs/guides/compare-team-with-one-agent.md).
 
 ## Timers and the orb
 
 **Timers** sends a message later: to a Uriel thread or team run, a Uriel terminal, an Orca terminal,
 or another Windows console you pick. A timer fires at a time, after a delay, or when a
 subscription limit resets. **Needs a look** lists timers where a target failed, with **Retry**, and
-**History** keeps the rest. In a thread, **Send later** next to the composer schedules the draft.
+**History** keeps the rest. In a thread, **Send later** next to the composer schedules the draft
+with its review comments; attached files stay in the message box.
 The `/widget` page is the orb: a small view of the next timer and of what needs you. See
 [ADR 025](docs/adr/025-timers-and-orb.md).
 
@@ -214,6 +305,10 @@ vendor, and models from vendors you have not connected sit behind one row. See
 complete it, or use the folder button to browse. Only the host session can browse folders. See
 [ADR 027](docs/adr/027-folder-search-for-add-project.md).
 
+Add only projects you trust. A Claude Code thread runs the MCP servers in the project's `.mcp.json`
+without asking you first, all but those you have rejected in Claude Code. Read that file before the
+first thread in a project that someone else wrote.
+
 **Layers** (the rail icon) shows GrokBot: the Chief of Staff, the specialists, the runtime and the
 connectors, who each team task was handed to, and whether a specialist stayed inside its write
 boundary. The Chief can suggest a team from the tools you have connected. Turn GrokBot off at the
@@ -227,7 +322,18 @@ folder and it opens the workbench there: the folder becomes a project (registere
 when it sits inside one), the transcript streams tool cards, a side panel shows context use and what
 else is running, and the composer takes `/` commands, approvals and questions in place (`y`/`a`/`n`
 or the arrow keys and Enter, or a choice number). It starts the built server on an ephemeral port
-when none answers and stops it on exit, so no browser is needed.
+when none answers and stops it on exit, so no browser is needed. That server is always the one beside
+the terminal client, never one found in the folder you are in; `APP_SERVER_ENTRY` names another.
+
+Only one Uriel can use a data folder at a time, so that two of them never treat each other's running
+work as left over from a crash. While the desktop app is open (also when only its tray icon is), or
+`uriel` runs in another terminal, a second one says so and ends. To use `uriel` beside the open app,
+switch on **Settings → Data and maintenance → Let a terminal on this computer join**. The terminal
+then works in the app's own server, shows the same threads, and leaves the app running when it quits.
+The setting is off by default, because the key for it lies in a file in your data folder while Uriel
+runs: any program that runs as you, agents included, could then read the key and act as you in Uriel.
+Switching it off ends the key at once and disconnects the terminals that joined. A terminal that joined
+cannot pair a phone or change what a paired one may do, because that access would outlast the key.
 
 The steps between two messages fold into one line, such as `+ 1 command, 5 edits, 3 reads`. Click it to
 see them and click again to fold them away; a step that is still running stays in view. Inside, long
@@ -275,7 +381,11 @@ refreshes them. How the totals are counted is in [ADR 019](docs/adr/019-usage-ac
 which has no default key. A shortcut applies only where its condition holds, so it does not capture
 the key elsewhere, and most shortcuts do not fire behind an open dialog. Hints and the command palette
 show the key you set. **Settings → Maintenance** shows server diagnostics, a dry-run reclaim, and
-the active threads and terminals; **Settings → About** lists the bundled open-source licenses. The
+the active threads and terminals. Deleting a chat deletes the files that only it used; a reclaim
+also deletes uploads older than a day that nothing uses, and the checkpoints of chat turns older
+than thirty days, after which those turns can no longer be reverted or show their changes. It shows
+the counts and asks first; no timer deletes checkpoints. **Settings →
+About** lists the bundled open-source licenses. The
 **Preferences** page holds the transcript display, announcements, diff, sidebar, auto-settle, and
 usage-retention controls. A preference change applies at once and is rolled back, with an error
 message, if the server rejects it. A save sends only the keys you changed, and the server applies
@@ -286,14 +396,24 @@ only those.
 Open **Settings → Phone** on the host and choose **Connect a phone**. Uriel turns on phone access
 and shows a QR code; scan it with the phone's camera, or open the link shown and enter the code.
 Keep the phone on the same Wi-Fi. The first time, Windows asks whether Uriel may use the network:
-tick public networks as well as private ones, then Allow. Away from home, use Tailscale on both
-devices. **Advanced** holds the host, the port and a switch to turn phone access off. The code is
-single-use and expires after ten minutes. Only the host session can create pairing codes or change a device's
-permissions. A paired device can revoke only itself; the host can revoke any device. Revoke a device
-in the same settings section to end its access. A paired device controls Chorus as the host does,
-apart from those limits and the file-write permission, so pair only devices you trust.
+tick public networks as well as private ones, then Allow. **Advanced** holds the host, the port and
+a switch to turn phone access off.
+
+The link over Wi-Fi is not encrypted. On a shared or public Wi-Fi, others can read it and take over
+the phone's access, which with **Can edit** is enough to run commands on this computer. There, and
+away from home, use Tailscale on both devices: it encrypts the link. When this computer has a
+Tailscale address, Uriel shows it first and keeps the others one tap away.
+
+Choose **Can edit** (the default) or **View only** before the phone pairs. With **View only** it can
+read everything and message agents in Ask or Plan mode, but it cannot approve, edit files or open a
+terminal. The code is single-use, expires after ten minutes, and stops working when a new one is
+made. A phone that has already paired keeps its access; the **Can edit files** switch of each paired
+device changes it later. Only the host session can create pairing codes, change a device's
+permissions or choose whether a terminal may join. A paired device can revoke only itself; the host can revoke any device.
+Revoke a device in the same settings section to end its access. A device that can edit controls
+Uriel as the host does apart from those limits, so pair only devices you trust.
 For PWA installation from another device, use an HTTPS origin supported by that browser and set
-`APP_PUBLIC_URL` to the address if Chorus cannot infer it.
+`APP_PUBLIC_URL` to the address if Uriel cannot infer it.
 
 ## Verify a change
 
@@ -317,7 +437,7 @@ The implementation plan holds the verification results and remaining acceptance 
 
 Use `pnpm --filter @chorus/server run smoke:provider codex` to check an installed CLI and its
 quota through the built server. Add a discovered model ID to send one short turn. The smoke uses
-temporary Chorus data and the CLI's existing sign-in. For OpenCode, add `--without-quota-report`
+temporary Uriel data and the CLI's existing sign-in. For OpenCode, add `--without-quota-report`
 after an explicitly chosen model ID. The test workspace denies tool permissions for that turn.
 
 ## Build a Windows release

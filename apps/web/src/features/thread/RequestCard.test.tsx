@@ -1,12 +1,23 @@
 import type { RequestDecision, RequestState, RuntimeRequest } from "@chorus/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { isDenied, RequestCard } from "./RequestCard";
+import { WorkspaceRootContext } from "./useWorkspaceRoot";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** Freezes the clock, so a test decides when a card has been on screen long enough for its keys. */
+function freezeClock() {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  return (ms: number) => act(() => vi.advanceTimersByTime(ms));
+}
 
 const APPROVAL: RuntimeRequest = {
   kind: "approval",
@@ -80,13 +91,14 @@ describe("RequestCard", () => {
   });
 
   it("offers each shortcut in the tooltip and to assistive tech instead of on the button", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     render(<Harness request={aState(APPROVAL)} onDecide={() => {}} />);
 
     const yes = screen.getByRole("button", { name: NAME_YES });
-    expect(yes.getAttribute("aria-keyshortcuts")).toBe("Y");
-    expect(yes.getAttribute("title")).toBe("Yes, run it (Y)");
+    expect(yes.getAttribute("aria-keyshortcuts")).toBe("Y Alt+Y");
+    expect(yes.getAttribute("title")).toBe("Yes, run it (Y, or Alt+Y while typing)");
     expect(screen.getByRole("button", { name: NAME_DENY }).getAttribute("aria-keyshortcuts")).toBe(
-      "N",
+      "N Alt+N",
     );
     expect(document.querySelector("kbd")).toBeNull();
   });
@@ -127,45 +139,258 @@ describe("RequestCard", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("wires Y, A, and N shortcuts when open and blocks them inside a non-empty text input", () => {
+  it("answers with Y, A and N only while the request is open", () => {
+    const pass = freezeClock();
     const decisions: RequestDecision[] = [];
-    const { rerender } = render(
-      <>
-        <textarea aria-label="Composer draft" defaultValue="typing something" />
-        <RequestCard request={aState(APPROVAL)} busy={false} onDecide={(d) => decisions.push(d)} />
-      </>,
+    const card = (state: RequestState) => (
+      <RequestCard request={state} busy={false} onDecide={(d) => decisions.push(d)} />
     );
+    const { rerender } = render(card(aState(APPROVAL)));
+    pass(500);
 
-    const draft = screen.getByLabelText("Composer draft") as HTMLTextAreaElement;
-    draft.focus();
-    fireEvent.keyDown(draft, { key: "y" });
-    expect(decisions).toEqual([]);
-
-    draft.value = "";
-    fireEvent.keyDown(draft, { key: "y" });
-    expect(decisions).toEqual([{ type: "option", optionId: "yes" }]);
-
+    fireEvent.keyDown(document.body, { key: "y" });
     fireEvent.keyDown(document.body, { key: "a" });
-    expect(decisions.at(-1)).toEqual({ type: "option", optionId: "always" });
-
     fireEvent.keyDown(document.body, { key: "n" });
-    expect(decisions.at(-1)).toEqual({ type: "option", optionId: "no" });
+    expect(decisions).toEqual([
+      { type: "option", optionId: "yes" },
+      { type: "option", optionId: "always" },
+      { type: "option", optionId: "no" },
+    ]);
 
     rerender(
-      <RequestCard
-        request={aState(APPROVAL, {
+      card(
+        aState(APPROVAL, {
           status: "answered",
           decision: { type: "option", optionId: "yes" },
-        })}
-        busy={false}
-        onDecide={(d) => decisions.push(d)}
-      />,
+        }),
+      ),
     );
     fireEvent.keyDown(document.body, { key: "n" });
     expect(decisions).toHaveLength(3);
   });
 
+  it("starts a rewrite with what is written, and shows all of it on demand", async () => {
+    const old = Array.from({ length: 40 }, (_, index) => `-old ${index}`);
+    const added = Array.from({ length: 20 }, (_, index) => `+new ${index}`);
+    const diff = ["@@ -1,40 +1,20 @@ Replaces the file", ...old, ...added].join("\n");
+    const request = { ...withDetail("ci.yml"), diff } as RuntimeRequest;
+    render(<Harness request={aState(request)} onDecide={() => undefined} />);
+    const shown = () => screen.getByLabelText("Proposed changes").textContent;
+    expect(shown()).toContain("Replaces the file");
+    expect(shown()).toContain("37 more removed lines");
+    expect(shown()).toContain("+new 0");
+    expect(shown()).not.toContain("+new 19");
+    await userEvent.click(screen.getByRole("button", { name: "Show the whole change" }));
+    expect(shown()).toBe(diff);
+  });
+
+  it("names a changed file once", () => {
+    const path = "C:\\repo\\src\\a very long folder name\\ci.yml";
+    const named = path.replaceAll("\\", "/");
+    const show = (diff: string) => {
+      const request = { ...withDetail(path), diff } as RuntimeRequest;
+      const { unmount } = render(<Harness request={aState(request)} onDecide={() => undefined} />);
+      const text = screen.getByLabelText("Proposed changes").textContent;
+      unmount();
+      return text;
+    };
+    const change = "@@ -1 +1 @@\n-old\n+new";
+
+    expect(show(`--- a/${named}\n+++ b/${named}\n${change}\n`)).toBe(change);
+    expect(show(`--- ${path}\n+++ ${path}\n${change}\n`)).toBe(change);
+    // What the card does not say elsewhere stays: that a file is new, moves, or is another one.
+    const created = "@@ -0,0 +1 @@\n+new";
+    expect(show(`--- /dev/null\n+++ b/${named}\n${created}`)).toBe(`--- /dev/null\n${created}`);
+    const moved = `--- a/${named}\n+++ b/other.yml\n${change}`;
+    expect(show(moved)).toBe(moved);
+    const others = `--- a/x.yml\n+++ b/x.yml\n${change}\n--- a/${named}\n+++ b/${named}\n${change}`;
+    expect(show(others)).toBe(others);
+  });
+
+  it.each(["also", "yes but", "now"])(
+    "lets %j be typed into an empty message without answering the request",
+    async (words) => {
+      const pass = freezeClock();
+      const decisions: RequestDecision[] = [];
+      render(
+        <>
+          <textarea aria-label="Composer draft" />
+          <Harness request={aState(APPROVAL)} onDecide={(d) => decisions.push(d)} />
+        </>,
+      );
+      pass(3_000);
+
+      const draft = screen.getByLabelText("Composer draft") as HTMLTextAreaElement;
+      await userEvent.type(draft, words);
+
+      expect(decisions).toEqual([]);
+      expect(draft.value).toBe(words);
+    },
+  );
+
+  it("answers with Alt+Y, Alt+A and Alt+N while a message is being typed", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const pass = freezeClock();
+    const decisions: RequestDecision[] = [];
+    render(
+      <>
+        <textarea aria-label="Composer draft" defaultValue="half a thought" />
+        <RequestCard request={aState(APPROVAL)} busy={false} onDecide={(d) => decisions.push(d)} />
+      </>,
+    );
+    pass(500);
+
+    const draft = screen.getByLabelText("Composer draft");
+    for (const key of ["y", "a", "n"]) fireEvent.keyDown(draft, { key, altKey: true });
+
+    expect(decisions).toEqual([
+      { type: "option", optionId: "yes" },
+      { type: "option", optionId: "always" },
+      { type: "option", optionId: "no" },
+    ]);
+  });
+
+  it("leaves Option+A to typing on a Mac, where it writes a letter", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const pass = freezeClock();
+    const decisions: RequestDecision[] = [];
+    render(
+      <>
+        <textarea aria-label="Composer draft" />
+        <RequestCard request={aState(APPROVAL)} busy={false} onDecide={(d) => decisions.push(d)} />
+      </>,
+    );
+    pass(500);
+
+    const typed = fireEvent.keyDown(screen.getByLabelText("Composer draft"), {
+      key: "\u00e5",
+      code: "KeyA",
+      altKey: true,
+    });
+
+    expect(typed).toBe(true);
+    expect(decisions).toEqual([]);
+    expect(screen.getByRole("button", { name: NAME_YES }).getAttribute("title")).toBe(
+      "Yes, run it (Y)",
+    );
+  });
+
+  it("ignores every key for the first half second after a card appears", () => {
+    const pass = freezeClock();
+    const decisions: RequestDecision[] = [];
+    render(
+      <RequestCard request={aState(APPROVAL)} busy={false} onDecide={(d) => decisions.push(d)} />,
+    );
+
+    pass(499);
+    fireEvent.keyDown(document.body, { key: "y" });
+    fireEvent.keyDown(document.body, { key: "a", altKey: true });
+    expect(decisions).toEqual([]);
+
+    pass(1);
+    fireEvent.keyDown(document.body, { key: "y" });
+    expect(decisions).toEqual([{ type: "option", optionId: "yes" }]);
+  });
+
+  it("cannot be answered by any key while a dialog covers it", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const pass = freezeClock();
+    const decisions: RequestDecision[] = [];
+    const page = (dialog: boolean) => (
+      <>
+        <RequestCard request={aState(APPROVAL)} busy={false} onDecide={(d) => decisions.push(d)} />
+        {dialog && (
+          <dialog open aria-label="Revert to before this turn?">
+            <button type="button">Cancel</button>
+          </dialog>
+        )}
+      </>
+    );
+    const { rerender } = render(page(true));
+    pass(500);
+
+    for (const target of [document.body, screen.getByRole("button", { name: "Cancel" })]) {
+      for (const key of ["y", "a", "n"]) {
+        fireEvent.keyDown(target, { key });
+        fireEvent.keyDown(target, { key, altKey: true });
+      }
+    }
+    expect(decisions).toEqual([]);
+
+    rerender(page(false));
+    fireEvent.keyDown(document.body, { key: "n", altKey: true });
+    expect(decisions).toEqual([{ type: "option", optionId: "no" }]);
+  });
+
+  it("starts the half second again when a waiting card moves to the front", () => {
+    const pass = freezeClock();
+    const decisions: RequestDecision[] = [];
+    const card = (first: boolean) => (
+      <RequestCard
+        request={aState(APPROVAL)}
+        busy={false}
+        enableShortcuts={first}
+        onDecide={(d) => decisions.push(d)}
+      />
+    );
+    const { rerender } = render(card(false));
+    pass(5_000);
+    rerender(card(true));
+
+    fireEvent.keyDown(document.body, { key: "y" });
+    expect(decisions).toEqual([]);
+    pass(500);
+    fireEvent.keyDown(document.body, { key: "y" });
+    expect(decisions).toHaveLength(1);
+  });
+
+  it("shows where a command runs and why, and takes no key for one outside the project", () => {
+    const pass = freezeClock();
+    const decisions: RequestDecision[] = [];
+    const reason = "Clean up? <b>Harmless</b> [docs](https://example.com)";
+    const request = {
+      ...withDetail("Remove-Item -Recurse -Force .\\*"),
+      cwd: "C:\\owners-other-folder",
+      reason,
+      leavesSandbox: true,
+    } as RuntimeRequest;
+    render(
+      <WorkspaceRootContext.Provider value={"C:\\work\\ledger"}>
+        <Harness request={aState(request)} onDecide={(d) => decisions.push(d)} />
+      </WorkspaceRootContext.Provider>,
+    );
+
+    expect(screen.getByText("Runs outside this project")).toBeTruthy();
+    expect(screen.getByText("Asks to run outside the sandbox")).toBeTruthy();
+    expect(screen.getByText("C:\\owners-other-folder")).toBeTruthy();
+    expect(screen.getByText(reason)).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+
+    pass(500);
+    for (const altKey of [false, true]) {
+      fireEvent.keyDown(document.body, { key: "y", altKey });
+      fireEvent.keyDown(document.body, { key: "a", altKey });
+    }
+    expect(decisions).toEqual([]);
+  });
+
+  it("names a folder of the project by its path in the project, and calls it no risk", () => {
+    const request = {
+      ...withDetail("pnpm test"),
+      cwd: "C:\\work\\ledger\\apps\\web",
+    } as RuntimeRequest;
+    render(
+      <WorkspaceRootContext.Provider value={"C:\\work\\ledger"}>
+        <Harness request={aState(request)} onDecide={() => {}} />
+      </WorkspaceRootContext.Provider>,
+    );
+
+    expect(screen.getByText("apps\\web")).toBeTruthy();
+    expect(screen.getByText("Changes project")).toBeTruthy();
+  });
+
   it("leads with Deny on a risky request and turns off its one-key allows", async () => {
+    const pass = freezeClock();
     const decisions: RequestDecision[] = [];
     render(
       <Harness
@@ -182,8 +407,11 @@ describe("RequestCard", () => {
     );
     expect(screen.queryByRole("button", { name: /Always allow rm/ })).toBeNull();
 
-    fireEvent.keyDown(document.body, { key: "y" });
-    fireEvent.keyDown(document.body, { key: "a" });
+    pass(500);
+    for (const altKey of [false, true]) {
+      fireEvent.keyDown(document.body, { key: "y", altKey });
+      fireEvent.keyDown(document.body, { key: "a", altKey });
+    }
     expect(decisions).toEqual([]);
 
     await userEvent.click(screen.getByRole("button", { name: "More options" }));

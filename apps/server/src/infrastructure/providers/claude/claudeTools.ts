@@ -1,8 +1,20 @@
 import type { ItemStatus, TurnItem } from "@chorus/core";
 
-import { textPreview, wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
+import { previewEnd, previewStart, PREVIEW_MAX } from "@/infrastructure/providers/toolPreviews.js";
+import {
+  failureFields,
+  resultFields,
+  resultText,
+  valueText,
+} from "@/infrastructure/providers/toolResults.js";
+import { mcpTitle, targetTitle } from "@/infrastructure/providers/toolTitles.js";
+import {
+  renderDiff,
+  type BoundedDiff,
+  type DiffHunk,
+} from "@/infrastructure/providers/unifiedDiff.js";
 
-const PREVIEW_LIMIT = 16_384;
+import { textPreview, wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
 
 const TOOL_KINDS: Record<string, "read" | "search" | "fetch" | "web_search"> = {
   Read: "read",
@@ -12,9 +24,17 @@ const TOOL_KINDS: Record<string, "read" | "search" | "fetch" | "web_search"> = {
   WebSearch: "web_search",
 };
 
+const SHELL_TOOLS: ReadonlySet<string> = new Set(["Bash", "PowerShell"]);
+
+/** True for the tools that run a command line in `input.command`. */
+export function isShellTool(name: string): boolean {
+  return SHELL_TOOLS.has(name);
+}
+
 export function openTool(
   block: WireObject,
   parentItemId: string | undefined,
+  cwd?: string,
 ): TurnItem | undefined {
   const id = wireString(block.id);
   const name = wireString(block.name);
@@ -22,14 +42,15 @@ export function openTool(
   if (id === undefined || name === undefined || input === undefined) return undefined;
   const base = { id, status: "running" as const, parentItemId };
   const description = wireString(input.description);
+  if (isShellTool(name)) {
+    return {
+      ...base,
+      type: "command",
+      command: textPreview(input.command),
+      outputTruncated: false,
+    };
+  }
   switch (name) {
-    case "Bash":
-      return {
-        ...base,
-        type: "command",
-        command: textPreview(input.command),
-        outputTruncated: false,
-      };
     case "Edit":
     case "Write":
     case "MultiEdit":
@@ -72,20 +93,31 @@ export function openTool(
         type: "proposed_plan",
         markdown: textPreview(input.plan ?? input.markdown),
       };
-    default:
-      return {
-        ...base,
-        type: "tool_call",
-        kind: name.startsWith("mcp__")
+    default: {
+      const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+      const kind =
+        mcp !== null
           ? "mcp"
           : Object.hasOwn(TOOL_KINDS, name)
             ? (TOOL_KINDS[name] ?? "other")
-            : "other",
+            : "other";
+      const target =
+        mcp !== null ? mcpTitle(`${mcp[1]} ${mcp[2]}`, input) : targetTitle(kind, input, cwd);
+      return {
+        ...base,
+        type: "tool_call",
+        kind,
         toolName: name,
-        title: description ?? name,
-        inputPreview: textPreview(input).slice(0, PREVIEW_LIMIT),
+        title: target ?? description ?? name,
+        inputPreview: previewStart(valueText(input) ?? ""),
       };
+    }
   }
+}
+
+/** Claude Code writes the code before the output of a command that did not succeed, nowhere else. */
+function writtenExitCode(text: string, status: ItemStatus): string | undefined {
+  return status === "completed" ? undefined : /^Exit code (\d+)\b/.exec(text)?.[1];
 }
 
 export function finishTool(
@@ -95,11 +127,7 @@ export function finishTool(
   status: ItemStatus,
 ): TurnItem {
   const structured = wireObject(payload);
-  const text = Array.isArray(result.content)
-    ? wireObjects(result.content)
-        .flatMap((block) => (typeof block.text === "string" ? [block.text] : []))
-        .join("\n")
-    : textPreview(result.content);
+  const text = resultText(result.content) ?? "";
   if (item.type === "command") {
     const commandOutput = [structured?.stdout, structured?.stderr].filter(
       (entry): entry is string => typeof entry === "string" && entry !== "",
@@ -109,7 +137,7 @@ export function finishTool(
     const reportedCode =
       typeof exitCode === "number" && Number.isSafeInteger(exitCode)
         ? exitCode
-        : text.match(/(?:^|\n)Exit code (\d+)\b/)?.[1];
+        : writtenExitCode(text, status);
     return {
       ...item,
       status,
@@ -119,8 +147,8 @@ export function finishTool(
             ? 0
             : undefined
           : Number(reportedCode),
-      outputPreview: preview === "" ? undefined : preview.slice(-PREVIEW_LIMIT),
-      outputTruncated: preview.length > PREVIEW_LIMIT,
+      outputPreview: preview === "" ? undefined : previewEnd(preview),
+      outputTruncated: preview.length > PREVIEW_MAX,
     };
   }
   if (item.type === "file_change" && status === "completed" && structured !== undefined) {
@@ -134,47 +162,56 @@ export function finishTool(
           : {
               ...change,
               kind: structured.type === "create" ? "add" : change.kind,
-              diff: unifiedDiff(change.path, structured),
+              ...editDiff(change.path, structured),
             },
       ),
     };
   }
+  if (item.type === "file_change" && (status === "failed" || status === "declined")) {
+    return { ...item, status, ...failureFields(text.replace(/<\/?tool_use_error>/g, "")) };
+  }
   if (item.type === "tool_call") {
-    return { ...item, status, resultPreview: text.slice(-PREVIEW_LIMIT) || undefined };
+    return { ...item, status, ...resultFields(text) };
   }
   return { ...item, status };
 }
 
-function unifiedDiff(path: string, result: WireObject): string | undefined {
-  const patch = wireObjects(result.structuredPatch).flatMap((hunk) => {
+function editDiff(path: string, result: WireObject): { diff?: string; diffTruncated?: boolean } {
+  const bounded = patchDiff(path, result) ?? createdDiff(path, result);
+  if (bounded === undefined) return {};
+  return { diff: bounded.diff, ...(bounded.truncated ? { diffTruncated: true } : {}) };
+}
+
+function patchDiff(path: string, result: WireObject): BoundedDiff | undefined {
+  const hunks = wireObjects(result.structuredPatch).flatMap<DiffHunk>((hunk) => {
     const { oldStart, oldLines, newStart, newLines, lines } = hunk;
-    if (
-      ![oldStart, oldLines, newStart, newLines].every(
-        (field) => typeof field === "number" && Number.isSafeInteger(field),
-      ) ||
-      !Array.isArray(lines) ||
-      lines.some((line) => typeof line !== "string")
-    )
-      return [];
-    return [
-      "@@ -" + oldStart + "," + oldLines + " +" + newStart + "," + newLines + " @@",
-      ...lines,
-    ];
+    return isLineNumber(oldStart) &&
+      isLineNumber(oldLines) &&
+      isLineNumber(newStart) &&
+      isLineNumber(newLines) &&
+      Array.isArray(lines) &&
+      lines.every((line) => typeof line === "string")
+      ? [{ oldStart, oldLines, newStart, newLines, lines }]
+      : [];
   });
-  if (patch.length > 0) return ["--- " + path, "+++ " + path, ...patch].join("\n") + "\n";
+  return hunks.length === 0 ? undefined : renderDiff(`--- ${path}\n+++ ${path}\n`, hunks);
+}
+
+function createdDiff(path: string, result: WireObject): BoundedDiff | undefined {
   if (result.type !== "create" || typeof result.content !== "string" || result.content === "")
     return undefined;
   const content = result.content.split("\n");
   const hasNewline = content.at(-1) === "";
   if (hasNewline) content.pop();
-  const lines = [
-    "--- /dev/null",
-    "+++ " + path,
-    "@@ -0,0 +1," + content.length + " @@",
-    ...content.map((line) => "+" + line),
-  ];
+  const lines = content.map((line) => "+" + line);
   if (!hasNewline) lines.push("\\ No newline at end of file");
-  return lines.join("\n") + "\n";
+  return renderDiff(`--- /dev/null\n+++ ${path}\n`, [
+    { oldStart: 0, oldLines: 0, newStart: 1, newLines: content.length, lines },
+  ]);
+}
+
+function isLineNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value);
 }
 
 export function toolResultStatus(

@@ -4,11 +4,12 @@ import { describe, expect, it } from "vitest";
 import { ClaudeItems } from "./claudeItems.js";
 import type { WireObject } from "./claudeWire.js";
 
-function mapping() {
+function mapping(cwd?: string) {
   const events: AdapterEvent[] = [];
   const mapper = new ClaudeItems(
     (event) => events.push(event),
     () => "generated-id",
+    cwd,
   );
   return {
     mapper,
@@ -20,6 +21,12 @@ function mapping() {
 }
 
 describe("Claude turn items", () => {
+  it("titles a tool with its path inside the working folder", () => {
+    const { assistant, items } = mapping("/work");
+    assistant({ type: "tool_use", id: "r", name: "Read", input: { file_path: "/work/src/a.ts" } });
+    expect(items()).toMatchObject([{ id: "r", type: "tool_call", title: "src/a.ts" }]);
+  });
+
   it("matches separate assistant blocks to their streamed indices and preserves their content", () => {
     const { stream, assistant, items } = mapping();
     const thinking = "Consider a password: string field.";
@@ -96,6 +103,41 @@ describe("Claude turn items", () => {
 
     mapper.finish("interrupted", false);
     expect(items().at(-1)).toMatchObject({ id: "agent", status: "interrupted" });
+  });
+
+  it("ends the work of an agent's own agents with it, except of those that go on by themselves", () => {
+    const { mapper, items } = mapping();
+    const uses = (parent: string | null, name: string, id: string) =>
+      mapper.assistant({
+        parent_tool_use_id: parent,
+        message: { id: `msg-${id}`, content: [{ type: "tool_use", name, id, input: {} }] },
+      });
+    const starts = (id: string, inBackground: boolean) =>
+      mapper.task({
+        subtype: "task_started",
+        task_id: `task-${id}`,
+        tool_use_id: id,
+        is_backgrounded: inBackground,
+      });
+    uses(null, "Agent", "outer");
+    starts("outer", true);
+    uses("outer", "Agent", "waited-for");
+    starts("waited-for", false);
+    uses("waited-for", "Write", "its-write");
+    uses("outer", "Agent", "on-its-own");
+    starts("on-its-own", true);
+    uses("on-its-own", "Write", "own-write");
+
+    mapper.task({ subtype: "task_notification", task_id: "task-outer", status: "stopped" });
+
+    const latest = Object.fromEntries(items().map((item) => [item.id, item.status]));
+    expect(latest).toEqual({
+      outer: "interrupted",
+      "waited-for": "interrupted",
+      "its-write": "interrupted",
+      "on-its-own": "running",
+      "own-write": "running",
+    });
   });
 
   it("uses one subagent item for task start, progress, update and notification", () => {

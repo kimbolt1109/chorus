@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { loadConfig } from "./config.js";
+import { forgetCompileCacheFolder, ignoreProgramsInWorkingFolder, loadConfig } from "./config.js";
 
 const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1"];
 const NO_WEB_DIR = { fileExists: () => false };
@@ -113,6 +113,13 @@ describe("loadConfig", () => {
     expect(config.env.APP_SESSION_TOKEN).toBeUndefined();
   });
 
+  it("keeps the shell protocol to itself: a server started by an agent has no shell", () => {
+    const config = loadConfig({ APP_SHELL_STDIO: "1", PATH: "C:\\bin" }, NO_WEB_DIR);
+
+    expect(config.shellStdio).toBe(true);
+    expect(config.env).toEqual({ PATH: "C:\\bin" });
+  });
+
   it("keeps the packaged desktop's ELECTRON_RUN_AS_NODE out of the environment children inherit", () => {
     const config = loadConfig(
       { ELECTRON_RUN_AS_NODE: "1", electron_run_as_node: "1", PATH: "C:\\bin" },
@@ -122,6 +129,31 @@ describe("loadConfig", () => {
     expect(config.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
     expect(config.env.electron_run_as_node).toBeUndefined();
     expect(config.env.PATH).toBe("C:\\bin");
+  });
+
+  it("tells Windows to skip the working folder for this process but not for the children", () => {
+    const env: NodeJS.ProcessEnv = { PATH: "C:\\bin" };
+
+    ignoreProgramsInWorkingFolder(env);
+
+    expect(env.NoDefaultCurrentDirectoryInExePath).toBe("1");
+    expect(loadConfig(env, NO_WEB_DIR).env).toEqual({ PATH: "C:\\bin" });
+  });
+
+  it("keeps the server's own compile cache out of the environment children inherit", () => {
+    const config = loadConfig(
+      { NODE_COMPILE_CACHE: "C:\\data\\cache", PATH: "C:\\bin" },
+      NO_WEB_DIR,
+    );
+
+    expect(config.env.NODE_COMPILE_CACHE).toBeUndefined();
+    expect(config.env.PATH).toBe("C:\\bin");
+  });
+
+  it("takes the compile cache folder, and nothing else, out of an environment", () => {
+    const env = { NODE_COMPILE_CACHE: "C:\\data\\cache", PATH: "C:\\bin" };
+    forgetCompileCacheFolder(env);
+    expect(env).toEqual({ PATH: "C:\\bin" });
   });
 
   it("rejects an unknown log level", () => {

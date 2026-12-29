@@ -1,7 +1,8 @@
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import {
   ConflictError,
+  isSameModelRef,
   UnsupportedError,
   type McpServerSpec,
   type ModelRef,
@@ -20,11 +21,30 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { AgentSeats, type SeatRole } from "./agentSeats.js";
+import { runLoadsEnvFile } from "./agentSettings.js";
+import type { FolderSettings } from "./folderSettings.js";
+import { continueKeptBranch } from "./keptBranch.js";
+import { mergedWorkFor, type MergedWork } from "./mergedWork.js";
+import { cleanupAllRunWorktrees } from "./runFolders.js";
+import { cleanupThreadWorktrees, removeTaskFolders } from "./taskFolders.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import type { ActiveRoleCounts, TeamPersistence } from "./teamPersistence.js";
 
+type EscalationMarks = Pick<
+  TeamTask,
+  | "checkLeft"
+  | "escalationCode"
+  | "freshRetry"
+  | "mergeGap"
+  | "reviewGap"
+  | "reviewPanel"
+  | "unmergeable"
+>;
+
 export interface TeamSessionPoolDeps {
+  runId: string;
   store: Store;
   persistence: TeamPersistence;
   providers: ProviderRegistryPort;
@@ -32,8 +52,17 @@ export interface TeamSessionPoolDeps {
   git: WorkspaceGit;
   bridge: TeamBridge;
   integration: TeamIntegration;
+  folderSettings: Pick<FolderSettings, "noteFresh">;
   worktreesDir: string;
   bridgeBaseUrl: () => string | null;
+  /** Whether one more agent may open a session on the account now; omitted means always. */
+  hasRoom?: (profileId: string) => boolean;
+  /** An agent that waits long gave up its place. */
+  onSeatLeft?: () => void;
+  /** Aborted when the run stops: what the store has not taken by then is not written any more. */
+  signal?: AbortSignal;
+  /** A phase of a task had ended, and only now the store took that. */
+  onLateEnd?: () => void;
   logger?: Logger;
 }
 
@@ -43,24 +72,50 @@ export interface TeamSessionPoolDeps {
  */
 export class TeamSessionPool {
   readonly active: ActiveRoleCounts = { workers: {}, reviewers: {}, judges: {}, merging: false };
+  readonly seats: AgentSeats;
+  private readonly reserved: Record<string, number> = {};
   private readonly threadTokens = new Map<string, string>();
   private readonly inFlight = new Set<Promise<void>>();
   private readonly logger: Logger;
 
   constructor(private readonly deps: TeamSessionPoolDeps) {
     this.logger = deps.logger ?? getLogger("teams.pool");
+    this.seats = new AgentSeats({
+      count: (role, profileId, by) =>
+        by === 1 ? this.increment(role, profileId) : this.decrement(role, profileId),
+      hasRoom: deps.hasRoom ?? (() => true),
+      onLeft: () => deps.onSeatLeft?.(),
+    });
   }
 
   conductorMode(profileId: string, ceiling: PermissionMode): PermissionMode {
-    const modes = this.deps.providers.getEntry(profileId)?.capabilities.permissionModes ?? [];
-    if (modes.includes("plan")) return "plan";
-    if (ceiling !== "plan" && modes.includes("ask")) return "ask";
-    throw new UnsupportedError("Conductor permissions", profileId);
+    const mode = this.readOnlyModeFor(profileId, ceiling);
+    if (mode === null) throw new UnsupportedError("Conductor permissions", profileId);
+    return mode;
   }
 
+  /** The most read-only mode this agent's CLI enforces without passing `ceiling`, if it has one. */
+  readOnlyModeFor(profileId: string, ceiling: PermissionMode): PermissionMode | null {
+    const modes = this.deps.providers.getEntry(profileId)?.capabilities.permissionModes ?? [];
+    if (modes.includes("plan")) return "plan";
+    return ceiling !== "plan" && modes.includes("ask") ? "ask" : null;
+  }
+
+  /** Whether this agent's CLI loads a project .env, which another agent may have written. */
+  readsProjectEnvFile(profileId: string): boolean {
+    return this.deps.providers.getEntry(profileId)?.capabilities.readsProjectEnvFile === true;
+  }
+
+  /** Whether any agent that this run may open for the task does. */
+  runLoadsEnvFile(run: TeamRun, task: TeamTask): boolean {
+    return runLoadsEnvFile(this.deps.providers, run, task);
+  }
+
+  /** Sessions this run has on each account, with those reserved for later. */
   activeSessionsByProfile(): Record<string, number> {
+    const { workers, reviewers, judges } = this.active;
     const total: Record<string, number> = {};
-    for (const bucket of [this.active.workers, this.active.reviewers, this.active.judges]) {
+    for (const bucket of [workers, reviewers, judges, this.reserved]) {
       for (const [profileId, count] of Object.entries(bucket)) {
         if (count > 0) total[profileId] = (total[profileId] ?? 0) + count;
       }
@@ -74,17 +129,31 @@ export class TeamSessionPool {
       reviewers: { ...this.active.reviewers },
       judges: { ...this.active.judges },
       merging: this.active.merging,
+      checkingReview: this.active.checkingReview === true,
     };
   }
 
-  increment(role: "workers" | "reviewers" | "judges", profileId: string): void {
+  increment(role: SeatRole, profileId: string): void {
     this.active[role][profileId] = (this.active[role][profileId] ?? 0) + 1;
   }
 
-  decrement(role: "workers" | "reviewers" | "judges", profileId: string): void {
+  decrement(role: SeatRole, profileId: string): void {
     const next = (this.active[role][profileId] ?? 0) - 1;
     if (next <= 0) delete this.active[role][profileId];
     else this.active[role][profileId] = next;
+  }
+
+  /**
+   * Keeps a session of the account for an agent that starts later. It takes none of the run's
+   * slots until then. Returns what gives it up again.
+   */
+  reserve(profileId: string): () => void {
+    this.reserved[profileId] = (this.reserved[profileId] ?? 0) + 1;
+    let isHeld = true;
+    return () => {
+      if (isHeld) this.reserved[profileId] = (this.reserved[profileId] ?? 1) - 1;
+      isHeld = false;
+    };
   }
 
   mcpForThread(binding: {
@@ -170,7 +239,10 @@ export class TeamSessionPool {
   }
 
   track(promise: Promise<void>): void {
-    const wrapped = promise.catch(() => undefined);
+    const wrapped = promise.catch((error: unknown) => {
+      if (this.deps.signal?.aborted === true) return;
+      this.logger.error("work of a team run ended in an error", { runId: this.deps.runId, error });
+    });
     this.inFlight.add(wrapped);
     void wrapped.finally(() => {
       this.inFlight.delete(wrapped);
@@ -183,19 +255,27 @@ export class TeamSessionPool {
     }
   }
 
-  async createWorkerWorktree(
+  /** A folder of its own for a worker. What a hook of the project's put in it is noted. */
+  createWorkerWorktree(
+    ...request: Parameters<TeamSessionPool["makeWorkerWorktree"]>
+  ): ReturnType<TeamSessionPool["makeWorkerWorktree"]> {
+    const [run] = request;
+    return this.deps.folderSettings.noteFresh(run, () => this.makeWorkerWorktree(...request));
+  }
+
+  private async makeWorkerWorktree(
     run: TeamRun,
     project: Project,
     task: TeamTask,
     dirSuffix: string,
     branchTag: string,
     options: { existingBranch?: string } = {},
-  ): Promise<{ path: string; branch: string; baseRef: string }> {
+  ): Promise<{ path: string; branch: string; baseRef: string; continued?: true }> {
     const integrationPath = await this.deps.integration.ensureIntegrationWorktree(
       run,
       project.path,
     );
-    const head = (await this.deps.git.headCommit(integrationPath)) ?? run.baseRef ?? "HEAD";
+    const head = await this.tipFor(run, integrationPath);
     const uid = this.worktreeUid();
     const wtPath = join(
       this.deps.worktreesDir,
@@ -216,12 +296,30 @@ export class TeamSessionPool {
       };
     }
     const branch = branchNameFor("task", `${task.planned.id}${branchTag}`, uid);
+    // A retried task carries on from the branch its failed attempt left.
+    const kept = await continueKeptBranch(
+      { git: this.deps.git, logger: this.logger },
+      { projectPath: project.path, path: wtPath, prior: task.priorAttempt, newBranch: branch },
+    );
+    if (kept !== null) return { ...kept, continued: true };
     await this.deps.git.createWorktree(project.path, {
       path: wtPath,
       branch,
       baseRef: head,
     });
     return { path: wtPath, branch, baseRef: head };
+  }
+
+  /**
+   * The commit new work starts from. While a helper is at work in the integration folder, or left it
+   * unexamined, that is the commit from before its turn: what it made may still be thrown away.
+   */
+  private async tipFor(run: TeamRun, integrationPath: string): Promise<string> {
+    // Asked first: a turn that is thrown away in between is no longer noted, and its commit is gone.
+    const beforeHelper = this.deps.persistence.getRun(run.id)?.unexaminedFrom;
+    return (
+      beforeHelper ?? (await this.deps.git.headCommit(integrationPath)) ?? run.baseRef ?? "HEAD"
+    );
   }
 
   private worktreeUid(): string {
@@ -231,123 +329,93 @@ export class TeamSessionPool {
       .slice(0, 8);
   }
 
+  /** Whatever is in the folder without a commit is kept in a copy first. */
   removeWorktreeSafely(projectPath: string, worktreePath: string): Promise<void> {
-    return removeWorktreeSafely(this.deps.git, projectPath, worktreePath, this.logger);
+    const deps = { ...this.deps, logger: this.logger };
+    return removeTaskFolders(deps, this.deps.runId, projectPath, [worktreePath]);
   }
 
   cleanupTaskWorktrees(projectPath: string, threadIds: readonly string[]): Promise<void> {
-    return cleanupThreadWorktrees(
-      this.deps.store,
-      this.deps.git,
-      projectPath,
-      threadIds,
-      this.logger,
-    );
+    const deps = { ...this.deps, logger: this.logger };
+    return cleanupThreadWorktrees(deps, this.deps.runId, projectPath, threadIds);
   }
 
-  cleanupRunWorktrees(run: TeamRun, projectPath: string): Promise<void> {
+  /** For a run that failed and may be resumed: folders with unsaved files stay as they are. */
+  cleanupFailedRun(run: TeamRun, projectPath: string): Promise<void> {
     return cleanupAllRunWorktrees({
       store: this.deps.store,
       git: this.deps.git,
+      persistence: this.deps.persistence,
       integration: this.deps.integration,
       run,
       projectPath,
       includeIntegration: true,
+      unsaved: "keep",
       logger: this.logger,
     });
   }
 
-  dependencySummaries(
-    runId: string,
-    dependsOn: readonly string[],
-  ): Array<{ id: string; title: string; summary: string }> {
-    if (dependsOn.length === 0) return [];
-    const byId = new Map(this.deps.persistence.listTasks(runId).map((t) => [t.planned.id, t]));
-    return dependsOn.flatMap((id) => {
-      const dep = byId.get(id);
-      return dep === undefined
-        ? []
-        : [
-            {
-              id: dep.planned.id,
-              title: dep.planned.title,
-              summary: dep.result?.summary ?? `(${dep.status})`,
-            },
-          ];
-    });
+  /** What a task's worker is told of the work that is already in `cwd`. */
+  mergedWork(runId: string, task: TeamTask, cwd: string | null): Promise<MergedWork> {
+    return mergedWorkFor(this.deps.git, this.deps.persistence.listTasks(runId), task, cwd);
   }
 
-  escalateTask(runId: string, taskId: string, reason: string): void {
-    this.deps.persistence.updateTask(runId, taskId, (current) => ({
-      ...current,
-      status: "escalated",
-      escalation: reason,
-    }));
+  /** Hands a task to its owner. `marks` say what a retry of it is to do. */
+  escalateTask(runId: string, taskId: string, reason: string, marks: EscalationMarks = {}): void {
+    this.endPhase(runId, taskId, (current) => escalated(current, reason, marks));
+  }
+
+  /**
+   * The same within a pass of the scheduler. A pass that the store refuses is made again as a whole;
+   * a task that is only going to change would have it look at the same thing for ever.
+   */
+  escalateInPass(runId: string, taskId: string, reason: string): void {
+    this.deps.persistence.updateTask(runId, taskId, (current) => escalated(current, reason));
+  }
+
+  /**
+   * Writes what became of a task at the end of a turn, a round or a merge. Without that the task is
+   * in the hands of nobody, so on a full disk it is written later, and the scheduler looks again.
+   */
+  endPhase(runId: string, taskId: string, mutate: (task: TeamTask) => TeamTask): void {
+    const { persistence, signal, onLateEnd } = this.deps;
+    const ended = persistence.listTasks(runId).find(({ id }) => id === taskId);
+    let isMade = false;
+    const made = persistence.insist(() => {
+      persistence.updateTask(runId, taskId, (current) => {
+        // What the owner did with the task in the meantime stands.
+        return ended !== undefined && isInSameHands(current, ended) ? mutate(current) : current;
+      });
+      isMade = true;
+    }, signal);
+    if (!isMade) this.track(made.then(() => onLateEnd?.()));
+  }
+
+  /** Agent settings changed in the task's folder: no agent opens there again, on a retry neither. */
+  refuseFolder(runId: string, task: TeamTask, reason: string): void {
+    this.deps.persistence.postSystem(runId, `Task "${task.planned.id}": ${reason}`);
+    this.escalateTask(runId, task.id, reason, { freshRetry: true, reviewPanel: undefined });
   }
 }
 
-export async function removeWorktreeSafely(
-  git: WorkspaceGit,
-  projectPath: string,
-  worktreePath: string,
-  logger: Logger,
-): Promise<void> {
-  try {
-    await git.removeWorktree(projectPath, worktreePath);
-  } catch (error) {
-    logger.warn("failed to remove worktree", { projectPath, worktreePath, error });
-  }
-}
-
-export async function cleanupThreadWorktrees(
-  store: Store,
-  git: WorkspaceGit,
-  projectPath: string,
-  threadIds: readonly string[],
-  logger: Logger,
-): Promise<void> {
-  const paths = new Set<string>();
-  for (const threadId of threadIds) {
-    const wt = store.getThread(threadId)?.worktree?.path;
-    if (wt !== undefined) paths.add(wt);
-  }
-  await Promise.all(
-    [...paths].map((wtPath) => removeWorktreeSafely(git, projectPath, wtPath, logger)),
+/** Whether nobody has moved the task on or given it to another account since `before`. */
+function isInSameHands(task: TeamTask, before: TeamTask): boolean {
+  const [now, then] = [task.assignee, before.assignee];
+  return (
+    task.status === before.status &&
+    task.cutOffThreadId === before.cutOffThreadId &&
+    (now === null || then === null ? now === then : isSameModelRef(now, then))
   );
 }
 
-export async function cleanupAllRunWorktrees(input: {
-  store: Store;
-  git: WorkspaceGit;
-  integration: TeamIntegration;
-  run: TeamRun;
-  projectPath: string;
-  includeIntegration: boolean;
-  logger: Logger;
-}): Promise<void> {
-  const integrationKey = comparePathKey(input.integration.integrationPath(input.run.id));
-  const workerPaths = new Set<string>();
-  for (const thread of input.store.listThreads({
-    projectId: input.run.projectId,
-    includeArchived: true,
-  })) {
-    if (thread.team?.runId !== input.run.id || thread.worktree === null) continue;
-    if (comparePathKey(thread.worktree.path) === integrationKey) continue;
-    workerPaths.add(thread.worktree.path);
-  }
-  for (const task of input.store.listTeamTasks(input.run.id)) {
-    const wt = task.pipeline?.worktreePath;
-    if (wt == null || comparePathKey(wt) === integrationKey) continue;
-    workerPaths.add(wt);
-  }
-  await Promise.all(
-    [...workerPaths].map((wtPath) =>
-      removeWorktreeSafely(input.git, input.projectPath, wtPath, input.logger),
-    ),
-  );
-  if (input.includeIntegration) {
-    await input.integration.removeIntegrationWorktree(input.run, input.projectPath);
-  }
+function escalated(task: TeamTask, reason: string, marks: EscalationMarks = {}): TeamTask {
+  return {
+    ...task,
+    status: "escalated",
+    escalation: reason,
+    escalationCode: undefined,
+    ...marks,
+  };
 }
 
 export async function commitIfDirty(
@@ -365,9 +433,4 @@ export async function commitIfDirty(
 
 export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function comparePathKey(filePath: string): string {
-  const normalized = resolve(filePath).replace(/\\/g, "/");
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }

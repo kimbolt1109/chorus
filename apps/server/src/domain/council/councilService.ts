@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 import {
   applyCouncilEvent,
   ConflictError,
+  COUNCIL_PAGE_SIZE,
   NotFoundError,
   ValidationError,
   type Council,
   type CouncilEvent,
+  type CouncilSeatStatus,
   type CouncilStatus,
   type Group,
 } from "@chorus/core";
@@ -16,6 +18,9 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import type {
   CouncilEventSink,
   CouncilModelResolver,
+  CouncilPage,
+  CouncilListRequest,
+  CouncilPageRequest,
   CouncilRunOptions,
   CouncilRunResult,
   CouncilServicePort,
@@ -24,15 +29,14 @@ import type {
   CouncilTurnRunner,
   CreateCouncilInput,
 } from "./councilPorts.js";
+import { askedQuestions, buildPreviousDecisionSummary } from "./councilHistory.js";
 import { executeCouncilFormat } from "./councilRounds.js";
-import {
-  buildPreviousDecisionSummary,
-  describeError,
-  resolveCouncilSeats,
-  type MutableTokenUsage,
-} from "./councilTurns.js";
+import { summarizeCouncil } from "./councilSummary.js";
+import { describeError, resolveCouncilSeats, type MutableTokenUsage } from "./councilTurns.js";
+import { recordingUsage } from "./councilUsage.js";
 
 const TERMINAL_STATUSES: ReadonlySet<CouncilStatus> = new Set(["decided", "failed", "cancelled"]);
+const SERVER_STOPPED = "The server stopped during this council";
 
 export interface CouncilServiceDeps {
   readonly turnRunner: CouncilTurnRunner;
@@ -66,9 +70,28 @@ export class InMemoryCouncilStore implements CouncilStore {
     return filtered.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
+  listCouncilSummaries(page: CouncilPageRequest): CouncilPage {
+    const all = this.listCouncils(page.projectId);
+    const start =
+      page.cursor === undefined ? 0 : all.findIndex((council) => council.id === page.cursor) + 1;
+    const councils = all.slice(start, start + page.limit);
+    const hasMore = start + councils.length < all.length;
+    return {
+      councils: councils.map(summarizeCouncil),
+      nextCursor: hasMore ? (councils.at(-1)?.id ?? null) : null,
+    };
+  }
+
   listEvents(councilId: string): CouncilEvent[] {
     return [...(this.events.get(councilId) ?? [])];
   }
+}
+
+interface RoundLaunch extends Pick<CouncilRunOptions, "withoutWriteAccess"> {
+  startRound: number;
+  previousDecisionSummary: string | null;
+  externalSignal?: AbortSignal;
+  cleanupListener?: () => void;
 }
 
 interface ActiveExecution {
@@ -149,6 +172,7 @@ export class CouncilService implements CouncilServicePort {
     this.launchExecution(councilId, {
       startRound: 1,
       previousDecisionSummary: null,
+      withoutWriteAccess: options.withoutWriteAccess,
       externalSignal: options.signal,
       cleanupListener: unsubscribe,
     });
@@ -173,6 +197,11 @@ export class CouncilService implements CouncilServicePort {
     question: string,
     options: CouncilRunOptions = {},
   ): Promise<Council> {
+    const started = this.startFollowUp(councilId, question, options);
+    return (await this.waitFor(started.id)).council;
+  }
+
+  startFollowUp(councilId: string, question: string, options: CouncilRunOptions = {}): Council {
     const trimmed = question.trim();
     if (trimmed === "") {
       throw new ValidationError("Follow-up question must not be empty");
@@ -184,14 +213,16 @@ export class CouncilService implements CouncilServicePort {
     if (this.active.has(councilId) || !TERMINAL_STATUSES.has(current.status)) {
       throw new ConflictError(`Council "${councilId}" is currently ${current.status}`);
     }
-    if (current.status !== "decided") {
+    if (current.decision === null) {
       throw new ConflictError(
-        `Cannot follow up on council "${councilId}" with status "${current.status}"`,
+        `Council "${councilId}" ended without a decision, so there is nothing to follow up on`,
       );
     }
 
     const nextRound = current.round + 1;
-    const previousDecisionSummary = buildPreviousDecisionSummary(current.decision);
+    const previousDecisionSummary = buildPreviousDecisionSummary(
+      askedQuestions(this.store.listEvents(councilId)),
+    );
     const unsubscribe =
       options.onEvent !== undefined ? this.subscribe(councilId, options.onEvent) : undefined;
 
@@ -211,14 +242,14 @@ export class CouncilService implements CouncilServicePort {
       });
     }
 
-    const exec = this.launchExecution(councilId, {
+    this.launchExecution(councilId, {
       startRound: nextRound,
       previousDecisionSummary,
+      withoutWriteAccess: options.withoutWriteAccess,
       externalSignal: options.signal,
       cleanupListener: unsubscribe,
     });
-    const result = await exec.promise;
-    return result.council;
+    return this.requireCouncil(councilId);
   }
 
   async cancel(councilId: string): Promise<Council> {
@@ -236,7 +267,7 @@ export class CouncilService implements CouncilServicePort {
     if (TERMINAL_STATUSES.has(current.status)) {
       return current;
     }
-    this.markWorkingSeatsCancelled(councilId);
+    this.markSeatsAbsent(councilId, ["working"], "cancelled");
     this.emit(councilId, { type: "council.status", status: "cancelled", at: this.clock() });
     return this.requireCouncil(councilId);
   }
@@ -245,8 +276,14 @@ export class CouncilService implements CouncilServicePort {
     return this.store.getCouncil(councilId);
   }
 
-  list(projectId?: string | null): Council[] {
-    return this.store.listCouncils(projectId);
+  list(request: CouncilListRequest): CouncilPage {
+    if (request.limit === undefined && request.cursor === undefined) {
+      return { councils: this.store.listCouncils(request.projectId), nextCursor: null };
+    }
+    return this.store.listCouncilSummaries({
+      ...request,
+      limit: request.limit ?? COUNCIL_PAGE_SIZE,
+    });
   }
 
   listEvents(councilId: string): CouncilEvent[] {
@@ -280,15 +317,21 @@ export class CouncilService implements CouncilServicePort {
     await Promise.all(ids.map((id) => this.cancel(id).catch(() => undefined)));
   }
 
-  private launchExecution(
-    councilId: string,
-    params: {
-      startRound: number;
-      previousDecisionSummary: string | null;
-      externalSignal?: AbortSignal;
-      cleanupListener?: () => void;
-    },
-  ): ActiveExecution {
+  /** Ends the councils a stopped server left unfinished: nothing works on them any more. */
+  recoverOnStartup(): void {
+    for (const { id, status } of this.store.listCouncils()) {
+      if (TERMINAL_STATUSES.has(status) || this.active.has(id)) continue;
+      this.markSeatsAbsent(id, ["pending", "working"], SERVER_STOPPED);
+      this.emit(id, {
+        type: "council.status",
+        status: "failed",
+        error: SERVER_STOPPED,
+        at: this.clock(),
+      });
+    }
+  }
+
+  private launchExecution(councilId: string, params: RoundLaunch): ActiveExecution {
     const controller = new AbortController();
     const usage: MutableTokenUsage = { inputTokens: 0, outputTokens: 0 };
     const exec: ActiveExecution = {
@@ -318,12 +361,7 @@ export class CouncilService implements CouncilServicePort {
     let settled = false;
     const runAsync = async (): Promise<CouncilRunResult> => {
       try {
-        return await this.executeLifecycle(
-          councilId,
-          exec,
-          params.startRound,
-          params.previousDecisionSummary,
-        );
+        return await this.executeLifecycle(councilId, exec, params);
       } finally {
         settled = true;
         if (onExternalAbort !== undefined && params.externalSignal !== undefined) {
@@ -347,8 +385,7 @@ export class CouncilService implements CouncilServicePort {
   private async executeLifecycle(
     councilId: string,
     exec: ActiveExecution,
-    startRound: number,
-    previousDecisionSummary: string | null,
+    { startRound, previousDecisionSummary, withoutWriteAccess }: RoundLaunch,
   ): Promise<CouncilRunResult> {
     const isCancelled = (): boolean => exec.cancelRequested || exec.controller.signal.aborted;
     try {
@@ -356,7 +393,13 @@ export class CouncilService implements CouncilServicePort {
       await executeCouncilFormat(
         {
           councilId,
-          turnRunner: this.deps.turnRunner,
+          turnRunner: recordingUsage(this.turnRunnerFor(withoutWriteAccess === true), (spent) => {
+            this.emit(councilId, {
+              type: "council.usage.recorded",
+              ...spent,
+              at: this.clock(),
+            });
+          }),
           signal: exec.controller.signal,
           usage: exec.usage,
           isCancelled,
@@ -385,10 +428,19 @@ export class CouncilService implements CouncilServicePort {
     }
   }
 
+  private turnRunnerFor(withoutWriteAccess: boolean): CouncilTurnRunner {
+    const { turnRunner } = this.deps;
+    if (!withoutWriteAccess) return turnRunner;
+    return {
+      canResume: (model) => turnRunner.canResume?.(model) === true,
+      runTurn: (request) => turnRunner.runTurn({ ...request, withoutWriteAccess }),
+    };
+  }
+
   private finalizeCancelled(councilId: string, exec: ActiveExecution): CouncilRunResult {
     const current = this.get(councilId);
     if (current !== null && !TERMINAL_STATUSES.has(current.status)) {
-      this.markWorkingSeatsCancelled(councilId);
+      this.markSeatsAbsent(councilId, ["working"], "cancelled");
       this.emit(councilId, {
         type: "council.status",
         status: "cancelled",
@@ -398,16 +450,20 @@ export class CouncilService implements CouncilServicePort {
     return { council: this.requireCouncil(councilId), usage: toTokenUsage(exec.usage) };
   }
 
-  private markWorkingSeatsCancelled(councilId: string): void {
+  private markSeatsAbsent(
+    councilId: string,
+    statuses: readonly CouncilSeatStatus[],
+    reason: string,
+  ): void {
     const current = this.requireCouncil(councilId);
     const now = this.clock();
     for (const seat of current.seats) {
-      if (seat.status === "working") {
+      if (statuses.includes(seat.status)) {
         this.emit(councilId, {
           type: "council.seat.updated",
           seatId: seat.seatId,
           status: "absent",
-          absentReason: "cancelled",
+          absentReason: reason,
           at: now,
         });
       }

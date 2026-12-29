@@ -14,6 +14,7 @@ import { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import { readSnapshot } from "@/domain/streams/snapshots.js";
 import { StreamHub } from "@/domain/streams/streamHub.js";
 import { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import { FolderRestores } from "@/domain/threads/folderRestores.js";
 import { ThreadService } from "@/domain/threads/threadService.js";
 import { createWorkspaceFiles } from "@/infrastructure/files/workspaceFiles.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
@@ -33,6 +34,9 @@ export interface ThreadTestRigOptions {
   git?: WorkspaceGit;
   /** Overrides the step clock, so a test can move time forward between phases. */
   clock?: () => string;
+  isMemoryShort?: () => boolean;
+  /** Overrides the in-memory store. The rig closes it. */
+  store?: Store;
 }
 
 export interface ThreadTestRig {
@@ -59,13 +63,14 @@ export function createThreadTestRig(options: ThreadTestRigOptions = {}): ThreadT
   const newId = (): string => `id-${(idSeq += 1)}`;
   const { logger, entries: logs } = recordingLogger();
 
-  const store = openSqliteStore({ path: ":memory:", clock });
+  const store = options.store ?? openSqliteStore({ path: ":memory:", clock });
   const liveOutput = new LiveOutputHub();
   const git = options.git ?? createWorkspaceForTests();
   const worktreesDir = createTempDir("chorus-wt-");
   const openCalls: Array<{ profileId: string; options: OpenSessionOptions }> = [];
 
   let providersRef: ProviderRegistry | null = null;
+  let threadsRef: ThreadService | null = null;
   const hub = new StreamHub({
     store,
     snapshot: (stream) =>
@@ -73,6 +78,7 @@ export function createThreadTestRig(options: ThreadTestRigOptions = {}): ThreadT
         threadRuns: 10,
         teamMessages: 20,
         providers: () => providersRef?.listEntries() ?? [],
+        unsavedNotice: (threadId) => threadsRef?.unsavedNotice(threadId) ?? null,
       }),
     limits: { maxEvents: 512, maxBytes: 2_097_152 },
   });
@@ -118,12 +124,17 @@ export function createThreadTestRig(options: ThreadTestRigOptions = {}): ThreadT
     providers,
     projects,
     git,
+    restores: new FolderRestores(git),
     worktreesDir,
     scratchDir,
     clock,
     newId,
     logger,
+    refreshStream: (stream) => hub.refresh(stream),
+    ...(options.isMemoryShort === undefined ? {} : { isMemoryShort: options.isMemoryShort }),
   });
+
+  threadsRef = threads;
 
   const waitFor = async (check: () => boolean, timeoutMs = 5000): Promise<void> => {
     const deadline = Date.now() + timeoutMs;

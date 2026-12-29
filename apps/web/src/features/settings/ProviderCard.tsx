@@ -1,4 +1,4 @@
-import type { PermissionMode, ProviderEntry, ProviderProfile } from "@chorus/core";
+import type { PermissionMode, ProviderEntry, ProviderKind, ProviderProfile } from "@chorus/core";
 import { useEffect, useState } from "react";
 
 import { useRpc } from "@/features/sync/useRpc";
@@ -30,6 +30,14 @@ const MODE_LABEL: Record<PermissionMode, string> = {
   edits: "Edits",
   auto: "Auto",
   full: "Full",
+};
+
+const LEAN_PROFILE = "Run with a Uriel-managed config: no user hooks, plugins or skills.";
+/** What happens there to a hook that can stop a tool, for the CLIs whose allow rules it may limit. */
+const LEAN_GUARD_HOOKS: Partial<Record<ProviderKind, string>> = {
+  claude:
+    " While a hook of yours can stop a tool, no saved allow rule counts, so an approval lasts one session.",
+  codex: " If a hook can stop a tool, all hooks stay.",
 };
 
 /** Studio 2-column provider card: probe/quota, models, binary path, quota meters, lean & sessions. */
@@ -308,7 +316,7 @@ export function ProviderCard({ entry }: { entry: ProviderEntry }) {
 
           <Switch
             label="Lean profile"
-            description="Run with a Uriel-managed config: no user hooks, plugins or skills."
+            description={LEAN_PROFILE + (LEAN_GUARD_HOOKS[profile.kind] ?? "")}
             checked={profile.lean}
             disabled={busy !== null}
             onChange={(lean) => void saveProfile({ lean })}

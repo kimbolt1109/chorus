@@ -60,6 +60,7 @@ export function quotaSnapshot(
       usedPercent: Math.min(window.usedPercent, 100),
       resetsAt: resetTime(window.resetsAt) ?? null,
       pool: null,
+      minutes: duration,
     });
   }
   return windows.length === 0 ? null : { profileId, windows, readAt, source };

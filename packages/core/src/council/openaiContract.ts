@@ -81,12 +81,20 @@ export interface ResolvedGatewayModel {
   readonly groupId: string | null;
 }
 
-/** Maps an OpenAI model id (e.g. "uriel/fugu", "uriel/council", "uriel/group/balanced") to Council parameters. */
+/**
+ * Maps an OpenAI model id (e.g. "uriel/fugu", "uriel/group/balanced") to Council parameters. Any
+ * other id, a foreign one included, runs a plain council: a name Uriel does not know must not pick
+ * the fugu loop, which costs the most.
+ */
 export function resolveGatewayModel(modelId: string): ResolvedGatewayModel {
-  const normalized = modelId.trim().toLowerCase();
+  const trimmed = modelId.trim();
+  const normalized = trimmed.toLowerCase();
   if (normalized.startsWith("uriel/group/")) {
-    const groupId = modelId.trim().slice("uriel/group/".length).trim();
-    return { format: "fugu", groupId: groupId === "" ? null : groupId };
+    const groupId = trimmed.slice("uriel/group/".length).trim();
+    if (groupId !== "") return { format: "fugu", groupId };
+  }
+  if (normalized === "uriel/fugu") {
+    return { format: "fugu", groupId: null };
   }
   if (normalized === "uriel/quick-poll" || normalized === "uriel/poll") {
     return { format: "quick_poll", groupId: null };
@@ -94,10 +102,7 @@ export function resolveGatewayModel(modelId: string): ResolvedGatewayModel {
   if (normalized === "uriel/debate") {
     return { format: "debate", groupId: null };
   }
-  if (normalized === "uriel/council") {
-    return { format: "council", groupId: null };
-  }
-  return { format: "fugu", groupId: null };
+  return { format: "council", groupId: null };
 }
 
 /** Extracts plain prompt + context text from an OpenAI messages array. */

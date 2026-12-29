@@ -10,6 +10,7 @@ export type StepOutcome =
 
 /** Everything one scripted step may touch while a turn plays. */
 export interface StepContext {
+  readonly profileId: string;
   readonly signal: AbortSignal;
   readonly cwd: string;
   readonly mode: PermissionMode;

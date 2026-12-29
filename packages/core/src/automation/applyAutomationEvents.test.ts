@@ -277,4 +277,19 @@ describe("applyAutomationEvent", () => {
     expect(state.deliveries[0]?.id).toBe("delivery-005");
     expect(state.deliveries.at(-1)?.id).toBe(`delivery-${(total - 1).toString().padStart(3, "0")}`);
   });
+
+  it("replaces a delivery whose result changed after it was logged", () => {
+    const started = delivery("delivery-1");
+    const later = delivery("delivery-2", "2026-12-06T11:00:00.000Z");
+    const failed = { ...started, status: "failed" as const, note: "The server restarted" };
+    const state = [started, later].reduce(
+      (current, entry) =>
+        applyAutomationEvent(current, { type: "delivery.added", delivery: entry }),
+      empty(),
+    );
+
+    const next = applyAutomationEvent(state, { type: "delivery.added", delivery: failed });
+
+    expect(next.deliveries).toEqual([failed, later]);
+  });
 });

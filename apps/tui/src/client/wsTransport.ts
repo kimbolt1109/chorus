@@ -1,5 +1,7 @@
 import {
+  describeNoAnswer,
   HEARTBEAT_INTERVAL_MS,
+  requestLimitMs,
   RpcMethods,
   ServerFrameSchema,
   type ClientFrame,
@@ -43,8 +45,11 @@ export interface WsTransportOptions {
   readonly wsUrl: string;
   readonly createWebSocket?: (url: string) => WebSocketLike;
   readonly heartbeatIntervalMs?: number;
+  /** Replaces the limit each method has of its own. */
   readonly requestTimeoutMs?: number;
+  /** Tries again after a connection that had opened is lost, until it is back. */
   readonly autoReconnect?: boolean;
+  /** The first pause; each further one is twice as long, up to 15 seconds. */
   readonly reconnectDelayMs?: number;
 }
 
@@ -74,8 +79,8 @@ interface ActiveSubscription {
 }
 
 const WS_OPEN = 1;
-const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_RECONNECT_DELAY_MS = 1_000;
+const MAX_RECONNECT_DELAY_MS = 15_000;
 
 function parseServerFrame(rawData: unknown): ServerFrame | null {
   if (typeof rawData !== "string") return null;
@@ -93,7 +98,6 @@ function parseServerFrame(rawData: unknown): ServerFrame | null {
 export function createWsTransport(options: WsTransportOptions): WsTransport {
   const createSocket = options.createWebSocket ?? ((url: string) => new WebSocket(url));
   const heartbeatMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
-  const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const autoReconnect = options.autoReconnect ?? false;
   const reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
 
@@ -108,6 +112,7 @@ export function createWsTransport(options: WsTransportOptions): WsTransport {
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let nextId = 1;
   let everOpened = false;
+  let failedAttempts = 0;
   let closedExplicitly = false;
 
   function setState(next: ConnectionState): void {
@@ -203,6 +208,29 @@ export function createWsTransport(options: WsTransportOptions): WsTransport {
     if (frame.t !== "pong") handleSubscriptionFrame(frame);
   }
 
+  function scheduleReconnect(): void {
+    setState("reconnecting");
+    const delay = Math.min(reconnectDelayMs * 2 ** failedAttempts, MAX_RECONNECT_DELAY_MS);
+    failedAttempts += 1;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (!closedExplicitly) void connect().catch(() => undefined);
+    }, delay);
+    reconnectTimer.unref?.();
+  }
+
+  /** What follows a connection that was lost or could not be made. */
+  function handleLoss(error: UrielRpcError): void {
+    if (error.code === "unauthorized") {
+      setState("unauthorized");
+      for (const [subId, sub] of subscriptions) {
+        subscriptions.delete(subId);
+        sub.handlers.onEnd?.("closed", error.message);
+      }
+    } else if (autoReconnect && everOpened) scheduleReconnect();
+    else setState("disconnected");
+  }
+
   function connect(): Promise<void> {
     if (state === "open") return Promise.resolve();
     if (connectPromise !== null) return connectPromise;
@@ -233,6 +261,7 @@ export function createWsTransport(options: WsTransportOptions): WsTransport {
         if (socket !== current || closedExplicitly) return;
         settled = true;
         everOpened = true;
+        failedAttempts = 0;
         connectPromise = null;
         setState("open");
         heartbeatTimer = setInterval(() => sendFrame({ t: "ping" }), heartbeatMs);
@@ -259,33 +288,11 @@ export function createWsTransport(options: WsTransportOptions): WsTransport {
         );
         rejectPending(err);
 
+        if (closedExplicitly) setState("closed");
+        else handleLoss(err);
         if (!settled) {
           settled = true;
-          setState(unauthorized ? "unauthorized" : "disconnected");
           rejectConnect(err);
-          return;
-        }
-        if (closedExplicitly) {
-          setState("closed");
-          return;
-        }
-        if (unauthorized) {
-          setState("unauthorized");
-          for (const [subId, sub] of subscriptions) {
-            subscriptions.delete(subId);
-            sub.handlers.onEnd?.("closed", err.message);
-          }
-          return;
-        }
-        if (autoReconnect) {
-          setState("reconnecting");
-          reconnectTimer = setTimeout(() => {
-            reconnectTimer = null;
-            if (!closedExplicitly) void connect().catch(() => undefined);
-          }, reconnectDelayMs);
-          reconnectTimer.unref?.();
-        } else {
-          setState("disconnected");
         }
       };
     });
@@ -334,10 +341,11 @@ export function createWsTransport(options: WsTransportOptions): WsTransport {
 
     return new Promise<TResult>((resolveReq, rejectReq) => {
       const id = nextId++;
+      const limitMs = options.requestTimeoutMs ?? requestLimitMs(method);
       const timer = setTimeout(() => {
         pending.delete(id);
-        rejectReq(new UrielRpcError("timeout", `${method} timed out`));
-      }, requestTimeoutMs);
+        rejectReq(new UrielRpcError("timeout", describeNoAnswer(limitMs)));
+      }, limitMs);
       timer.unref?.();
 
       pending.set(id, {

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   AGENT_MEMORY_BYTES,
   FreeMemoryTracker,
+  isMemoryShort,
   MEMORY_REREAD_MS,
   MEMORY_RESERVE_BYTES,
   memoryParallelCap,
@@ -82,12 +83,38 @@ describe("FreeMemoryTracker", () => {
     expect(reads()).toBe(2);
   });
 
+  it("reads again when it is told to forget its reading", () => {
+    const { tracker, setFree } = trackerWith(MEMORY_RESERVE_BYTES);
+    tracker.freeBytes(1);
+    setFree(MEMORY_RESERVE_BYTES + AGENT_MEMORY_BYTES);
+
+    tracker.forget();
+
+    expect(tracker.freeBytes(1)).toBe(MEMORY_RESERVE_BYTES + AGENT_MEMORY_BYTES);
+  });
+
+  it("adds what came free to its reading and never takes from it", () => {
+    const tracker = new FreeMemoryTracker({ freeBytes: () => 3_000 * AGENT_MEMORY_BYTES });
+    tracker.credit(AGENT_MEMORY_BYTES);
+    tracker.freeBytes(0);
+    tracker.credit(AGENT_MEMORY_BYTES);
+    tracker.credit(-5 * AGENT_MEMORY_BYTES);
+    expect(tracker.freeBytes(1)).toBe(3_000 * AGENT_MEMORY_BYTES);
+  });
+
   it("never reports less than zero", () => {
     const { tracker } = trackerWith(AGENT_MEMORY_BYTES);
 
     tracker.freeBytes(0);
 
     expect(tracker.freeBytes(4)).toBe(0);
+  });
+});
+
+describe("isMemoryShort", () => {
+  it("is true only when less than the reserve is free", () => {
+    expect(isMemoryShort({ freeBytes: () => MEMORY_RESERVE_BYTES - 1 })).toBe(true);
+    expect(isMemoryShort({ freeBytes: () => MEMORY_RESERVE_BYTES })).toBe(false);
   });
 });
 

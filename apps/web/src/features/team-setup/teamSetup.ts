@@ -1,11 +1,13 @@
 import {
   compileGroup,
   GroupPolicySchema,
+  NEW_USAGE_LIMIT,
   type Group,
   type GroupMember,
   type ModelRef,
   type Strength,
   type TeamOptions,
+  type UsageReserve,
 } from "@chorus/core";
 
 /** A model that builds, and how hard the work it is trusted with may be. */
@@ -21,9 +23,13 @@ export interface TeamRules {
   maxReviewRounds: number;
   passScore: number;
   usageCutoffPercent: number;
+  /** With it, new tasks leave some of each tool to the owner, and the number is for the others. */
+  usageReserve?: UsageReserve;
   requirePlanApproval: boolean;
   requireFinalApproval: boolean;
   checkCommand: string | null;
+  /** Runs the check command on each task before its review, not only on the combined work. */
+  checkBeforeReview: boolean;
 }
 
 /** Who works on one run: chosen when the run starts, never saved as a setting. */
@@ -39,10 +45,11 @@ export const DEFAULT_TEAM_RULES: TeamRules = {
   reviewersPerTask: 1,
   maxReviewRounds: 3,
   passScore: 80,
-  usageCutoffPercent: 90,
+  ...NEW_USAGE_LIMIT,
   requirePlanApproval: true,
   requireFinalApproval: true,
   checkCommand: null,
+  checkBeforeReview: true,
 };
 
 /** The range each number may take, matching the engine's own limits. */
@@ -77,9 +84,11 @@ function rulesFromOptions(options: TeamOptions): TeamRules {
     maxReviewRounds: options.maxReviewRounds,
     passScore: options.passScore,
     usageCutoffPercent: options.usageCutoffPercent,
+    usageReserve: options.usageReserve,
     requirePlanApproval: options.requirePlanApproval,
     requireFinalApproval: options.requireFinalApproval,
     checkCommand: options.checkCommand,
+    checkBeforeReview: options.checkBeforeReview ?? true,
   };
 }
 
@@ -90,7 +99,7 @@ function rulesFromOptions(options: TeamOptions): TeamRules {
  */
 export function setupToOptions(setup: TeamSetup): TeamOptions | null {
   if (setup.lead === null || setup.builders.length === 0) return null;
-  const { checkCommand, ...policy } = setup.rules;
+  const { checkCommand, checkBeforeReview, ...policy } = setup.rules;
   const members: GroupMember[] = [
     { id: "lead", ref: setup.lead, seats: ["lead", "judge"], strength: "heavy", lens: null },
     ...setup.builders.map((builder, index): GroupMember => ({
@@ -115,7 +124,7 @@ export function setupToOptions(setup: TeamSetup): TeamOptions | null {
     policy: GroupPolicySchema.parse(policy),
     advancedRouting: null,
   };
-  return { ...compileGroup(group), checkCommand };
+  return { ...compileGroup(group), checkCommand, checkBeforeReview };
 }
 
 /**
@@ -162,9 +171,11 @@ export function setupFromGroup(group: Group): TeamSetup {
       maxReviewRounds: policy.maxReviewRounds,
       passScore: policy.passScore,
       usageCutoffPercent: policy.usageCutoffPercent,
+      usageReserve: policy.usageReserve,
       requirePlanApproval: policy.requirePlanApproval,
       requireFinalApproval: policy.requireFinalApproval,
       checkCommand: null,
+      checkBeforeReview: true,
     },
   };
 }

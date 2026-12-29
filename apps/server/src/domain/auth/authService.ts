@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 
 import {
   DevicePermissionsSchema,
@@ -11,12 +11,16 @@ import { z } from "zod";
 
 import type { Store } from "@/domain/persistence/store.js";
 
-import type {
-  AuthServicePort,
-  PairedDeviceToken,
-  PairingCodeResult,
-  RpcCallerContext,
+import {
+  HOST_CALLER,
+  type AuthServicePort,
+  type PairedDeviceToken,
+  type PairingCodeResult,
+  type RpcCallerContext,
+  type TokenSource,
 } from "./authPort.js";
+import { isSameSecret, sha256Digest } from "./secrets.js";
+import type { TerminalJoin } from "./terminalJoin.js";
 
 const DEVICES_KEY = "auth.devices";
 const DEFAULT_CODE_TTL_MS = 10 * 60 * 1000;
@@ -43,6 +47,8 @@ const StoredDevicesSchema = z.array(StoredDeviceSchema);
 export interface AuthServiceDeps {
   store: Store;
   sessionToken: string;
+  /** Knows the key with which a second `uriel` comes in; left out, none does. */
+  terminalJoin?: Pick<TerminalJoin, "accepts">;
   clock: () => string;
   newId: () => string;
   pairingUrls: () => string[];
@@ -51,15 +57,19 @@ export interface AuthServiceDeps {
 }
 
 interface PendingCode {
+  normalized: string;
   expiresAtMs: number;
+  permissions: DevicePermissions;
 }
 
 export class AuthService implements AuthServicePort {
   readonly sessionToken: string;
   private readonly codeTtlMs: number;
   private readonly lastSeenThrottleMs: number;
-  private readonly pendingCodes = new Map<string, PendingCode>();
+  /** Only the newest code works, so switching a code to view only also limits who scanned the old one. */
+  private pendingCode: PendingCode | null = null;
   private readonly revocationListeners = new Set<(deviceId: string) => void>();
+  private readonly permissionListeners = new Set<(deviceId: string) => void>();
 
   constructor(private readonly deps: AuthServiceDeps) {
     this.sessionToken = deps.sessionToken;
@@ -67,14 +77,17 @@ export class AuthService implements AuthServicePort {
     this.lastSeenThrottleMs = deps.lastSeenThrottleMs ?? DEFAULT_LAST_SEEN_THROTTLE_MS;
   }
 
-  verifyToken(token: string): boolean {
-    return this.authenticateToken(token) !== null;
+  verifyToken(token: string, source?: TokenSource): boolean {
+    return this.authenticateToken(token, source) !== null;
   }
 
-  authenticateToken(token: string): RpcCallerContext | null {
+  authenticateToken(token: string, source: TokenSource = "network"): RpcCallerContext | null {
     if (token.length === 0) return null;
-    if (this.sessionToken.length > 0 && constantTimeStringEqual(token, this.sessionToken)) {
+    if (this.sessionToken.length > 0 && isSameSecret(token, this.sessionToken)) {
       return { deviceId: null, permissions: { filesystemWrite: true } };
+    }
+    if (source === "this-computer" && this.deps.terminalJoin?.accepts(token) === true) {
+      return { ...HOST_CALLER, joined: true };
     }
 
     const incomingDigest = sha256Digest(token);
@@ -119,6 +132,7 @@ export class AuthService implements AuthServicePort {
       );
       return stored;
     });
+    for (const listener of this.permissionListeners) listener(deviceId);
     return toPublicDevice(updated);
   }
 
@@ -127,18 +141,21 @@ export class AuthService implements AuthServicePort {
     return () => this.revocationListeners.delete(listener);
   }
 
-  createPairingCode(): PairingCodeResult {
-    const nowMs = parseTimestamp(this.deps.clock());
-    this.pruneExpiredCodes(nowMs);
+  onDevicePermissionsChanged(listener: (deviceId: string) => void): () => void {
+    this.permissionListeners.add(listener);
+    return () => this.permissionListeners.delete(listener);
+  }
 
-    const normalized = this.mintUniqueCode();
-    const expiresAtMs = nowMs + this.codeTtlMs;
-    this.pendingCodes.set(normalized, { expiresAtMs });
+  createPairingCode(permissions: DevicePermissions = { filesystemWrite: true }): PairingCodeResult {
+    const normalized = generateCode();
+    const expiresAtMs = parseTimestamp(this.deps.clock()) + this.codeTtlMs;
+    this.pendingCode = { normalized, expiresAtMs, permissions };
 
     return {
       code: `${normalized.slice(0, 3)}-${normalized.slice(3)}`,
       expiresAt: new Date(expiresAtMs).toISOString(),
       urls: this.deps.pairingUrls(),
+      permissions,
     };
   }
 
@@ -153,16 +170,11 @@ export class AuthService implements AuthServicePort {
 
     const now = this.deps.clock();
     const nowMs = parseTimestamp(now);
-    const normalized = normalizeCode(code);
-    if (normalized.length === 0) {
+    const entry = this.pendingCode;
+    if (entry === null || !isSameSecret(normalizeCode(code), entry.normalized)) {
       throw new ValidationError("Invalid or expired pairing code");
     }
-
-    const entry = this.pendingCodes.get(normalized);
-    if (entry === undefined) {
-      throw new ValidationError("Invalid or expired pairing code");
-    }
-    this.pendingCodes.delete(normalized);
+    this.pendingCode = null;
     if (entry.expiresAtMs <= nowMs) {
       throw new ValidationError("Invalid or expired pairing code");
     }
@@ -174,7 +186,7 @@ export class AuthService implements AuthServicePort {
       tokenHash: sha256Hex(token),
       createdAt: now,
       lastSeenAt: null,
-      permissions: { filesystemWrite: true },
+      permissions: entry.permissions,
     };
 
     this.deps.store.transaction((tx) => {
@@ -224,20 +236,6 @@ export class AuthService implements AuthServicePort {
       if (changed) tx.setValue(DEVICES_KEY, updated);
     });
   }
-
-  private mintUniqueCode(): string {
-    for (let attempt = 0; attempt < 32; attempt += 1) {
-      const candidate = generateCode();
-      if (!this.pendingCodes.has(candidate)) return candidate;
-    }
-    return generateCode();
-  }
-
-  private pruneExpiredCodes(nowMs: number): void {
-    for (const [code, entry] of this.pendingCodes) {
-      if (entry.expiresAtMs <= nowMs) this.pendingCodes.delete(code);
-    }
-  }
 }
 
 function generateCode(): string {
@@ -254,16 +252,8 @@ function normalizeCode(code: string): string {
   return code.replace(/[\s-]+/g, "").toUpperCase();
 }
 
-function sha256Digest(value: string): Buffer {
-  return createHash("sha256").update(value, "utf8").digest();
-}
-
 function sha256Hex(value: string): string {
   return sha256Digest(value).toString("hex");
-}
-
-function constantTimeStringEqual(left: string, right: string): boolean {
-  return timingSafeEqual(sha256Digest(left), sha256Digest(right));
 }
 
 function parseTimestamp(iso: string): number {

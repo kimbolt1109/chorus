@@ -1,16 +1,22 @@
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { existsSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { emitKeypressEvents, type Key } from "node:readline";
 
-import type { PermissionMode } from "@chorus/core";
+import {
+  needsDeliberateApproval,
+  describeLightThread,
+  lightModeOf,
+  type PermissionMode,
+  type Run,
+  whenLightCounts,
+} from "@chorus/core";
 
+import type { StartedServer } from "@/bootstrap/serverProcess.js";
 import type { UrielClient } from "@/client/urielClient.js";
+import { openInBrowser } from "@/bootstrap/browser.js";
 import { readClipboard, type ClipboardContent } from "@/bootstrap/clipboard.js";
 import type { TuiConfig } from "@/config.js";
-import { attachTui } from "@/terminalAttach.js";
+import type { attachTui } from "@/terminalAttach.js";
 import {
   CURSOR_HIDE,
   CURSOR_SHOW,
@@ -30,6 +36,7 @@ import {
   createTextInput,
   deleteForward,
   insertText,
+  isBlank,
   killToLineEnd,
   killToLineStart,
   moveDown,
@@ -45,12 +52,20 @@ import {
   type TextInput,
 } from "@/ui/textInput.js";
 import { createActions, keyContext, type Actions } from "./actions.js";
+import { deleteThreadQuestion } from "./deleteThread.js";
+import { editInEditor, keepEdit } from "./editor.js";
 import { findInTranscript } from "./find.js";
-import { resumeThreads, type LaunchMode } from "./launch.js";
+import { resumeThreads, threadFolder, type LaunchMode } from "./launch.js";
+import { forgetErased } from "./promptDraft.js";
+import { createRemember } from "./remember.js";
+import { revertTurnQuestion } from "./revertTurn.js";
+import { serverLostNotice } from "./serverLost.js";
 import { nextFocus, resolveKey, type Command, type EditOp, type KeyStroke } from "./keymap.js";
 import {
   activeToast,
+  agentsAtWork,
   createAppState,
+  latestRun,
   openRequest,
   sidebarThreads,
   threadBusy,
@@ -64,6 +79,7 @@ import { runTerminal } from "./terminalSession.js";
 import { createMouseFilter, detectMouse, type MouseInput } from "@/ui/mouse.js";
 import type { Fold } from "@/views/transcript.js";
 import { slashMatches, takesArgument } from "@/views/composer.js";
+import { dockChoices, REFUSAL } from "@/views/dock.js";
 import { FRAME_MS, overlaySize, renderLayout, type LayoutResult } from "@/views/layout.js";
 import {
   adjustDraftField,
@@ -81,6 +97,7 @@ import { workspaceFor } from "./screens/listScreen.js";
 import { createTeamsScreen } from "./screens/teams.js";
 import { createCouncilsScreen } from "./screens/councils.js";
 import { createLayersScreen } from "./screens/layers.js";
+import { createPlaybookScreen } from "./screens/playbook.js";
 import { createAutomationStore } from "./screens/automationStore.js";
 import { createWorkflowsScreen } from "./screens/workflows.js";
 import { createSchedulesScreen } from "./screens/schedules.js";
@@ -104,6 +121,8 @@ export interface WorkbenchDeps {
   readonly launchThreadId?: string;
   /** Clipboard reader for Ctrl+V / Alt+V; tests inject a fake. */
   readonly readClipboardFn?: () => Promise<ClipboardContent>;
+  /** Set when this process started or joined the server: tells when that server is gone. */
+  readonly onServerLost?: StartedServer["onLost"];
 }
 
 export interface Workbench {
@@ -168,32 +187,6 @@ export function applyEdit(input: TextInput, op: EditOp): TextInput {
   }
 }
 
-/** The editor the owner configured, or the platform's default. */
-export function editorCommand(env: NodeJS.ProcessEnv): { command: string; args: string[] } {
-  const configured = (env.VISUAL ?? env.EDITOR ?? "").trim();
-  if (configured !== "") {
-    const [command, ...args] = configured.split(/\s+/);
-    return { command: command ?? configured, args };
-  }
-  return process.platform === "win32"
-    ? { command: "notepad.exe", args: [] }
-    : { command: "vi", args: [] };
-}
-
-/** Runs the OS handler for a URL. */
-export function openInBrowser(url: string): void {
-  if (process.platform === "win32") {
-    spawn("cmd", ["/c", "start", "", url], {
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true,
-    }).unref();
-    return;
-  }
-  const command = process.platform === "darwin" ? "open" : "xdg-open";
-  spawn(command, [url], { detached: true, stdio: "ignore" }).unref();
-}
-
 /** The modal a fresh `/new` opens, with the launch project, last provider and mode preselected. */
 export function newThreadModal(state: AppState, actions: Actions): Modal {
   const defaults = actions.defaults();
@@ -213,6 +206,7 @@ export function newThreadModal(state: AppState, actions: Actions): Modal {
       modelIndex: 0,
       mode: defaults.mode,
       worktree: false,
+      light: false,
       title: "",
     },
   };
@@ -235,21 +229,56 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   let lastKeyAt = now();
   let requestId: string | null = null;
   let requestSeenAt = 0;
+  /** What a request had got when it left the screen, for an owner who comes back to its thread. */
+  const begun = new Map<
+    string,
+    Pick<AppState, "questionIndex" | "answers"> & { readonly written: string | null }
+  >();
+  /** The words in the prompt were written as an answer to the open request on an earlier visit. */
+  let isAnswerBegun = false;
+  /** The turn the open question names: a newer one can start before it is answered. */
+  let reverting: Run | null = null;
 
   function set(updater: (previous: AppState) => AppState): void {
-    state = updater(state);
+    state = forgetErased(updater(state));
     const nextRequest = openRequest(state)?.request.id ?? null;
     if (nextRequest !== requestId) {
+      const closed = requestId;
+      if (closed !== null) {
+        const { questionIndex, answers, isDraftMessage, draft } = state;
+        begun.set(closed, { questionIndex, answers, written: isDraftMessage ? null : draft.text });
+      }
       requestId = nextRequest;
       requestSeenAt = now();
-      state = { ...state, dockIndex: 0 };
+      const earlier = requestId === null ? undefined : begun.get(requestId);
+      isAnswerBegun = !isBlank(state.draft) && earlier?.written === state.draft.text;
+      const { questionIndex, answers } = earlier ?? { questionIndex: 0, answers: {} };
+      state = { ...state, dockIndex: 0, questionIndex, answers };
+      if (closed !== null) actions.questions.close(closed);
     }
+    // Words begun before the question could be read are a message, for as long as any are left.
+    const isDraftMessage =
+      requestId !== null &&
+      !isBlank(state.draft) &&
+      (state.isDraftMessage || (!isAnswerBegun && now() - requestSeenAt < REQUEST_GRACE_MS));
+    if (isDraftMessage !== state.isDraftMessage) state = { ...state, isDraftMessage };
     for (const listener of [...listeners]) listener();
   }
 
   const unsubscribeConnection = client.onStateChange((connection) => {
     set((previous) => ({ ...previous, connection }));
     if (connection === "open") void startStreams();
+  });
+
+  deps.onServerLost?.((reason, next) => {
+    client.close();
+    actions.questions.returnMessage();
+    const hasDraft = state.draft.text.trim() !== "" || state.attachments.length > 0;
+    set((previous) => ({
+      ...previous,
+      toast: null,
+      modal: serverLostNotice(reason, hasDraft, next),
+    }));
   });
 
   const actions = createActions({
@@ -297,6 +326,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       set((previous) => toast(previous, kind, text, now()));
     },
     openThread: async (threadId) => {
+      screens[state.screen]?.leave();
       set((previous) => ({ ...previous, screen: "thread" }));
       await actions.openThread(threadId);
     },
@@ -329,10 +359,17 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     workspace: () => workspaceFor(state),
     theme: () => theme,
     editText: (title, initial) => editText(title, initial),
-    openUrl: (url) => openInBrowser(url),
+    keepEdit,
+    openUrl: (url) => {
+      if (!openInBrowser(url, config.env)) {
+        host.toast("danger", "That is not a web address, so it was not opened.");
+      }
+    },
     repaint: () => paintSoon(),
+    now,
   };
 
+  const remember = createRemember(host, now);
   const screens: Partial<Record<AppState["screen"], Screen>> = {};
   const automation = createAutomationStore(host);
 
@@ -349,6 +386,9 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         break;
       case "layers":
         screens.layers = createLayersScreen(host);
+        break;
+      case "playbook":
+        screens.playbook = createPlaybookScreen(host);
         break;
       case "workflows":
         screens.workflows = createWorkflowsScreen(host, automation);
@@ -430,28 +470,15 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   async function editText(title: string, initial: string): Promise<string | null> {
     const stdin = deps.stdin ?? process.stdin;
     const stdout = deps.stdout ?? process.stdout;
-    const dir = mkdtempSync(join(tmpdir(), "uriel-edit-"));
-    const file = join(dir, basename(title).replace(/[^\w.-]/g, "_") || "note.md");
-    writeFileSync(file, initial, "utf8");
     suspended = true;
     if (stdin.isTTY && stdin.setRawMode) stdin.setRawMode(false);
     stdout.write(leaveAltScreen());
-    const editor = editorCommand(config.env);
     try {
-      await new Promise<void>((resolve) => {
-        const child = spawn(editor.command, [...editor.args, file], {
-          stdio: "inherit",
-          shell: process.platform === "win32",
-        });
-        child.once("exit", () => resolve());
-        child.once("error", () => resolve());
-      });
-      const text = readFileSync(file, "utf8");
-      return text === initial ? null : text;
-    } catch {
+      return await editInEditor(title, initial, config.env);
+    } catch (error) {
+      host.toast("danger", error instanceof Error ? error.message : String(error));
       return null;
     } finally {
-      rmSync(dir, { recursive: true, force: true });
       suspended = false;
       if (stdin.isTTY && stdin.setRawMode) stdin.setRawMode(true);
       previousFrame = null;
@@ -594,10 +621,13 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         return;
       }
       case "help":
+      case "notice":
       case "diff": {
-        const { height } = overlaySize(screenSize.width, screenSize.height);
-        const limit = maxModalOffset(modal, height);
-        const offset = Math.max(0, Math.min(limit, modal.offset + delta));
+        const limit = maxModalOffset(
+          modal,
+          overlaySize(modal, screenSize.width, screenSize.height),
+        );
+        const offset = Math.max(0, Math.min(limit, (modal.offset ?? 0) + delta));
         set((previous) => ({ ...previous, modal: { ...modal, offset } }));
         return;
       }
@@ -648,7 +678,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         }));
         return;
       case "newThread": {
-        const field = (((modal.draft.field + delta) % 5) + 5) % 5;
+        const field = (((modal.draft.field + delta) % 6) + 6) % 6;
         const draft: NewThreadDraft = { ...modal.draft, field };
         set((previous) => ({ ...previous, modal: { kind: "newThread", draft } }));
         return;
@@ -676,7 +706,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   }
 
   function findModal(query: TextInput): Modal {
-    const hits = findInTranscript(state.thread, query.text);
+    const hits = findInTranscript(state.thread, query.text, state.liveOutput);
     return {
       kind: "find",
       query,
@@ -940,7 +970,6 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       actions.toast("danger", "Pick a provider and a model first.");
       return;
     }
-    const text = state.draft.text.trim();
     set((previous) => ({ ...previous, modal: null }));
     await actions.createThread({
       projectId: project?.id ?? null,
@@ -948,9 +977,38 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       model: { model: model.model, ...(model.effort === null ? {} : { effort: model.effort }) },
       mode: modal.draft.mode,
       worktree: modal.draft.worktree,
-      firstMessage: text === "" ? null : text,
+      light: modal.draft.light && provider.capabilities.lightThreads !== undefined,
     });
-    if (text !== "") actions.clearDraft();
+  }
+
+  /** Switches the open thread between light and the owner's full setup. */
+  async function toggleLight(): Promise<void> {
+    const thread = state.thread?.thread;
+    if (thread === undefined) {
+      actions.toast("info", "Open a thread first, or choose Light for a new one with /new.");
+      return;
+    }
+    const provider = state.shell.providers.find((entry) => entry.profile.id === thread.profileId);
+    const mode = lightModeOf(thread, provider?.capabilities);
+    if (provider === undefined || mode === undefined) {
+      actions.toast("info", "This thread has no light mode.");
+      return;
+    }
+    const light = thread.light !== true;
+    const when = whenLightCounts(provider.capabilities);
+    if (!(await actions.updateThread({ light }))) return;
+    if (!light) {
+      actions.toast("info", `Full setup ${when}.`);
+      return;
+    }
+    set((previous) => ({
+      ...previous,
+      modal: {
+        kind: "notice",
+        title: `Light ${when}`,
+        rows: [describeLightThread(mode)],
+      },
+    }));
   }
 
   // ---------------------------------------------------------------------
@@ -985,13 +1043,16 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         if (thread !== undefined) await actions.updateThread({ pinned: !thread.pinned });
         return;
       }
+      case "light":
+        await toggleLight();
+        return;
       case "settle": {
         const thread = state.thread?.thread;
         if (thread !== undefined) {
-          await actions.updateThread({
-            lifecycle: thread.lifecycle === "settled" ? "active" : "settled",
-          });
-          actions.toast("info", thread.lifecycle === "settled" ? "Reopened." : "Settled.");
+          const reopen = thread.lifecycle === "settled";
+          if (await actions.updateThread({ lifecycle: reopen ? "active" : "settled" })) {
+            actions.toast("info", reopen ? "Reopened." : "Settled.");
+          }
         }
         return;
       }
@@ -1009,46 +1070,33 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         }));
         return;
       case "archiveDo":
-        await actions.updateThread({ archived: true });
-        actions.toast("success", "Archived.");
+        if (await actions.updateThread({ archived: true })) actions.toast("success", "Archived.");
         return;
-      case "revert":
-        set((previous) => ({
-          ...previous,
-          modal: {
-            kind: "confirm",
-            title: "Revert the last turn?",
-            body: "The workspace is restored to the checkpoint taken before that turn.",
-            label: "Revert",
-            command: "revertDo",
-            argument: null,
-          },
-        }));
+      case "revert": {
+        const run = latestRun(state);
+        reverting = run;
+        if (run === null) {
+          actions.toast("info", "This thread has no turn to revert.");
+          return;
+        }
+        set((previous) => ({ ...previous, modal: revertTurnQuestion(run) }));
         return;
+      }
       case "revertDo":
-        await actions.revertLastTurn();
+        if (reverting !== null) await actions.revertTurn(reverting);
         return;
-      case "delete":
-        set((previous) => ({
-          ...previous,
-          modal: {
-            kind: "confirm",
-            title: "Delete this thread?",
-            body: "The thread and its transcript are removed. This cannot be undone.",
-            label: "Delete",
-            command: "deleteDo",
-            argument: null,
-          },
-        }));
+      case "delete": {
+        const thread = state.thread?.thread;
+        if (thread !== undefined) {
+          set((previous) => ({ ...previous, modal: deleteThreadQuestion(thread) }));
+        }
+        return;
+      }
+      case "rememberDo":
+        await remember.write();
         return;
       case "deleteDo":
-        if (state.thread !== null) {
-          await client
-            .request("threads.delete", { threadId: state.thread.thread.id })
-            .catch(() => undefined);
-        }
-        set((previous) => ({ ...previous, thread: null, modal: null }));
-        actions.toast("success", "Deleted.");
+        if (await actions.deleteThread()) actions.toast("success", "Deleted.");
         return;
       case "sidebar":
         set((previous) => ({ ...previous, sidebarHidden: !previous.sidebarHidden }));
@@ -1060,6 +1108,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       case "teams":
       case "councils":
       case "layers":
+      case "playbook":
       case "workflows":
       case "schedules":
       case "timers":
@@ -1080,6 +1129,13 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     const request = openRequest(state);
     if (request === null) return;
     if (request.request.kind === "approval") {
+      const thread = state.thread?.thread;
+      const folder = thread === undefined ? null : threadFolder(state.shell.projects, thread);
+      const isDeliberate = needsDeliberateApproval(request.request, folder);
+      if (isDeliberate && (action === "allow_once" || action === "allow_always")) {
+        actions.toast("info", "This leaves the project or the sandbox. Choose with →, then enter.");
+        return;
+      }
       if (
         action === "allow_once" ||
         action === "allow_always" ||
@@ -1098,7 +1154,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         await actions.decide(request, { type: "decline", note: "Denied from the terminal" });
         return;
       }
-      const { options } = request.request;
+      const options = dockChoices(request.request, folder);
       if (action === "next" || action === "prev") {
         const step = action === "next" ? 1 : -1;
         set((previous) => ({
@@ -1108,51 +1164,19 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         return;
       }
       const chosen = action === "submit" ? options[state.dockIndex] : undefined;
-      if (chosen !== undefined) {
+      if (chosen === REFUSAL) await handleDock("decline");
+      else if (chosen !== undefined) {
         await actions.decide(request, { type: "option", optionId: chosen.id });
       }
       return;
     }
 
-    if (typeof action === "object" && action.kind === "digit") {
-      const question = request.request.questions[state.questionIndex];
-      const choice = question?.choices[action.value - 1];
-      if (question === undefined || choice === undefined) return;
-      const existing = state.answers[question.id];
-      const next = question.multiSelect
-        ? [
-            ...(existing === undefined
-              ? []
-              : existing.split(", ").filter((item) => item !== choice)),
-            choice,
-          ].join(", ")
-        : choice;
-      set((previous) => ({
-        ...previous,
-        answers: { ...previous.answers, [question.id]: next },
-        draft: setText(previous.draft, question.multiSelect ? "" : next),
-      }));
-      return;
-    }
-    if (action === "submit") {
-      await actions.submitQuestionAnswer();
-      return;
-    }
-    if (action === "skip") {
-      await actions.decide(request, { type: "decline", note: "Skipped the question" });
-      return;
-    }
-    if (action === "next" || action === "prev") {
-      const count = request.request.questions.length;
-      set((previous) => ({
-        ...previous,
-        questionIndex: Math.max(
-          0,
-          Math.min(count - 1, previous.questionIndex + (action === "next" ? 1 : -1)),
-        ),
-        draft: clearDraft(previous.draft),
-      }));
-    }
+    if (typeof action === "object") actions.questions.pick(action.value);
+    else if (action === "submit") await actions.questions.submit();
+    else if (action === "aside") actions.questions.setMessageAside();
+    else if (action === "next") actions.questions.move(1);
+    else if (action === "prev") actions.questions.move(-1);
+    else if (action === "skip") await actions.questions.skip();
   }
 
   const SLASH_MODES: Record<string, PermissionMode> = {
@@ -1168,6 +1192,8 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     "/councils": "councils",
     "/layer": "layers",
     "/layers": "layers",
+    "/playbook": "playbook",
+    "/learn": "playbook",
     "/workflows": "workflows",
     "/schedules": "schedules",
     "/timers": "timers",
@@ -1236,12 +1262,19 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         if (argument === "") actions.toast("info", "Usage: /rename <title>");
         else await actions.updateThread({ title: argument });
         return true;
+      case "/remember":
+        await remember.propose(argument);
+        return true;
       case "/pin": {
         actions.clearDraft();
         const thread = state.thread?.thread;
         if (thread !== undefined) await actions.updateThread({ pinned: !thread.pinned });
         return true;
       }
+      case "/light":
+        actions.clearDraft();
+        await runAction("light");
+        return true;
       case "/settle":
         actions.clearDraft();
         await runAction("settle");
@@ -1370,7 +1403,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
 
   /** Ctrl+V / Alt+V: reads the system clipboard (image or text) and feeds it to `handlePaste`. */
   async function pasteFromClipboard(): Promise<void> {
-    const read = deps.readClipboardFn ?? (() => readClipboard());
+    const read = deps.readClipboardFn ?? (() => readClipboard({ env: config.env }));
     const content = await read();
     if (content === null) {
       set((previous) =>
@@ -1531,7 +1564,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         set((previous) => ({ ...previous, scrollFromBottom: 0 }));
         return "continue";
       case "interrupt":
-        if (threadBusy(state)) await actions.interrupt();
+        if (threadBusy(state) || agentsAtWork(state) > 0) await actions.interrupt();
         return "continue";
       case "cycleMode":
         await actions.cycleMode();
@@ -1557,6 +1590,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         }));
         return "continue";
       case "insert":
+        if (actions.questions.goOnFromNumbers(command.text)) return "continue";
         set((previous) => ({
           ...previous,
           draft: insertText(previous.draft, command.text),
@@ -1668,10 +1702,22 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     const spinner = setInterval(tick, FRAME_MS);
     spinner.unref?.();
 
+    /** Finishes what a key, a click or a paste asked for. A request the server refuses is shown. */
+    const perform = async (work: Promise<unknown>): Promise<void> => {
+      let result: unknown;
+      try {
+        result = await work;
+      } catch (error) {
+        host.toast("danger", error instanceof Error ? error.message : String(error));
+      }
+      if (result === "quit") resolveQuit?.();
+      else paint();
+    };
+
     // Keys are read from a second stream, so mouse reports never reach the key parser.
     const keys = new PassThrough();
     const withoutMouse = createMouseFilter((input) => {
-      void handleMouse(input).then(() => paint());
+      void perform(handleMouse(input));
     });
     const onData = (chunk: Buffer | string): void => {
       if (suspended) return;
@@ -1695,17 +1741,14 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       if (key.name === "paste-end") {
         const buffered = pasteBuffer ?? "";
         pasteBuffer = null;
-        void handlePaste(buffered).then(() => paint());
+        void perform(handlePaste(buffered));
         return;
       }
       if (pasteBuffer !== null) {
         pasteBuffer += key.sequence ?? _text ?? "";
         return;
       }
-      void handleKey(key).then((result) => {
-        if (result === "quit") resolveQuit?.();
-        else paint();
-      });
+      void perform(handleKey(key));
     };
     const onResize = (): void => {
       previousFrame = null;

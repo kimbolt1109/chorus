@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
 import process from "node:process";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,9 +20,10 @@ import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapte
 import type { CodexTimeouts } from "@/infrastructure/providers/codex/codexSession.js";
 import { nodeScript } from "@tests/support/nodeScript.js";
 import { collectEvents, sessionContractViolations } from "@tests/support/sessionContract.js";
-import { fakeCliCommand } from "@tests/support/transcript.js";
+import { fakeCliCommand, withCwd } from "@tests/support/transcript.js";
 
-export const CWD = fileURLToPath(new URL(".", import.meta.url));
+/** A folder without project rules, as in the recordings. This repository has a CLAUDE.md. */
+export const CWD = tmpdir();
 export const DEFAULT_CWD = dirname(process.execPath);
 export const NOW = "2026-12-05T17:00:00.000Z";
 export const THREAD = "01a246ed-42cf-7901-ac90-6d12094f73f0";
@@ -46,10 +48,15 @@ interface Launch {
   mcpOverrides?: string[];
   cwd?: string;
   configReadCwd?: string;
+  /** Whether this process starts lean, where that differs from the sessions. */
+  lean?: boolean;
 }
 
 interface ReplayOptions {
+  /** Whether the sessions are expected to start lean. */
   lean?: boolean;
+  /** What the profile itself says; the same unless the session asks for lean on its own. */
+  profileLean?: boolean;
   spawned?: () => void;
   launches?: Launch[];
   timeouts?: CodexTimeouts;
@@ -60,9 +67,28 @@ afterEach(async () => {
   await Promise.all(processes.splice(0).map((child) => child.terminate(1500)));
 });
 
+/** Holds back the first line from Codex that matches, until released. */
+export function holdLine(pattern: RegExp) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    release,
+    beforeInbound: (line: string) => (pattern.test(line) ? released : undefined),
+  };
+}
+
 export function replay(
   fixture: string,
-  { lean = true, spawned, launches, timeouts, beforeInbound }: ReplayOptions = {},
+  {
+    lean = true,
+    profileLean = lean,
+    spawned,
+    launches,
+    timeouts,
+    beforeInbound,
+  }: ReplayOptions = {},
 ) {
   const probe = fixture === "01-probe" || fixture === "09-killed-discovery";
   const discovery = probe || fixture === "01-quota";
@@ -85,7 +111,7 @@ export function replay(
     label: "Codex",
     binaryPath: process.execPath,
     enabled: true,
-    lean,
+    lean: profileLean,
     maxConcurrentSessions: 2,
   };
   const env = { CHORUS_REPLAY: "1" };
@@ -109,10 +135,12 @@ export function replay(
               "app-server",
               "-c",
               "notify=[]",
-              ...(lean
+              ...((launch.lean ?? lean)
                 ? [
                     "--disable",
                     "hooks",
+                    "--disable",
+                    "plugins",
                     "--disable",
                     "apps",
                     "--disable",
@@ -138,12 +166,6 @@ export function replay(
       started.push(child);
       if (launch.role === "session") spawned?.();
       const gate = launch.role === "session" ? beforeInbound : undefined;
-      if (
-        launch.fixture !== "08-garbage-and-deletion" &&
-        launch.configReadCwd === undefined &&
-        gate === undefined
-      )
-        return child;
       return {
         pid: child.pid,
         exited: child.exited,
@@ -152,7 +174,9 @@ export function replay(
             for await (const line of child.lines) {
               if (gate !== undefined) await gate(line);
               // The fake CLI JSON-encodes strings. Reproduce the non-JSON stdout line.
-              yield line === '"not JSON from Codex"' ? "not JSON from Codex" : line;
+              yield line === '"not JSON from Codex"'
+                ? "not JSON from Codex"
+                : withCwd(line, options.cwd);
             }
           },
         },
@@ -202,6 +226,7 @@ export function watch(session: ProviderSession) {
   void done.catch(() => undefined);
   return {
     done,
+    seen: () => events,
     until: <T extends AdapterEvent["type"]>(type: T, count = 1) =>
       vi.waitFor(
         () => {
@@ -216,8 +241,13 @@ export function watch(session: ProviderSession) {
   };
 }
 
-export function assertContract(events: readonly AdapterEvent[], turns: number): void {
-  expect(sessionContractViolations(events, { turns })).toEqual([]);
+export function assertContract(
+  events: readonly AdapterEvent[],
+  turns: number,
+  background: readonly string[] = [],
+): void {
+  const backgroundItemIds = new Set(background);
+  expect(sessionContractViolations(events, { turns, backgroundItemIds })).toEqual([]);
   for (const event of events)
     expect(AdapterEventSchema.safeParse(event).success, event.type).toBe(true);
 }

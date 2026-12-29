@@ -73,17 +73,32 @@ describe("TeamBridge", () => {
     expect(bridge.isValidToken(tokenB)).toBe(false);
   });
 
-  it("exposes all 5 Chorus team MCP tools", () => {
+  it("offers submit_result only to workers, who alone owe a task result", async () => {
     const rig = seedRunWithThreads();
     const bridge = new TeamBridge({ store: rig.store, unitOfWork: rig.unitOfWork });
+    const worker = bridge.mintToken(BINDING_A);
+    const reviewer = bridge.mintToken({ ...BINDING_B, role: "reviewer", label: "Reviewer R1" });
+    const names = (token: string) => bridge.listTools(token).map((tool) => tool.name);
 
-    expect(bridge.listTools().map((tool) => tool.name)).toEqual([
+    expect(names(worker)).toEqual([
+      "team_status",
       "team_post",
       "team_inbox",
       "ask_agent",
       "report_status",
       "submit_result",
     ]);
+    expect(names(reviewer)).toEqual(names(worker).filter((name) => name !== "submit_result"));
+
+    const result = { summary: "Fine", filesChanged: [], checks: [], openQuestions: [] };
+    const refused = await bridge.handleToolCall(reviewer, "submit_result", result);
+    expect(refused).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining("chorus-verdict") }],
+    });
+    expect(bridge.getSubmittedResult(reviewer)).toBeNull();
+    const stored = await bridge.handleToolCall(worker, "submit_result", result);
+    expect(stored.content[0]?.text).toContain("chorus-result block");
   });
 
   it("handles team_post, report_status, and team_inbox filtering with stream events", async () => {
@@ -107,26 +122,29 @@ describe("TeamBridge", () => {
     });
     expect(postDirect.isError).toBeUndefined();
 
-    const postPrivate = await bridge.handleToolCall(tokenA, "team_post", {
+    const postOutside = await bridge.handleToolCall(tokenA, "team_post", {
       to: "thread-other",
+      text: "Not for this run",
+    });
+    expect(postOutside.isError).toBe(true);
+
+    const postOwner = await bridge.handleToolCall(tokenA, "team_post", {
+      to: "user",
       text: "Not for B",
     });
-    expect(postPrivate.isError).toBeUndefined();
+    expect(postOwner.isError).toBeUndefined();
 
     const status = await bridge.handleToolCall(tokenB, "report_status", {
       message: "Tests running",
     });
     expect(status.isError).toBeUndefined();
 
-    const inboxB = await bridge.handleToolCall(tokenB, "team_inbox", { limit: 10 });
+    const inboxB = await bridge.handleToolCall(tokenB, "team_inbox", { limit: 10, all: true });
     expect(inboxB.isError).toBeUndefined();
-    const parsed = JSON.parse(inboxB.content[0]?.text ?? "{}") as {
-      messages: Array<{ to: string; text: string }>;
-    };
-    expect(parsed.messages.map((m) => m.text)).toEqual([
-      "Starting API endpoint",
-      "Check schema change",
-      "Tests running",
+    expect(inboxB.content[0]?.text.split("\n")).toEqual([
+      "- just now, Worker A to all: Starting API endpoint",
+      "- just now, Worker A to you: Check schema change",
+      "- just now, you to all: Tests running",
     ]);
 
     const addedEvents = sink.frames.filter((frame) => frame.kind === "event");

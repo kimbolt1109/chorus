@@ -21,6 +21,8 @@ import {
 const SESSION_TOKEN = "session-token-for-tests";
 const SESSION_ID = "sess-1";
 const PAIRED_TOKEN = "paired-device-token";
+const VIEWER_TOKEN = "read-only-device-token";
+const VIEWER_ID = "device-2";
 
 interface ProxiedRequest {
   path: string;
@@ -45,14 +47,23 @@ afterEach(async () => {
 });
 
 function stubAuth(): AuthServicePort {
+  const devices: Record<string, string | null> = {
+    [SESSION_TOKEN]: null,
+    [PAIRED_TOKEN]: "device-1",
+    [VIEWER_TOKEN]: VIEWER_ID,
+  };
+  const getDevicePermissions = (deviceId: string | null) => ({
+    filesystemWrite: deviceId !== VIEWER_ID,
+  });
   return {
     sessionToken: SESSION_TOKEN,
-    authenticateToken: (token: string) =>
-      token === SESSION_TOKEN
-        ? { deviceId: null, permissions: { filesystemWrite: true } }
-        : token === PAIRED_TOKEN
-          ? { deviceId: "device-1", permissions: { filesystemWrite: false } }
-          : null,
+    getDevicePermissions,
+    authenticateToken: (token: string) => {
+      const deviceId = devices[token];
+      return deviceId === undefined
+        ? null
+        : { deviceId, permissions: getDevicePermissions(deviceId) };
+    },
     isDeviceActive: () => true,
   } as unknown as AuthServicePort;
 }
@@ -184,6 +195,55 @@ describe("preview cookie audiences", () => {
     expect(response.headers.get("set-cookie")).toMatch(
       new RegExp(`^${PREVIEW_ISOLATED_COOKIE_NAME}=`),
     );
+  });
+});
+
+describe("a paired device without write access", () => {
+  it.each<PreviewAudience>(["main", "isolated"])(
+    "is refused by the %s listener when its token authenticates",
+    async (audience) => {
+      const rig = await startListener(audience);
+
+      const response = await fetch(pageUrl(rig, `/admin?token=${VIEWER_TOKEN}`), {
+        method: "DELETE",
+      });
+
+      expect(response.status).toBe(403);
+      expect(response.headers.get("set-cookie")).toBeNull();
+      expect(rig.proxied).toEqual([]);
+    },
+  );
+
+  it.each<[PreviewAudience, string]>([
+    ["main", PREVIEW_COOKIE_NAME],
+    ["isolated", PREVIEW_ISOLATED_COOKIE_NAME],
+  ])("is refused by the %s listener when its cookie authenticates", async (audience, name) => {
+    const rig = await startListener(audience);
+
+    const response = await fetch(pageUrl(rig), {
+      method: "POST",
+      body: "x",
+      headers: cookieHeader(
+        name,
+        previewCookieValue(SESSION_TOKEN, SESSION_ID, VIEWER_ID, audience),
+      ),
+    });
+
+    expect(response.status).toBe(403);
+    expect(rig.proxied).toEqual([]);
+  });
+
+  it("does not stop a device that may write from using its cookie", async () => {
+    const main = await startListener("main");
+
+    const response = await fetch(pageUrl(main), {
+      headers: cookieHeader(
+        PREVIEW_COOKIE_NAME,
+        previewCookieValue(SESSION_TOKEN, SESSION_ID, "device-1", "main"),
+      ),
+    });
+
+    expect(response.status).toBe(200);
   });
 });
 

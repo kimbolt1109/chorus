@@ -1,5 +1,6 @@
 import {
   buildChairDecisionPrompt,
+  decisionExample,
   parseCouncilDecisionBlock,
   rankCouncilVoices,
   type Council,
@@ -9,9 +10,7 @@ import {
 
 import type { CouncilTurnRunner } from "./councilPorts.js";
 import { runStructuredCouncilTurn, type MutableTokenUsage } from "./councilTurns.js";
-
-const DECISION_EXAMPLE =
-  '{"recommendation":"...","reasons":["..."],"agreement":"unanimous|majority|split","dissent":[{"label":"B","point":"..."}],"confidence":"low|medium|high","openQuestions":[],"nextSteps":["..."]}';
+import { orderForReader } from "./readerOrder.js";
 
 export interface ChairDecisionContext {
   readonly councilId: string;
@@ -33,6 +32,7 @@ export async function runChairDecisionPhase(
   decisionRound: number,
   answerRounds: readonly number[],
   verificationStartRound: number,
+  previousDecisionSummary: string | null,
 ): Promise<void> {
   const council = ctx.getCouncil();
   const chairSeat = council.seats.find((seat) => seat.role === "chair");
@@ -46,37 +46,49 @@ export async function runChairDecisionPhase(
     return;
   }
 
+  // The council stays on its latest round even when an earlier one is decided on: a follow-up counts
+  // from there, and must not write over answers already stored.
   ctx.emit({
     type: "council.status",
     status: "deciding",
-    round: decisionRound,
+    round: council.round,
     at: ctx.clock(),
   });
 
   const roundSet = new Set(answerRounds);
   const multiRound = answerRounds.length > 1;
-  const chairAnswers = council.answers
-    .filter((answer) => roundSet.has(answer.round))
-    .map((answer) => ({
-      label: answer.label,
-      rawText: multiRound ? `[Round ${answer.round}]\n${answer.rawText}` : answer.rawText,
-      block: answer.block,
-    }));
-  const chairCritiques = council.critiques
-    .filter((critique) => critique.round === decisionRound)
-    .map((critique) => ({ label: critique.label, block: critique.block }));
+  const chairAnswers = council.answers.filter((answer) => roundSet.has(answer.round));
+  const chairCritiques = council.critiques.filter((critique) => critique.round === decisionRound);
   const chairVerifications = council.verifications
     .filter((verification) => verification.round >= verificationStartRound)
     .map((verification) => ({ round: verification.round, block: verification.block }));
 
-  const decisionPrompt = buildChairDecisionPrompt({
-    question: council.question,
-    format: council.format,
-    plan: council.plan,
-    answers: chairAnswers,
-    critiques: chairCritiques,
-    verifications: chairVerifications,
-  });
+  /** Built per reader, so that a stand-in chair also gets an order of its own. */
+  const promptFor = (seatId: string): string => {
+    const reader = { councilId: ctx.councilId, round: decisionRound, seatId };
+    return buildChairDecisionPrompt({
+      question: council.question,
+      context: council.context,
+      format: council.format,
+      plan: council.plan,
+      // Sorting by round after shuffling keeps a debate in the order it was spoken.
+      answers: orderForReader(chairAnswers, reader)
+        .sort((a, b) => a.round - b.round)
+        .map((answer) => ({
+          label: answer.label,
+          rawText: multiRound ? `[Round ${answer.round}]\n${answer.rawText}` : answer.rawText,
+          block: answer.block,
+        })),
+      critiques: orderForReader(chairCritiques, reader).map((critique) => ({
+        label: critique.label,
+        block: critique.block,
+      })),
+      verifications: chairVerifications,
+      previousDecisionSummary,
+      bestRound: decisionRound === council.round ? undefined : decisionRound,
+    });
+  };
+  const example = decisionExample([...new Set(chairAnswers.map((answer) => answer.label))]);
 
   ctx.emit({
     type: "council.seat.updated",
@@ -90,11 +102,11 @@ export async function runChairDecisionPhase(
     councilId: ctx.councilId,
     seat: chairSeat,
     projectId: council.projectId,
-    prompt: decisionPrompt,
+    prompt: promptFor(chairSeat.seatId),
     signal: ctx.signal,
     usage: ctx.usage,
     tag: "uriel-decision",
-    exampleJson: DECISION_EXAMPLE,
+    exampleJson: example,
     parse: parseCouncilDecisionBlock,
   });
 
@@ -133,7 +145,7 @@ export async function runChairDecisionPhase(
     at: ctx.clock(),
   });
 
-  const fallbackCandidates = orderedFallbackChairs(ctx.getCouncil(), decisionRound, answerRounds);
+  const fallbackCandidates = orderedFallbackChairs(ctx.getCouncil(), decisionRound);
   for (const candidate of fallbackCandidates) {
     if (ctx.isCancelled()) return;
     const fallbackOutcome = await runStructuredCouncilTurn({
@@ -142,12 +154,12 @@ export async function runChairDecisionPhase(
       seat: candidate,
       roleOverride: "chair",
       projectId: council.projectId,
-      prompt: decisionPrompt,
+      prompt: promptFor(candidate.seatId),
       threadId: null,
       signal: ctx.signal,
       usage: ctx.usage,
       tag: "uriel-decision",
-      exampleJson: DECISION_EXAMPLE,
+      exampleJson: example,
       parse: parseCouncilDecisionBlock,
     });
     if (ctx.isCancelled()) return;
@@ -177,19 +189,13 @@ export async function runChairDecisionPhase(
   });
 }
 
-function orderedFallbackChairs(
-  council: Council,
-  decisionRound: number,
-  answerRounds: readonly number[],
-): CouncilSeat[] {
-  let rankedLabels = rankCouncilVoices(council, decisionRound);
-  if (rankedLabels.length === 0 && answerRounds[0] !== undefined) {
-    rankedLabels = rankCouncilVoices(council, answerRounds[0]);
-  }
+/** Every voice, best ranked first; those that dropped out are tried last. */
+function orderedFallbackChairs(council: Council, decisionRound: number): CouncilSeat[] {
   const voiceByLabel = new Map(
     council.seats.filter((seat) => seat.role === "voice").map((seat) => [seat.label, seat]),
   );
-  const rankedSeats = rankedLabels
+  const labels = new Set([...rankCouncilVoices(council, decisionRound), ...voiceByLabel.keys()]);
+  const rankedSeats = [...labels]
     .map((label) => voiceByLabel.get(label))
     .filter((seat): seat is CouncilSeat => seat !== undefined);
   const healthy = rankedSeats.filter(

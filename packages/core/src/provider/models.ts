@@ -47,6 +47,8 @@ export const ModelInfoSchema = z.object({
   /** Quota pool the model draws from (e.g. agy "gemini" vs "3p"); null when the CLI has one pool. */
   quotaPool: z.string().nullable(),
   contextWindow: z.number().int().positive().optional(),
+  /** The model that an entry such as Claude's "default" stands for now, where the CLI says so. */
+  resolvedModel: z.string().min(1).optional(),
   /**
    * The vendor or family a long catalogue files this model under (OpenCode: the provider id,
    * such as `opencode-go`). Matches a `ProviderStatus.groups` id; absent for a flat list.

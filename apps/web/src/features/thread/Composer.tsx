@@ -1,9 +1,13 @@
 import {
+  describeLightThread,
   isReadOnlyTeamRole,
+  lightModeOf,
   type ModelSelection,
   type PermissionMode,
+  type RpcParams,
   type RpcResult,
   type Thread,
+  whenLightCounts,
 } from "@chorus/core";
 import {
   useEffect,
@@ -24,18 +28,20 @@ import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
 import { SendLaterButton } from "@/features/timers/SendLaterButton";
-import { platformModifier } from "@/lib/keyboard";
+import { isSendKey } from "@/lib/keyboard";
+import { describeFailure } from "@/lib/rpc/requestFailure";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Pill } from "@/ui/controls/Pill";
 import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
-import { AttachmentChips, useComposerAttachments } from "./ComposerAttachments";
+import { AttachmentChips, releasePreviews, useComposerAttachments } from "./ComposerAttachments";
+import { canStop } from "./canStop";
 import {
-  clearComposerReferences,
   formatReferencesForMessage,
   removeComposerReference,
+  removeSentReferences,
   useComposerReferences,
 } from "./composerDraftBus";
 import { ComposerReferences } from "./ComposerReferences";
@@ -57,6 +63,15 @@ import {
   modeTone,
   nextMode,
 } from "./permissionModes";
+import {
+  messageIdFor,
+  removeFromDraft,
+  restoreDraft,
+  updateDraftFiles,
+  useDraftText,
+  writeDraftText,
+  type DraftFiles,
+} from "./threadDrafts";
 import { Voice } from "./Voice";
 import "./Composer.css";
 
@@ -66,18 +81,41 @@ const MAX_HEIGHT = 240;
 type DeliveryMode = "queue" | "steer" | "interrupt";
 type FileSearchEntry = RpcResult<"files.search">[number];
 
+interface Notice {
+  text: string;
+  /** It is about the next message, so it goes when that one is sent. */
+  untilSent?: boolean;
+}
+
+function sendLaterRemarks(comments: number, { attachments, uploading }: DraftFiles): string[] {
+  const remarks: string[] = [];
+  if (comments > 0) {
+    remarks.push(`Goes with ${comments} review ${comments === 1 ? "comment" : "comments"}.`);
+  }
+  if (attachments.length > 0 || uploading > 0) {
+    remarks.push("Attached files are not sent later. They stay in the message box.");
+  }
+  return remarks;
+}
+
 export function Composer({
   thread,
+  runId,
   textareaRef,
   seed,
+  agentsAtWork = false,
   onSent,
   onOpenPanel,
 }: {
   thread: Thread;
+  /** The run at work, which Stop is meant for. */
+  runId?: string;
   /** Focused when the thread opens and when a dialog closes. */
   textareaRef: Ref<HTMLTextAreaElement>;
   /** Replaces the draft whenever a new object arrives (an example prompt was picked). */
   seed?: { text: string } | null;
+  /** Agents of the chat may go on after its turn has ended. */
+  agentsAtWork?: boolean;
   onSent?(): void;
   onOpenPanel?(tab?: PanelTab): void;
 }) {
@@ -87,21 +125,23 @@ export function Composer({
   const { preferences } = usePreferences();
   const compact = useCompactLayout();
   const popoverId = useId();
-  const draftFiles = useComposerAttachments();
+  const draftFiles = useComposerAttachments(thread.id);
   const references = useComposerReferences(thread.id);
 
-  const [text, setText] = useState("");
+  const text = useDraftText(thread.id);
+  const setText = (next: string) => writeDraftText(thread.id, next);
   const [caret, setCaret] = useState(0);
   const [sending, setSending] = useState(false);
   const [mode, setMode] = useState<PermissionMode>(thread.mode);
   const [profileId, setProfileId] = useState(thread.profileId);
   const [model, setModel] = useState<ModelSelection>(thread.model);
+  const [light, setLight] = useState(thread.light === true);
   const [delivery, setDelivery] = useState<DeliveryMode>("queue");
   const [popoverDismissed, setPopoverDismissed] = useState(false);
   const [activeOption, setActiveOption] = useState(0);
   const [fileResults, setFileResults] = useState<FileSearchEntry[]>([]);
   const [searchingFiles, setSearchingFiles] = useState(false);
-  const [limitsNotice, setLimitsNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   const innerRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -109,9 +149,12 @@ export function Composer({
 
   const providerEntry = shell?.providers.find((entry) => entry.profile.id === profileId);
   const capabilities = providerEntry?.capabilities;
+  const lightMode = lightModeOf(thread, capabilities);
   const reviewSettingsLocked = isReadOnlyTeamRole(thread.team?.role);
-  const cycleEnabled = !reviewSettingsLocked && canCycleModes(capabilities);
+  const cycleEnabled = !reviewSettingsLocked && canCycleModes(mode, capabilities);
   const busy = thread.status === "running" || thread.status === "starting";
+  // Escape stops only what the chat shows as busy: agents that go on quietly take the button.
+  const stoppable = canStop(thread.status);
   const empty =
     text.trim() === "" && draftFiles.attachments.length === 0 && references.length === 0;
   const modelOptions = useMemo(() => buildModelOptions(shell?.providers), [shell?.providers]);
@@ -120,6 +163,7 @@ export function Composer({
   const sendKey = preferences.sendKey;
 
   useEffect(() => setMode(thread.mode), [thread.mode]);
+  useEffect(() => setLight(thread.light === true), [thread.light]);
   useEffect(() => {
     setProfileId(thread.profileId);
     setModel(thread.model);
@@ -133,7 +177,10 @@ export function Composer({
   }, [text]);
 
   useEffect(() => {
-    if (!compact) innerRef.current?.focus();
+    const element = innerRef.current;
+    if (compact || element === null) return;
+    element.focus();
+    element.setSelectionRange(element.value.length, element.value.length);
   }, [thread.id, compact]);
 
   // A suggested prompt lands in the draft for editing; it is never sent on the user's behalf.
@@ -184,7 +231,7 @@ export function Composer({
   }, [client, popoverDismissed, thread.id, thread.projectId, trigger?.kind, trigger?.query]);
 
   function queueThreadUpdate(
-    patch: { mode?: PermissionMode; profileId?: string; model?: ModelSelection },
+    patch: RpcParams<"threads.update">["patch"],
     rollback: () => void,
     failureTitle: string,
   ) {
@@ -230,6 +277,27 @@ export function Composer({
         setModel(prevModel);
       },
       "Could not switch model",
+    );
+  }
+
+  function toggleLight() {
+    if (capabilities === undefined || lightMode === undefined) return;
+    const when = whenLightCounts(capabilities);
+    const next = !light;
+    setLight(next);
+    setNotice({
+      text: next
+        ? `Light ${when}. ${describeLightThread(lightMode)}`
+        : `Back to your full setup ${when}.`,
+      untilSent: true,
+    });
+    queueThreadUpdate(
+      { light: next },
+      () => {
+        setLight(!next);
+        setNotice(null);
+      },
+      "Could not change the light setting",
     );
   }
 
@@ -305,7 +373,8 @@ export function Composer({
     if (command.id === "clear") draftFiles.clearAll();
     else if (command.id === "diff") onOpenPanel?.("diff");
     else if (command.id === "terminal") onOpenPanel?.("terminal");
-    else if (command.id === "usage-limits") setLimitsNotice(usageLimitsSummary(providerEntry));
+    else if (command.id === "usage-limits") setNotice({ text: usageLimitsSummary(providerEntry) });
+    else if (command.id === "light") toggleLight();
     else if (command.id === "fork") {
       void client
         .call("threads.fork", { threadId: thread.id })
@@ -325,45 +394,44 @@ export function Composer({
 
   async function send() {
     if (empty || sending || draftFiles.uploading > 0) return;
-    const draftText = text;
-    const body = formatReferencesForMessage(references, draftText);
-    const snapshot = draftFiles.attachments;
+    const { attachments } = draftFiles;
+    const body = formatReferencesForMessage(references, text);
+    const id = messageIdFor(thread.id, body, attachments);
+    const message = { text, attachments, id, body };
     setSending(true);
+    // The box is free for the next message at once and keeps the focus: anywhere else, its first
+    // letters would answer an open approval.
+    setText("");
+    updateDraftFiles(thread.id, (draft) => ({ ...draft, attachments: [] }));
+    innerRef.current?.focus();
     try {
-      if (pendingUpdateRef.current !== null) {
-        const synced = await pendingUpdateRef.current;
-        if (!synced) return;
+      if (pendingUpdateRef.current !== null && !(await pendingUpdateRef.current)) {
+        restoreDraft(thread.id, message);
+        return;
       }
-      setText("");
-      draftFiles.setAttachments([]);
       await client.call("threads.send", {
         threadId: thread.id,
         text: body,
-        attachments: snapshot.map((item) => item.attachment),
+        attachments: attachments.map((item) => item.attachment),
         delivery: busy ? delivery : "queue",
+        clientMessageId: id,
       });
-      clearComposerReferences(thread.id);
-      for (const item of snapshot) {
-        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-      }
+      removeSentReferences(thread.id, references);
+      releasePreviews(attachments);
+      // One that came while this message was on its way is about the message after it.
+      setNotice((shown) => (shown === notice && shown?.untilSent === true ? null : shown));
       onSent?.();
     } catch (error) {
-      setText(draftText);
-      draftFiles.setAttachments(snapshot);
-      toast({
-        kind: "danger",
-        title: "Message not sent",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
+      restoreDraft(thread.id, message);
+      toast(describeFailure("Message not sent", error));
     } finally {
       setSending(false);
-      innerRef.current?.focus();
     }
   }
 
   async function stop() {
     try {
-      await client.call("threads.interrupt", { threadId: thread.id });
+      await client.call("threads.interrupt", { threadId: thread.id, runId });
     } catch (error) {
       toast({
         kind: "danger",
@@ -380,6 +448,7 @@ export function Composer({
       return SLASH_COMMANDS.filter(
         (cmd) =>
           (!reviewSettingsLocked || cmd.mode === undefined) &&
+          (lightMode !== undefined || cmd.id !== "light") &&
           (cmd.id.includes(q) || cmd.description.toLowerCase().includes(q)),
       )
         .sort((left, right) => Number(right.id.startsWith(q)) - Number(left.id.startsWith(q)))
@@ -422,7 +491,15 @@ export function Composer({
         },
       }));
     return [...files, ...models];
-  }, [fileResults, modelOptions, popoverDismissed, reviewSettingsLocked, trigger]);
+  }, [
+    fileResults,
+    light,
+    lightMode,
+    modelOptions,
+    popoverDismissed,
+    reviewSettingsLocked,
+    trigger,
+  ]);
 
   const popoverOpen = trigger !== null && !popoverDismissed;
   const clampedActive =
@@ -454,20 +531,10 @@ export function Composer({
       }
     }
 
-    const modPressed = platformModifier() === "Meta" ? event.metaKey : event.ctrlKey;
-    const isSendTrigger =
-      sendKey === "mod-enter"
-        ? event.key === "Enter" && modPressed
-        : event.key === "Enter" &&
-          !event.shiftKey &&
-          !event.altKey &&
-          !event.ctrlKey &&
-          !event.metaKey;
-
-    if (isSendTrigger) {
+    if (isSendKey(event, sendKey)) {
       event.preventDefault();
       void send();
-    } else if (event.key === "Escape" && busy) {
+    } else if (event.key === "Escape" && stoppable) {
       event.preventDefault();
       void stop();
     } else if (event.key === "Tab" && event.shiftKey && cycleEnabled) {
@@ -476,35 +543,29 @@ export function Composer({
     }
   }
 
-  const modeDisabledReason = reviewSettingsLocked
+  const following = nextMode(mode, capabilities?.permissionModes);
+  const modeTitle = reviewSettingsLocked
     ? "Reviewers and judges use Plan mode."
-    : cycleEnabled
-      ? `${modeHint(mode)} Press Shift+Tab to change.`
-      : `${modeHint(mode)} Only one permission mode is supported by this provider.`;
+    : !cycleEnabled
+      ? `${modeHint(mode)} Only one permission mode is supported by this provider.`
+      : capabilities?.permissionModes.includes(mode)
+        ? `${modeHint(mode)} Press Shift+Tab to change.`
+        : `This provider does not support this mode. Press Shift+Tab to change to ${modeSentence(following)}.`;
   const canSwitchModel = !reviewSettingsLocked && modelOptions.length > 1;
+  const stopLabel = busy
+    ? "Stop the running turn"
+    : stoppable
+      ? "Stop the waiting agent"
+      : "Stop the agents at work";
   const sendShortcut = sendKey === "mod-enter" ? "Mod+Enter" : "Enter";
 
   return (
     <div className="composer-wrap">
-      {popoverOpen && (
-        <ComposerPopover
-          id={popoverId}
-          label={trigger?.kind === "slash" ? "Slash commands" : "Mention files and models"}
-          entries={popoverEntries}
-          activeIndex={clampedActive}
-          loading={trigger?.kind === "mention" && searchingFiles}
-          emptyText={
-            trigger?.kind === "slash" ? "No matching commands" : "No matching files or models"
-          }
-          onHover={setActiveOption}
-        />
-      )}
-
-      {limitsNotice !== null && (
+      {notice !== null && (
         <div className="notice composer__notice" role="status">
           <Icon name="info" />
-          <p>{limitsNotice}</p>
-          <IconButton icon="x" label="Dismiss usage limits" onClick={() => setLimitsNotice(null)} />
+          <p>{notice.text}</p>
+          <IconButton icon="x" label="Dismiss notice" onClick={() => setNotice(null)} />
         </div>
       )}
 
@@ -518,6 +579,19 @@ export function Composer({
       )}
 
       <div className={"composer" + (busy ? " composer--busy" : "")}>
+        {popoverOpen && (
+          <ComposerPopover
+            id={popoverId}
+            label={trigger?.kind === "slash" ? "Slash commands" : "Mention files and models"}
+            entries={popoverEntries}
+            activeIndex={clampedActive}
+            loading={trigger?.kind === "mention" && searchingFiles}
+            emptyText={
+              trigger?.kind === "slash" ? "No matching commands" : "No matching files or models"
+            }
+            onHover={setActiveOption}
+          />
+        )}
         <AttachmentChips attachments={draftFiles.attachments} onRemove={draftFiles.remove} />
         <ComposerReferences
           references={references}
@@ -546,7 +620,6 @@ export function Composer({
           }
           value={text}
           rows={1}
-          disabled={sending}
           onChange={(event) => {
             setText(event.target.value);
             setCaret(event.target.selectionStart ?? event.target.value.length);
@@ -572,11 +645,11 @@ export function Composer({
           <Pill
             tone={modeTone(mode)}
             chevron={cycleEnabled}
-            title={modeDisabledReason}
+            title={modeTitle}
             aria-label={"Permission mode: " + modeLabel(mode) + ". " + modeHint(mode)}
             aria-keyshortcuts={cycleEnabled ? "Shift+Tab" : undefined}
             disabled={!cycleEnabled}
-            onClick={() => applyMode(nextMode(mode, capabilities?.permissionModes))}
+            onClick={() => applyMode(following)}
           >
             {modeSentence(mode)}
           </Pill>
@@ -608,32 +681,51 @@ export function Composer({
             )}
           />
 
-          <IconButton
-            icon="plus"
-            label={draftFiles.uploading > 0 ? "Uploading attachment…" : "Attach file"}
-            disabled={sending || draftFiles.uploading > 0}
-            onClick={() => fileInputRef.current?.click()}
-          />
-          <IconButton
-            icon="at-sign"
-            label="Mention file or model"
-            title="Mention a file or model (@)"
-            disabled={sending}
-            onClick={() => triggerInsert("@")}
-          />
-          <IconButton
-            icon="slash"
-            label="Slash commands"
-            title="Slash commands (/)"
-            disabled={sending}
-            onClick={() => triggerInsert("/")}
-          />
-          <SendLaterButton
-            threadId={thread.id}
-            text={text}
-            disabled={sending || text.trim() === ""}
-            onScheduled={() => setText("")}
-          />
+          <div className="composer__tools">
+            {lightMode !== undefined && (
+              <IconButton
+                icon="feather"
+                label="Light thread"
+                aria-pressed={light}
+                title={`Light thread. ${describeLightThread(lightMode)}`}
+                onClick={toggleLight}
+              />
+            )}
+
+            <IconButton
+              icon="plus"
+              label={draftFiles.uploading > 0 ? "Uploading attachment…" : "Attach file"}
+              disabled={sending || draftFiles.uploading > 0}
+              onClick={() => fileInputRef.current?.click()}
+            />
+            <IconButton
+              icon="at-sign"
+              label="Mention file or model"
+              title="Mention a file or model (@)"
+              disabled={sending}
+              onClick={() => triggerInsert("@")}
+            />
+            <IconButton
+              icon="slash"
+              label="Slash commands"
+              title="Slash commands (/)"
+              disabled={sending}
+              onClick={() => triggerInsert("/")}
+            />
+            <SendLaterButton
+              threadId={thread.id}
+              text={formatReferencesForMessage(references, text)}
+              preview={text}
+              remarks={sendLaterRemarks(references.length, draftFiles)}
+              disabled={sending || (text.trim() === "" && references.length === 0)}
+              returnFocus={() => innerRef.current?.focus()}
+              // Both are of the render in which Schedule was pressed, so what was scheduled.
+              onScheduled={() => {
+                removeFromDraft(thread.id, text);
+                removeSentReferences(thread.id, references);
+              }}
+            />
+          </div>
 
           <div className="composer__end">
             {contextUsage && (
@@ -647,28 +739,28 @@ export function Composer({
             )}
 
             {busy && (
-              <>
-                <select
-                  className="composer__delivery"
-                  aria-label="Delivery mode"
-                  value={delivery}
-                  onChange={(event) => setDelivery(event.target.value as DeliveryMode)}
-                >
-                  <option value="queue">Queue</option>
-                  {capabilities?.supportsSteer && <option value="steer">Steer</option>}
-                  <option value="interrupt">Interrupt</option>
-                </select>
-                <Button
-                  variant="danger"
-                  className="btn--mini"
-                  aria-label="Stop the running turn"
-                  aria-keyshortcuts="Escape"
-                  title="Stop the running turn (Esc)"
-                  onClick={() => void stop()}
-                >
-                  Stop
-                </Button>
-              </>
+              <select
+                className="composer__delivery"
+                aria-label="Delivery mode"
+                value={delivery}
+                onChange={(event) => setDelivery(event.target.value as DeliveryMode)}
+              >
+                <option value="queue">Queue</option>
+                {capabilities?.supportsSteer && <option value="steer">Steer</option>}
+                <option value="interrupt">Interrupt</option>
+              </select>
+            )}
+            {canStop(thread.status, agentsAtWork) && (
+              <Button
+                variant="danger"
+                className="btn--mini"
+                aria-label={stopLabel}
+                aria-keyshortcuts={stoppable ? "Escape" : undefined}
+                title={stoppable ? `${stopLabel} (Esc)` : stopLabel}
+                onClick={() => void stop()}
+              >
+                Stop
+              </Button>
             )}
 
             <Button

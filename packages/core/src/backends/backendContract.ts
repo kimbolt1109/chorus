@@ -65,6 +65,11 @@ export const BackendCliOverviewSchema = z.object({
   configPath: z.string(),
   auth: BackendAuthStatusSchema,
   everywhere: BackendSelectionSchema,
+  /**
+   * True while the setup from before a backend is still saved although no backend is in use: the
+   * settings file named another provider by the time it was asked for. Asking again puts it back.
+   */
+  previousSetupSaved: z.boolean().optional(),
   /** One plain sentence saying what the tool uses right now. */
   activeSummary: z.string(),
   /** Set when the settings file points at a provider Chorus did not write. */
@@ -102,7 +107,7 @@ export const BackendRpc = {
   "backends.test": [z.object({ id: z.string() }), BackendTestResultSchema],
   /** Host only: refused for paired devices. */
   "backends.reveal": [z.object({ id: z.string() }), z.object({ authToken: z.string() })],
-  /** Host only: refused for paired devices. A null backend switches the tool back to its official account. */
+  /** Host only: refused for paired devices. A null backend puts the tool's previous setup back. */
   "backends.useEverywhere": [
     z.object({ cli: BackendCliSchema, backendId: z.string().nullable() }),
     BackendCliOverviewSchema,

@@ -4,6 +4,7 @@ import {
   type ModelSelection,
   type PermissionMode,
   type ProviderCapabilities,
+  type ProviderProfile,
   type TurnInput,
 } from "@chorus/core";
 
@@ -50,7 +51,9 @@ export function permissionSettings(mode: PermissionMode, profileId: string) {
   return { ...presets[mode], approvalsReviewer: "user" as const };
 }
 
-export function codexCapabilities(): ProviderCapabilities {
+export function codexCapabilities(
+  { lean }: Pick<ProviderProfile, "lean"> = { lean: false },
+): ProviderCapabilities {
   return {
     permissionModes: ["plan", "ask", "edits", "full"],
     supportsInterrupt: true,
@@ -64,8 +67,9 @@ export function codexCapabilities(): ProviderCapabilities {
     supportsSystemPromptAppend: false,
     supportsMcpInjection: false,
     supportsImages: true,
+    ...(lean ? {} : { lightThreads: "leavesProjectOut" as const }),
     streamsCommandOutput: true,
-    hasBackgroundWork: false,
+    hasBackgroundWork: true,
     reportsQuota: true,
   };
 }

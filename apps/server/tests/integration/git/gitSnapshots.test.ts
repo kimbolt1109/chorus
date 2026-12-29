@@ -341,7 +341,10 @@ describe("restoreCheckpoint", () => {
   it("does nothing when the working tree already matches", async () => {
     const repo = projectWithIgnoredFile();
     await git.createCheckpoint(repo.dir, "run-1", "before");
-    await expect(git.restoreCheckpoint(repo.dir, "run-1")).resolves.toBeUndefined();
+    await expect(git.restoreCheckpoint(repo.dir, "run-1")).resolves.toEqual({
+      left: [],
+      unlinked: [],
+    });
     expect(repo.git("status", "--porcelain")).toBe("");
   });
 
@@ -373,23 +376,39 @@ describe("restoreCheckpoint", () => {
 });
 
 describe("deleteCheckpoints", () => {
-  it("deletes only checkpoints whose name starts with the prefix and counts them", async () => {
+  it("deletes one checkpoint by its name, not others whose names only begin the same", async () => {
+    const repo = createRepo();
+    await git.createCheckpoint(repo.dir, "run-1", "a");
+    await git.createCheckpoint(repo.dir, "run-10", "b");
+
+    expect(await git.deleteCheckpoints(repo.dir, "run-1")).toEqual(["run-1"]);
+    expect(await git.deleteCheckpoints(repo.dir, "")).toEqual([]);
+
+    expect(repo.git("for-each-ref", "--format=%(refname)", "refs/chorus")).toBe(
+      "refs/chorus/checkpoints/run-10",
+    );
+  });
+
+  it("deletes the checkpoints below a name and says which they were", async () => {
     const repo = createRepo();
     await git.createCheckpoint(repo.dir, "run-1/before", "a");
     await git.createCheckpoint(repo.dir, "run-1/after", "b");
     await git.createCheckpoint(repo.dir, "run-2/before", "c");
 
-    expect(await git.deleteCheckpoints(repo.dir, "run-1/")).toBe(2);
+    expect(await git.deleteCheckpoints(repo.dir, "run-1/")).toEqual([
+      "run-1/after",
+      "run-1/before",
+    ]);
 
     expect(repo.git("for-each-ref", "--format=%(refname)", "refs/chorus")).toBe(
       "refs/chorus/checkpoints/run-2/before",
     );
   });
 
-  it("returns 0 when nothing matches", async () => {
+  it("returns no names when nothing matches", async () => {
     const repo = createRepo();
     await git.createCheckpoint(repo.dir, "run-1", "a");
-    expect(await git.deleteCheckpoints(repo.dir, "other")).toBe(0);
-    expect(await git.deleteCheckpoints(createRepo().dir, "run")).toBe(0);
+    expect(await git.deleteCheckpoints(repo.dir, "other")).toEqual([]);
+    expect(await git.deleteCheckpoints(createRepo().dir, "run")).toEqual([]);
   });
 });

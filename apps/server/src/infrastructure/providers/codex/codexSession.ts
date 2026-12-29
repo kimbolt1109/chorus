@@ -16,17 +16,29 @@ import {
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
+import { CodexBackground } from "./codexBackground.js";
 import { CodexEvents, isTurnNotification, turnResult, type WireTurn } from "./codexEvents.js";
 import { codexFailure } from "./codexFailure.js";
+import { CodexOpenRequests } from "./codexOpenRequests.js";
 import { codexCapabilities, modelSettings, permissionSettings, turnInput } from "./codexOptions.js";
-import { CodexProcess } from "./codexProcess.js";
+import { CodexProcess, type CodexFeature } from "./codexProcess.js";
+import { CodexSubagents, type SubagentTurn } from "./codexSubagents.js";
+import { CodexTerminals, stillRunningNotice } from "./codexTerminals.js";
 import { CodexTurn, type TerminalStatus } from "./codexTurn.js";
 
 const INTERRUPT_TIMEOUT_MS = 10_000;
+const TERMINALS_TIMEOUT_MS = 5_000;
 
 export interface CodexTimeouts {
   requestTimeoutMs?: number;
   interruptCompletionTimeoutMs?: number;
+  commandEndTimeoutMs?: number;
+}
+
+export interface CodexStart {
+  /** The MCP servers a lean session turns off by name; undefined for one that is not lean. */
+  userMcpNames: readonly string[] | undefined;
+  keepFeatures: readonly CodexFeature[];
 }
 
 export class CodexSession implements ProviderSession {
@@ -34,6 +46,9 @@ export class CodexSession implements ProviderSession {
   readonly events: AsyncIterable<AdapterEvent>;
   private readonly output: CodexEvents;
   private readonly appServer: CodexProcess;
+  private readonly terminals: CodexTerminals;
+  private readonly subagents: CodexSubagents;
+  private readonly background: CodexBackground;
   private active?: CodexTurn;
   private model: Required<ModelSelection>;
   private mode: PermissionMode;
@@ -45,26 +60,49 @@ export class CodexSession implements ProviderSession {
     private readonly profile: ProviderProfile,
     private readonly deps: AdapterDeps,
     private readonly options: OpenSessionOptions,
-    userMcpNames: readonly string[] | undefined,
+    start: CodexStart,
     private readonly timeouts: CodexTimeouts,
   ) {
     this.model = modelSettings(options.model);
     this.mode = options.mode;
-    this.output = new CodexEvents(profile.id, deps, options.cwd);
+    this.output = new CodexEvents(profile.id, deps, options);
     this.events = this.output.stream;
     this.appServer = new CodexProcess(binary, options.cwd, profile, deps, {
-      userMcpNames,
+      lean: start.userMcpNames !== undefined,
+      userMcpNames: start.userMcpNames,
+      keepFeatures: start.keepFeatures,
       requestTimeoutMs: timeouts.requestTimeoutMs,
       handlers: {
         onNotification: (method, params) => this.notify(method, params),
-        onRequest: (method, params, id) => this.output.request(method, params, id, this.active),
+        onRequest: (method, params, id) =>
+          this.output.request(method, params, id, this.active, this.helperAsking(params)),
       },
     });
+    // Not a `runtimeRequest`: a Codex that knows no terminals must keep its session.
+    const ask = (method: string, params: Record<string, unknown>) =>
+      this.appServer.peer.request(method, params, { timeoutMs: TERMINALS_TIMEOUT_MS });
+    this.terminals = new CodexTerminals(
+      (method, params) =>
+        ask(`thread/backgroundTerminals/${method}`, { threadId: this.output.threadId, ...params }),
+      timeouts.commandEndTimeoutMs,
+    );
+    this.subagents = new CodexSubagents({
+      threadId: () => this.output.threadId,
+      ask,
+      newRequests: () => new CodexOpenRequests(this.deps, (event) => this.output.emit(event), true),
+      onChange: () => this.background.count(),
+      endTimeoutMs: timeouts.commandEndTimeoutMs,
+    });
+    this.background = new CodexBackground(
+      (event) => this.output.emit(event),
+      this.terminals,
+      this.subagents,
+    );
     void this.appServer.disconnected.then((failure) => this.disconnect(failure));
   }
 
   async initialize(): Promise<void> {
-    const thread = await this.appServer.openThread(this.options, this.profile.id);
+    const thread = await this.appServer.openThread(this.options, this.profile.id, this.deps.logger);
     if (this.dead || this.closing !== undefined || this.options.signal?.aborted)
       throw new ProviderError(
         this.appServer.transportFailure("Codex startup ended before the thread was ready"),
@@ -84,7 +122,12 @@ export class CodexSession implements ProviderSession {
       this.mode,
       this.profile.id,
     );
-    const turn = new CodexTurn(this.deps, (event) => this.output.emit(event), this.model.effort);
+    const turn = new CodexTurn(
+      this.deps,
+      (event) => this.output.emit(event),
+      this.model.effort,
+      this.options.cwd,
+    );
     this.active = turn;
     let wire: WireTurn;
     try {
@@ -147,14 +190,18 @@ export class CodexSession implements ProviderSession {
     }
   }
 
-  async interrupt(): Promise<void> {
+  async interrupt({ turnOnly = false } = {}): Promise<void> {
     const turn = this.active;
-    if (turn === undefined || turn.finalizing) return;
+    if (turn === undefined) return turnOnly ? undefined : this.background.stop();
+    if (turn.finalizing) return;
     turn.interrupted ??= this.interruptTurn(turn);
     await turn.interrupted;
   }
 
   async respond(requestId: string, decision: RequestDecision): Promise<void> {
+    const helper = this.subagents.holderOf(requestId);
+    if (helper !== undefined && !this.isEnding(helper))
+      return helper.requests.answer(requestId, decision);
     if (this.active === undefined) throw new ValidationError("Codex request is not open");
     this.active.respond(requestId, decision);
   }
@@ -175,6 +222,18 @@ export class CodexSession implements ProviderSession {
     return this.closing;
   }
 
+  /** The subagent's turn that this request comes from; a stop also ends what it may ask. */
+  private helperAsking(params: unknown): SubagentTurn | undefined {
+    const helper = this.subagents.askerOf(params, this.active?.id);
+    return helper === undefined || this.isEnding(helper) ? undefined : helper;
+  }
+
+  /** Stop reaches a subagent only after the turn it works for. */
+  private isEnding(helper: SubagentTurn): boolean {
+    const isStopped = this.active?.interrupted !== undefined;
+    return !helper.canAsk || (isStopped && helper.rootTurnId === this.active?.id);
+  }
+
   private async interruptTurn(turn: CodexTurn): Promise<void> {
     const turnId = await turn.accepted;
     if (turnId === undefined || this.active !== turn || turn.finalizing) return;
@@ -186,7 +245,7 @@ export class CodexSession implements ProviderSession {
       );
     } catch (error) {
       if (error instanceof JsonRpcError && /no active turn to interrupt/i.test(error.message)) {
-        if (!turn.finalizing) this.finish(turn, "interrupted", true);
+        void this.finishStopped(turn);
         return;
       }
       turn.interrupted = undefined;
@@ -195,11 +254,32 @@ export class CodexSession implements ProviderSession {
     if (this.active === turn && !turn.finalizing) {
       turn.waitForInterruptCompletion(
         this.timeouts.interruptCompletionTimeoutMs ?? INTERRUPT_TIMEOUT_MS,
-        () => {
-          if (!turn.finalizing) this.finish(turn, "interrupted", true);
-        },
+        () => void this.finishStopped(turn),
       );
     }
+  }
+
+  /**
+   * Codex goes on with a command whose turn was interrupted, and with its subagents, so both are
+   * ended here. The turn stays active until that is known: files may be restored once it is over.
+   */
+  private async finishStopped(turn: CodexTurn, failure?: Failure): Promise<void> {
+    if (this.active !== turn || turn.finalizing || turn.stopping) return;
+    turn.stopping = true;
+    turn.interrupted ??= Promise.resolve();
+    turn.cancelRequests();
+    const rootTurnId = turn.id ?? "";
+    const [left] = await Promise.all([
+      this.terminals.stop(turn.items),
+      this.subagents.stop(rootTurnId),
+    ]);
+    if (this.active !== turn) return;
+    const { agents, commands } = this.subagents.workOf(rootTurnId);
+    if (left.length + commands.length + agents > 0)
+      turn.notice(stillRunningNotice([...left, ...commands], agents));
+    if (failure !== undefined) await this.finishFailed(turn, failure);
+    else if (left.length === 0) this.finish(turn, "interrupted", true);
+    else await this.finishWorked(turn, "interrupted");
   }
 
   private requireThread(): string {
@@ -225,6 +305,8 @@ export class CodexSession implements ProviderSession {
   private notify(method: string, params: unknown): void {
     if (this.dead || this.closing !== undefined) return;
     const turn = this.active;
+    if (this.subagents.receive(method, params, turn?.id)) return;
+    if (this.background.receive(method, params)) return;
     // Codex can send turn notifications before answering turn/start.
     if (
       turn !== undefined &&
@@ -246,16 +328,28 @@ export class CodexSession implements ProviderSession {
         wire.error == null
           ? (turn.failure ?? codexFailure(undefined))
           : codexFailure(wire.error, this.output.quotaReset());
-      void this.finishFailed(turn, failure);
+      if (turn.interrupted === undefined) void this.finishFailed(turn, failure);
+      else void this.finishStopped(turn, failure);
     } else if (wire.status === "interrupted" || wire.status === "completed") {
-      this.finish(
-        turn,
-        wire.status === "interrupted" || turn.interrupted !== undefined
-          ? "interrupted"
-          : "completed",
-        true,
-      );
+      if (wire.status === "interrupted" || turn.interrupted !== undefined)
+        void this.finishStopped(turn);
+      else void this.finishWorked(turn, "completed");
     }
+  }
+
+  /** Ends a turn whose commands may have left something running, which goes on without it. */
+  private async finishWorked(
+    turn: CodexTurn,
+    status: TerminalStatus,
+    failure?: Failure,
+  ): Promise<void> {
+    turn.finalizing = true;
+    turn.cancelRequests();
+    const left =
+      turn.items.runningCommands().length === 0
+        ? undefined
+        : await this.background.takeOver(turn.items);
+    this.finish(turn, status, true, failure, left);
   }
 
   private async finishFailed(turn: CodexTurn, failure: Failure): Promise<void> {
@@ -271,7 +365,7 @@ export class CodexSession implements ProviderSession {
       }
       failure = { ...failure, resetsAt: this.output.quotaReset() };
     }
-    this.finish(turn, "failed", true, failure);
+    await this.finishWorked(turn, "failed", failure);
   }
 
   private finish(
@@ -279,6 +373,7 @@ export class CodexSession implements ProviderSession {
     status: TerminalStatus,
     reusable: boolean,
     failure?: Failure,
+    background?: ReadonlySet<string>,
   ): void {
     if (this.active !== turn) return;
     this.active = undefined;
@@ -287,7 +382,9 @@ export class CodexSession implements ProviderSession {
       return;
     }
     this.output.start(turn);
-    turn.settle(status);
+    turn.settle(status, background);
+    this.subagents.leave(turn.id);
+    this.background.count();
     this.output.emit({
       type: "turn.terminal",
       status,
@@ -301,6 +398,7 @@ export class CodexSession implements ProviderSession {
   private disconnect(failure: Failure): void {
     if (this.dead || this.closing !== undefined) return;
     this.dead = true;
+    this.background.end();
     if (this.active !== undefined) this.finish(this.active, "failed", false, failure);
     this.output.sessionStatus("error", failure.message);
     this.output.end();
@@ -310,6 +408,7 @@ export class CodexSession implements ProviderSession {
   }
 
   private async shutdown(): Promise<void> {
+    this.background.end();
     if (this.active !== undefined) this.finish(this.active, "interrupted", false);
     try {
       await this.appServer.close();

@@ -1,5 +1,6 @@
 import type { Effort, ModelInfo } from "../provider/models.js";
 import type { ProviderEntry } from "../sync/streams.js";
+import { NEW_USAGE_LIMIT } from "../team/usageReserve.js";
 import {
   GroupPolicySchema,
   type Group,
@@ -46,6 +47,11 @@ interface Candidate {
 }
 
 const MIN_SCORED_TASKS = 3;
+/**
+ * What a model without a score counts as beside one of its own tier: the score a review needs to
+ * pass by default. A poor record then loses to an untested model, and a good one still wins.
+ */
+const UNTESTED_SCORE = 80;
 const MAX_VOICES = 3;
 const STRENGTH_RANK: Record<Strength, number> = { light: 1, standard: 2, heavy: 3 };
 const EFFORT_ORDER: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
@@ -106,7 +112,9 @@ export function recommendGroup(input: RecommendInput): RecommendedGroup {
 
   add(lead, "lead");
   add(lead, "builder");
-  notes.push(`Lead and builder: ${describe(lead)}, the strongest connected model.`);
+  notes.push(
+    `Lead and builder: ${describe(lead)}, ${lead.score === null ? "not yet scored here" : "the strongest connected model"}.`,
+  );
 
   const otherProviders = providerIds.filter((id) => id !== leadProvider);
   const reviewer = pickReviewer(candidates, otherProviders);
@@ -158,6 +166,7 @@ export function recommendGroup(input: RecommendInput): RecommendedGroup {
     members: [...members.values()],
     policy: {
       ...GroupPolicySchema.parse({}),
+      ...NEW_USAGE_LIMIT,
       reviewersPerTask: reviewer === null ? 0 : 1,
       reviewIsolation,
     },
@@ -211,7 +220,10 @@ function candidatesOf(
   return result;
 }
 
-/** Providers strongest first: by the best tier they offer, then their best score, then list order. */
+/**
+ * Providers strongest first: by the best tier they offer, then the best score among their models of
+ * that tier, then list order. A light model's score says nothing about the heavy one that would lead.
+ */
 function rankedProviderIds(
   candidates: readonly Candidate[],
   usable: readonly ProviderEntry[],
@@ -220,10 +232,10 @@ function rankedProviderIds(
   for (const candidate of candidates) {
     const id = candidate.entry.profile.id;
     const known = power.get(id) ?? { tier: 0, score: -1 };
-    power.set(id, {
-      tier: Math.max(known.tier, STRENGTH_RANK[candidate.strength]),
-      score: Math.max(known.score, candidate.score ?? -1),
-    });
+    const tier = STRENGTH_RANK[candidate.strength];
+    if (tier < known.tier) continue;
+    const score = candidate.score ?? -1;
+    power.set(id, { tier, score: tier > known.tier ? score : Math.max(known.score, score) });
   }
   return usable
     .map((entry, order) => ({ id: entry.profile.id, order, trust: trustOf(entry) }))
@@ -274,7 +286,7 @@ function best(candidates: readonly Candidate[], options: BestOptions): Candidate
 }
 
 function byQuality(a: Candidate, b: Candidate): number {
-  return (b.score ?? -1) - (a.score ?? -1) || a.listIndex - b.listIndex;
+  return (b.score ?? UNTESTED_SCORE) - (a.score ?? UNTESTED_SCORE) || a.listIndex - b.listIndex;
 }
 
 /** The best model of the first provider in `providerIds` that has one in the given tiers. */

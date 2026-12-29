@@ -1,25 +1,20 @@
-import type { Project, Thread } from "@chorus/core";
+import type { Thread } from "@chorus/core";
 import { useId, useState, type FormEvent } from "react";
 
 import { useRpc } from "@/features/sync/useRpc";
+import { useShell } from "@/features/sync/useShell";
+import { describeFailure } from "@/lib/rpc/requestFailure";
 import { Button } from "@/ui/controls/Button";
 import { Kbd } from "@/ui/controls/Kbd";
 import { Select } from "@/ui/controls/Select";
 import { Dialog } from "@/ui/overlays/Dialog";
 import { useToast } from "@/ui/overlays/useToast";
 
-export function MoveThreadDialog({
-  thread,
-  projects,
-  close,
-}: {
-  thread: Thread;
-  projects: readonly Project[];
-  close(): void;
-}) {
+export function MoveThreadDialog({ thread, close }: { thread: Thread; close(): void }) {
   const { client } = useRpc();
   const toast = useToast();
-  const targets = projects.filter((project) => project.id !== thread.projectId);
+  const { data: shell } = useShell();
+  const targets = (shell?.projects ?? []).filter((project) => project.id !== thread.projectId);
   const [targetId, setTargetId] = useState(targets[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const formId = useId();
@@ -41,11 +36,7 @@ export function MoveThreadDialog({
       });
       close();
     } catch (error) {
-      toast({
-        kind: "danger",
-        title: "Could not move thread",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
+      toast(describeFailure("Could not move thread", error));
     } finally {
       setBusy(false);
     }

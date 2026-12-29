@@ -1,3 +1,4 @@
+import type { Run, TurnItem } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
@@ -18,6 +19,62 @@ describe.each(BACKENDS)("sqlite store thread data (%s)", (_name, createBackend) 
     store = backend.open();
   });
   afterEach(() => backend.dispose());
+
+  describe("the run of a message that a client gave an id", () => {
+    const joined = (clientMessageId: string): TurnItem => ({
+      id: `item-${clientMessageId}`,
+      type: "user_message",
+      status: "completed",
+      text: "mind the header",
+      attachments: [],
+      clientMessageId,
+    });
+
+    it("is the one it began, or the one it joined, in that thread alone", () => {
+      write((tx) => {
+        for (const threadId of ["a", "b"]) tx.putThread(aThread({ id: threadId }));
+        tx.putRun(aRun({ id: "a-1", threadId: "a", ordinal: 1, clientMessageId: 'say "hi"' }));
+        tx.putRun(aRun({ id: "a-2", threadId: "a", ordinal: 2 }));
+        tx.putItem("a", "a-2", joined("m-2"));
+        tx.putRun(aRun({ id: "b-1", threadId: "b", clientMessageId: "m-3" }));
+      });
+      expect(store.findRunOfMessage("a", 'say "hi"')).toBe("a-1");
+      expect(store.findRunOfMessage("a", "m-2")).toBe("a-2");
+      expect(store.findRunOfMessage("a", "m-3")).toBeNull();
+      expect(store.findRunOfMessage("a", "m")).toBeNull();
+      expect(store.findRunOfMessage("b", "m-3")).toBe("b-1");
+    });
+
+    it("is not one that was stopped or failed, whether it had begun or not", () => {
+      const at = "2026-12-27T00:00:00.000Z";
+      const run = (id: string, ordinal: number, status: Run["status"], startedAt: string | null) =>
+        aRun({ id, threadId: "a", ordinal, clientMessageId: id.slice(0, 3), status, startedAt });
+      write((tx) => {
+        tx.putThread(aThread({ id: "a" }));
+        tx.putRun(run("m-1 cancelled", 1, "interrupted", null));
+        tx.putRun(run("m-2 cancelled", 2, "interrupted", null));
+        tx.putRun(run("m-2 waiting", 3, "queued", null));
+        tx.putRun(run("m-3 stopped", 4, "interrupted", at));
+        tx.putItem("a", "m-3 stopped", joined("m-4"));
+        tx.putRun(run("m-5 failed", 5, "failed", at));
+        tx.putRun(run("m-6 completed", 6, "completed", at));
+        tx.putRun(run("m-7 asks", 7, "waiting", at));
+      });
+      const found = ["m-1", "m-2", "m-3", "m-4", "m-5", "m-6", "m-7"].map((id) =>
+        store.findRunOfMessage("a", id),
+      );
+      expect(found).toEqual([null, "m-2 waiting", null, null, null, "m-6 completed", "m-7 asks"]);
+    });
+
+    it("is not one whose words only quote such an id", () => {
+      const text = JSON.stringify({ clientMessageId: "m-1" });
+      write((tx) => {
+        tx.putThread(aThread({ id: "a" }));
+        tx.putRun(aRun({ id: "a-1", threadId: "a", input: { text, attachments: [] } }));
+      });
+      expect(store.findRunOfMessage("a", "m-1")).toBeNull();
+    });
+  });
 
   describe("thread delete cascade", () => {
     beforeEach(() => {
@@ -116,6 +173,27 @@ describe.each(BACKENDS)("sqlite store thread data (%s)", (_name, createBackend) 
       });
       expect(store.listItems(["run-2"]).map((entry) => entry.item.id)).toEqual(["b"]);
     });
+
+    it("lists the items of one type in a run, whatever the others say", () => {
+      const edit = (id: string): TurnItem => ({
+        id,
+        type: "file_change",
+        status: "completed",
+        changes: [{ path: `${id}.ts`, kind: "modify" }],
+      });
+      const quoted = JSON.stringify(edit("quoted"));
+      write((tx) => {
+        tx.putItem("thread-1", "run-1", edit("first"));
+        tx.putItem("thread-1", "run-1", anAssistantItem("said", quoted));
+        tx.putItem("thread-1", "run-1", edit("second"));
+        tx.putItem("thread-1", "run-2", edit("elsewhere"));
+      });
+      expect(store.listItemsOfType("run-1", "file_change")).toEqual([
+        edit("first"),
+        edit("second"),
+      ]);
+      expect(store.listItemsOfType("run-1", "todo_list")).toEqual([]);
+    });
   });
 
   describe("run paging", () => {
@@ -145,6 +223,12 @@ describe.each(BACKENDS)("sqlite store thread data (%s)", (_name, createBackend) 
 
     it("returns nothing for a thread without runs", () => {
       expect(store.listRuns("nope", { limit: 5 })).toEqual([]);
+    });
+
+    it("tells the last ordinal of one thread, and 0 for a thread without runs", () => {
+      expect(["thread-1", "other", "nope"].map((id) => store.lastRunOrdinal(id))).toEqual([
+        5, 1, 0,
+      ]);
     });
 
     it("rejects two runs with the same ordinal in one thread", () => {

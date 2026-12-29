@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
 import { useTeamRun } from "@/features/sync/useTeamRun";
+import { describeFailure } from "@/lib/rpc/requestFailure";
+import { Button } from "@/ui/controls/Button";
 import { EmptyState } from "@/ui/display/EmptyState";
 import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
@@ -35,11 +37,7 @@ export function TeamView({ runId }: { runId: string }) {
     try {
       return await work();
     } catch (error) {
-      toast({
-        kind: "danger",
-        title: failure,
-        message: error instanceof Error ? error.message : "Try again.",
-      });
+      toast(describeFailure(failure, error));
       return undefined;
     } finally {
       setBusy(false);
@@ -104,6 +102,17 @@ export function TeamView({ runId }: { runId: string }) {
           <div className="notice notice--danger" role="alert">
             <Icon name="circle-x" />
             <p>{run.failure.message}</p>
+            {run.status === "failed" && (
+              <Button
+                icon="play"
+                disabled={busy}
+                onClick={() =>
+                  void act(() => call("teams.resume", { runId }), "Could not resume the run")
+                }
+              >
+                Resume
+              </Button>
+            )}
           </div>
         </div>
       )}
@@ -134,6 +143,7 @@ export function TeamView({ runId }: { runId: string }) {
 
       {run.status === "awaiting_plan_approval" && (
         <PlanGate
+          runId={runId}
           plan={run.plan}
           options={run.options}
           tasks={tasks}

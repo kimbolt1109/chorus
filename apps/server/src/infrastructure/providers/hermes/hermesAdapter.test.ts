@@ -88,7 +88,7 @@ function makeOptions(overrides: Partial<OpenSessionOptions> = {}): OpenSessionOp
   return {
     cwd: process.cwd(),
     model: { model: "hermes-3-llama-3.1-70b" },
-    mode: "auto",
+    mode: "full",
     ...overrides,
   };
 }
@@ -199,8 +199,6 @@ describe("hermesAdapter", () => {
       }),
     );
 
-    await expect(adapter.open(makeOptions({ mode: "plan" }))).rejects.toThrow(ValidationError);
-
     const session = await adapter.open(makeOptions());
     const events: AdapterEvent[] = [];
     const draining = (async () => {
@@ -245,6 +243,17 @@ describe("hermesAdapter", () => {
       },
     ]);
   });
+
+  it.each(["plan", "ask", "edits", "auto"] as const)(
+    "refuses a thread in %s mode, and names the command that opens it",
+    async (mode) => {
+      const adapter = createHermesAdapter(makeProfile({ binaryPath: "/fake/hermes" }), depsStub());
+      // The control for the mode is off in the apps when a provider has only one.
+      await expect(adapter.open(makeOptions({ mode }))).rejects.toThrow(
+        /Type \/full to give this thread Full access/,
+      );
+    },
+  );
 
   it("supports interrupt/cancel mid-turn and keeps the session reusable", async () => {
     const procs: FakeCliProcess[] = [];

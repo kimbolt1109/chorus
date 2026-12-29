@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { pickAssignee, pickReviewers, profileHeadroom, withSessionReserved } from "./routing.js";
+import {
+  atSessionLimit,
+  pickAssignee,
+  pickReviewers,
+  profileHeadroom,
+  providerIdentityOf,
+  withSessionReserved,
+} from "./routing.js";
 import {
   AGY,
   CAPABILITIES,
@@ -50,6 +57,13 @@ describe("profileHeadroom", () => {
     expect(profileHeadroom(CLAUDE, ctx)).toBe("busy");
   });
 
+  it("returns busy while the provider does not answer, so that new work goes elsewhere", () => {
+    const ctx = routingContext({ unreachable: [CLAUDE] });
+    expect(profileHeadroom(CLAUDE, ctx)).toBe("busy");
+    expect(pickAssignee([OPUS, SOL], ctx)).toEqual(SOL);
+    expect(pickAssignee([OPUS], ctx)).toBeNull();
+  });
+
   it("returns available while open sessions are below the maximum", () => {
     const ctx = routingContext({ activeSessions: { [CLAUDE]: 1 } });
     expect(profileHeadroom(CLAUDE, ctx)).toBe("available");
@@ -71,6 +85,18 @@ describe("profileHeadroom", () => {
       quota: { [CLAUDE]: usage(CLAUDE, 99) },
     });
     expect(profileHeadroom(CLAUDE, ctx)).toBe("disabled");
+  });
+});
+
+describe("atSessionLimit", () => {
+  it("is true once the profile runs as many sessions as it allows, whatever its quota", () => {
+    const full = routingContext({
+      activeSessions: { [CLAUDE]: 2 },
+      quota: { [CLAUDE]: usage(CLAUDE, 99) },
+    });
+    expect(atSessionLimit(CLAUDE, full)).toBe(true);
+    expect(atSessionLimit(CLAUDE, routingContext({ activeSessions: { [CLAUDE]: 1 } }))).toBe(false);
+    expect(atSessionLimit("ghost", full)).toBe(false);
   });
 });
 
@@ -249,5 +275,20 @@ describe("pickReviewers", () => {
   it("requires a known worker provider to establish reviewer independence", () => {
     const reviewers = pickReviewers(modelRef("ghost", "x"), [OPUS, SOL], 2, routingContext());
     expect(reviewers).toEqual([]);
+  });
+});
+
+describe("providerIdentityOf", () => {
+  it("is the provider kind, so two accounts of one provider count as the same", () => {
+    const context = routingContext({
+      profiles: [
+        { profile: profile(CLAUDE, "claude"), capabilities: CAPABILITIES },
+        { profile: profile("claude-b", "claude"), capabilities: CAPABILITIES },
+        { profile: profile(AGY, "acp", { flavor: "opencode" }), capabilities: CAPABILITIES },
+      ],
+    });
+    expect(providerIdentityOf("claude-b", context)).toBe(providerIdentityOf(CLAUDE, context));
+    expect(providerIdentityOf(AGY, context)).toBe("acp:opencode");
+    expect(providerIdentityOf("gone", context)).toBe("gone");
   });
 });

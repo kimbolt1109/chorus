@@ -1,5 +1,6 @@
 import type { Timer, TimerTarget } from "@chorus/core";
 
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { timeAgo, timeUntil } from "./format.js";
 import type { Screen, ScreenHost } from "./types.js";
@@ -43,7 +44,7 @@ function detail(data: TimerData, timerId: string | null): string[] {
 }
 
 export function createTimersScreen(host: ScreenHost): Screen {
-  let selectedId: string | null = null;
+  const dialogs = createDialogs(host, "timers");
 
   async function load(): Promise<TimerData> {
     const [list, targets] = await Promise.all([
@@ -89,10 +90,7 @@ export function createTimersScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail(_host, data, timerId) {
-      selectedId = timerId;
-      return detail(data, timerId);
-    },
+    detail: (_host, data, timerId) => detail(data, timerId),
 
     actions: [
       {
@@ -103,9 +101,12 @@ export function createTimersScreen(host: ScreenHost): Screen {
             screenHost.toast("danger", "No timer target is available.");
             return;
           }
-          screenHost.form(
-            "New timer",
-            [
+          const offered = data.targets.slice(0, 12);
+          dialogs.ask({
+            title: "New timer",
+            command: "create",
+            about: "new",
+            fields: [
               {
                 key: "message",
                 label: "Message",
@@ -123,30 +124,56 @@ export function createTimersScreen(host: ScreenHost): Screen {
                 key: "target",
                 label: "Target",
                 kind: "choice",
-                choices: data.targets.slice(0, 12).map((target) => target.title),
-                value: data.targets[0]?.title ?? "",
+                choices: offered.map((target) => target.title),
+                value: offered[0]?.title ?? "",
               },
             ],
-            "create",
-          );
+            refusal: "Not set",
+            later: "Timer not set, press n to try again",
+            async send({ values }) {
+              const message = values.message?.trim() ?? "";
+              const minutes = Number(values.minutes ?? "30");
+              if (message === "") throw new Error("A timer needs a message.");
+              if (!Number.isFinite(minutes) || minutes < 1) {
+                throw new Error("Give the timer a delay in minutes.");
+              }
+              const target = offered.find(({ title }) => title === values.target);
+              if (target === undefined) throw new Error("Choose a target.");
+              await screenHost.client.request("timers.create", {
+                message,
+                targets: [target.handle],
+                trigger: { type: "in", delayMs: Math.round(minutes * 60_000) },
+              });
+              screenHost.toast("success", `Timer set for ${minutes} minute(s).`);
+              await screen.reload();
+            },
+          });
         },
       },
       {
         key: "c",
         label: "Cancel",
-        async run(screenHost, data) {
-          const timer = data.timers.find((candidate) => candidate.id === selectedId);
+        async run(screenHost, data, timerId) {
+          const timer = data.timers.find((candidate) => candidate.id === timerId);
           if (timer === undefined) return;
-          await screenHost.client.request("timers.cancel", { id: timer.id });
-          screenHost.toast("success", "Timer cancelled.");
-          return "refresh";
+          dialogs.confirm({
+            title: "Cancel this timer?",
+            body: `${timer.message}\n\nThe message is not sent.`,
+            label: "Cancel the timer",
+            command: "cancel",
+            run: async () => {
+              await screenHost.client.request("timers.cancel", { id: timer.id });
+              screenHost.toast("success", "Timer cancelled.");
+              await screen.reload();
+            },
+          });
         },
       },
       {
         key: "r",
         label: "Retry",
-        async run(screenHost, data) {
-          const timer = data.timers.find((candidate) => candidate.id === selectedId);
+        async run(screenHost, data, timerId) {
+          const timer = data.timers.find((candidate) => candidate.id === timerId);
           if (timer === undefined) return;
           await screenHost.client.request("timers.retry", { id: timer.id });
           screenHost.toast("success", "Timer retried.");
@@ -156,8 +183,8 @@ export function createTimersScreen(host: ScreenHost): Screen {
       {
         key: "s",
         label: "Send now",
-        async run(screenHost, data) {
-          const timer = data.timers.find((candidate) => candidate.id === selectedId);
+        async run(screenHost, data, timerId) {
+          const timer = data.timers.find((candidate) => candidate.id === timerId);
           if (timer === undefined) return;
           await screenHost.client.request("timers.sendNow", {
             message: timer.message,
@@ -171,13 +198,16 @@ export function createTimersScreen(host: ScreenHost): Screen {
         key: "x",
         label: "Cancel all timers",
         async run(screenHost) {
-          screenHost.openModal({
-            kind: "confirm",
+          dialogs.confirm({
             title: "Cancel every scheduled timer?",
             body: "Timers already sent stay in the history.",
             label: "Cancel all",
             command: "cancelAll",
-            argument: null,
+            run: async () => {
+              const { cancelled } = await screenHost.client.request("timers.cancelAll", {});
+              screenHost.toast("success", `${cancelled} timer(s) cancelled.`);
+              await screen.reload();
+            },
           });
         },
       },
@@ -188,36 +218,7 @@ export function createTimersScreen(host: ScreenHost): Screen {
   return {
     ...screen,
     async submit(command, value, values) {
-      if (command === "cancelAll") {
-        const result = await host.client.request("timers.cancelAll", {});
-        host.toast("success", `${result.cancelled} timer(s) cancelled.`);
-      }
-      if (command === "create") {
-        const message = values?.message?.trim() ?? value.trim();
-        const minutes = Number(values?.minutes ?? "30");
-        const title = values?.target ?? "";
-        if (message === "") {
-          host.toast("danger", "A timer needs a message.");
-          return;
-        }
-        if (!Number.isFinite(minutes) || minutes < 1) {
-          host.toast("danger", "Give the timer a delay in minutes.");
-          return;
-        }
-        const data = await load();
-        const target =
-          data.targets.find((candidate) => candidate.title === title) ?? data.targets[0];
-        if (target === undefined) {
-          host.toast("danger", "No target is available.");
-          return;
-        }
-        await host.client.request("timers.create", {
-          message,
-          targets: [target.handle],
-          trigger: { type: "in", delayMs: Math.round(minutes * 60_000) },
-        });
-        host.toast("success", `Timer set for ${minutes} minute(s).`);
-      }
+      await dialogs.submit(command, value, values);
     },
   };
 }

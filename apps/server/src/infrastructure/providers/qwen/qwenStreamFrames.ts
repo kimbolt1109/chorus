@@ -1,7 +1,6 @@
 import type { AdapterEvent, Failure, ItemStatus, TokenUsage, TurnItem } from "@chorus/core";
 
 import { failureText } from "@/infrastructure/providers/acp/redact.js";
-import { finishTool, openTool } from "@/infrastructure/providers/claude/claudeTools.js";
 import {
   textPreview,
   wireObject,
@@ -10,29 +9,34 @@ import {
   type WireObject,
 } from "@/infrastructure/providers/claude/claudeWire.js";
 
+import { finishQwenTool, openQwenTool } from "./qwenTools.js";
+
 type TextItem = Extract<TurnItem, { type: "assistant_message" | "reasoning" }>;
 
 /** Tracks in-flight items and translates Qwen stream-json frames into AdapterEvents. */
 export class QwenStreamTracker {
-  private activeMessageId: string | undefined;
+  /** The message each agent is writing, by the call that started it; undefined is the main one. */
+  private readonly activeMessages = new Map<string | undefined, string>();
   private readonly items = new Map<string, TurnItem>();
   private readonly blockItems = new Map<string, TextItem>();
 
   constructor(
     private readonly emit: (event: AdapterEvent) => void,
     private readonly newId: () => string,
+    private readonly cwd?: string,
   ) {}
 
   handleStreamEvent(frame: WireObject): void {
     const event = wireObject(frame.event);
     if (event === undefined) return;
+    const parent = wireString(frame.parent_tool_use_id);
     const messageId =
       wireString(frame.api_message_id) ??
       wireString(wireObject(event.message)?.id) ??
-      this.activeMessageId ??
+      this.activeMessages.get(parent) ??
       this.newId();
     if (event.type === "message_start") {
-      this.activeMessageId = messageId;
+      this.activeMessages.set(parent, messageId);
       return;
     }
     if (event.type === "message_stop") {
@@ -50,7 +54,14 @@ export class QwenStreamTracker {
       const block = wireObject(event.content_block);
       if (block?.type === "text" || block?.type === "thinking") {
         const text = wireString(block[block.type]) ?? "";
-        this.upsertTextBlock(blockKey, index === 0 ? messageId : blockKey, block.type, text, true);
+        this.upsertTextBlock(
+          blockKey,
+          index === 0 ? messageId : blockKey,
+          block.type,
+          text,
+          true,
+          parent,
+        );
       }
       return;
     }
@@ -72,23 +83,25 @@ export class QwenStreamTracker {
         kind,
         (prior?.text ?? "") + chunk,
         true,
+        parent,
       );
     }
   }
 
   handleAssistant(frame: WireObject): void {
     const message = wireObject(frame.message);
+    const parent = wireString(frame.parent_tool_use_id);
     if (message === undefined) {
       const text = wireString(frame.text) ?? wireString(frame.content);
       if (text !== undefined) {
-        const id = this.activeMessageId ?? this.newId();
-        this.upsertTextBlock(`${id}:0`, id, "text", text, false);
+        const id = this.activeMessages.get(parent) ?? this.newId();
+        this.upsertTextBlock(`${id}:0`, id, "text", text, false, parent);
       }
       return;
     }
-    const messageId = wireString(message.id) ?? this.activeMessageId ?? this.newId();
+    const messageId = wireString(message.id) ?? this.activeMessages.get(parent) ?? this.newId();
     if (typeof message.content === "string") {
-      this.upsertTextBlock(`${messageId}:0`, messageId, "text", message.content, false);
+      this.upsertTextBlock(`${messageId}:0`, messageId, "text", message.content, false, parent);
       return;
     }
     for (const [index, block] of wireObjects(message.content).entries()) {
@@ -97,16 +110,16 @@ export class QwenStreamTracker {
         const text = typeof block[block.type] === "string" ? block[block.type] : "";
         if (typeof text === "string") {
           const id = this.blockItems.get(blockKey)?.id ?? (index === 0 ? messageId : blockKey);
-          this.upsertTextBlock(blockKey, id, block.type, text, false);
+          this.upsertTextBlock(blockKey, id, block.type, text, false, parent);
         }
       } else if (block.type === "tool_use") {
-        this.openToolBlock(block);
+        this.openToolBlock(block, parent);
       }
     }
   }
 
-  openToolBlock(block: WireObject): void {
-    const item = openTool(block, undefined);
+  openToolBlock(block: WireObject, parent = wireString(block.parent_tool_use_id)): void {
+    const item = openQwenTool(block, parent, this.cwd);
     if (item !== undefined && !this.items.has(item.id)) {
       this.upsertItem(item);
     }
@@ -130,7 +143,7 @@ export class QwenStreamTracker {
       : block.is_error === true
         ? "failed"
         : "completed";
-    this.upsertItem(finishTool(existing, block, payload, status));
+    this.upsertItem(finishQwenTool(existing, block, payload, status));
   }
 
   settleAll(status: "completed" | "interrupted" | "failed"): void {
@@ -150,7 +163,7 @@ export class QwenStreamTracker {
     }
     this.items.clear();
     this.blockItems.clear();
-    this.activeMessageId = undefined;
+    this.activeMessages.clear();
   }
 
   private upsertTextBlock(
@@ -159,6 +172,7 @@ export class QwenStreamTracker {
     kind: "text" | "thinking",
     text: string,
     streaming: boolean,
+    parentItemId: string | undefined,
   ): void {
     const prior = this.blockItems.get(blockKey);
     if (streaming && prior?.streaming === false) return;
@@ -168,6 +182,7 @@ export class QwenStreamTracker {
       text,
       streaming,
       status: streaming ? "running" : "completed",
+      ...(parentItemId === undefined ? {} : { parentItemId }),
     };
     this.blockItems.set(blockKey, item);
     if (prior?.text !== text || prior.streaming !== streaming || prior.status !== item.status) {

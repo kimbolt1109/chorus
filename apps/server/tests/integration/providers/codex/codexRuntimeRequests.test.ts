@@ -5,6 +5,22 @@ import { assertContract, items, replay, start, watch } from "./codexReplay.js";
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
 describe("Codex runtime requests", () => {
+  it("offers nothing that outlasts a session whose folder is thrown away", async () => {
+    const run = replay("04-command-approval");
+    const session = await run.open({ mode: "ask", sessionGrantsOnly: true });
+    const events = watch(session);
+    await start(
+      session,
+      "Run exactly this shell command and then say done: echo hello > approved.txt",
+    );
+    const [opened] = await events.until("request.opened");
+    expect(opened?.request).toMatchObject({ options: [{ id: "accept" }, { id: "cancel" }] });
+    await session.respond(opened!.request.id, { type: "option", optionId: "accept" });
+    await events.until("turn.terminal");
+    await session.close();
+    await run.assertExit([0]);
+  });
+
   it("accepts command request id zero with the offered option and records the exit code", async () => {
     const run = replay("04-command-approval");
     const session = await run.open({ mode: "ask" });

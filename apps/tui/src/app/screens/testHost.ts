@@ -13,6 +13,9 @@ export interface FakeHost {
   readonly modals: Modal[];
   readonly openedThreads: string[];
   readonly openedUrls: string[];
+  readonly keptEdits: Array<{ title: string; text: string }>;
+  /** Moves a second on each time a screen looks at it, as if the owner had read what is shown. */
+  readonly clock: { now: number; step: number };
   state(): AppState;
   patch(partial: Partial<AppState>): void;
   closeScreen(): void;
@@ -25,6 +28,8 @@ export interface FakeHost {
 export function fakeHost(options: {
   readonly answers: Record<string, (params: unknown) => unknown>;
   readonly state?: Partial<AppState>;
+  /** The snapshot each topic kind sends as soon as it is subscribed to. */
+  readonly snapshots?: Readonly<Record<string, unknown>>;
 }): FakeHost {
   const theme = createTheme({ noColor: true });
   let state: AppState = {
@@ -38,6 +43,8 @@ export function fakeHost(options: {
   const modals: Modal[] = [];
   const openedThreads: string[] = [];
   const openedUrls: string[] = [];
+  const keptEdits: FakeHost["keptEdits"] = [];
+  const clock = { now: 0, step: 1_000 };
 
   const client = {
     request: async (method: string, params: unknown) => {
@@ -46,7 +53,14 @@ export function fakeHost(options: {
       if (handler === undefined) throw new Error(`no fake for ${method}`);
       return handler(params);
     },
-    subscribe: () => () => {},
+    subscribe: (
+      topic: { kind: string },
+      handlers: { onSnapshot(value: unknown, seq: number): void },
+    ) => {
+      const snapshot = options.snapshots?.[topic.kind];
+      if (snapshot !== undefined) handlers.onSnapshot(snapshot, 1);
+      return () => {};
+    },
   } as unknown as UrielClient;
 
   const host: ScreenHost = {
@@ -97,10 +111,15 @@ export function fakeHost(options: {
     workspace: () => "C:/work/project",
     theme: () => theme,
     editText: async () => null,
+    keepEdit: (title, text) => {
+      keptEdits.push({ title, text });
+      return `C:/temp/kept/${title}`;
+    },
     openUrl: (url) => {
       openedUrls.push(url);
     },
     repaint: () => {},
+    now: () => (clock.now += clock.step),
   };
 
   return {
@@ -112,6 +131,8 @@ export function fakeHost(options: {
     modals,
     openedThreads,
     openedUrls,
+    keptEdits,
+    clock,
     state: () => state,
     patch: (partial) => {
       state = { ...state, ...partial };
@@ -130,6 +151,7 @@ export const SECTION_IDS: readonly ScreenId[] = [
   "teams",
   "councils",
   "layers",
+  "playbook",
   "workflows",
   "schedules",
   "timers",

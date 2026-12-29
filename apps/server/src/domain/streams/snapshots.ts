@@ -1,16 +1,22 @@
-import type {
-  AutomationSnapshot,
-  ProviderEntry,
-  RequestState,
-  ScheduleDelivery,
-  ShellSnapshot,
-  TeamSnapshot,
-  ThreadSnapshot,
+import {
+  DEFAULT_PREFERENCES,
+  PreferencesSchema,
+  type AutomationSnapshot,
+  type Preferences,
+  type ProviderEntry,
+  type RequestState,
+  type ScheduleDelivery,
+  type ShellSnapshot,
+  type TeamSnapshot,
+  type ThreadItem,
+  type ThreadSnapshot,
 } from "@chorus/core";
 
 import type { StoreReader, StreamKey } from "@/domain/persistence/store.js";
 
+import { teamRunForClients } from "./sentTeamRuns.js";
 import { parseStreamKey } from "./streamKey.js";
+import { readThreadWindow } from "./threadWindow.js";
 
 const SHELL_TEAM_RUNS = 50;
 /** Newest runs and questions the automation snapshot carries; events keep it current. */
@@ -19,17 +25,19 @@ const AUTOMATION_RUNS = 100;
 const AUTOMATION_DELIVERIES = 200;
 
 export interface SnapshotOptions {
-  /** How many of the newest runs a thread snapshot carries. */
+  /** How many of the newest runs a thread snapshot carries at most; large ones make it fewer. */
   threadRuns: number;
   /** How many of the newest messages a team snapshot carries. */
   teamMessages: number;
   providers: () => ProviderEntry[];
+  /** What a thread's owner has to know although it is not stored. */
+  unsavedNotice?: (threadId: string) => ThreadItem | null;
 }
 
 export interface StreamSnapshot {
   /** The stream's head seq when the snapshot was read; resume with events after it. */
   seq: number;
-  data: ShellSnapshot | ThreadSnapshot | TeamSnapshot | AutomationSnapshot;
+  data: ShellSnapshot | ThreadSnapshot | TeamSnapshot | AutomationSnapshot | Preferences;
 }
 
 /** Null when the thread or team run behind the stream does not exist. */
@@ -45,6 +53,8 @@ export function readSnapshot(
       return { seq, data: readShell(store, options) };
     case "automation":
       return { seq, data: readAutomation(store) };
+    case "preferences":
+      return { seq, data: store.getValue("preferences", PreferencesSchema) ?? DEFAULT_PREFERENCES };
     case "thread": {
       const data = readThread(store, key.id, options);
       return data === null ? null : { seq, data };
@@ -60,7 +70,7 @@ function readShell(store: StoreReader, options: SnapshotOptions): ShellSnapshot 
   return {
     projects: store.listProjects(),
     threads: store.listThreads({ includeArchived: false }),
-    teamRuns: store.listTeamRuns({ limit: SHELL_TEAM_RUNS }),
+    teamRuns: store.listTeamRuns({ limit: SHELL_TEAM_RUNS }).map(teamRunForClients),
     providers: options.providers(),
   };
 }
@@ -72,20 +82,22 @@ function readThread(
 ): ThreadSnapshot | null {
   const thread = store.getThread(threadId);
   if (thread === null) return null;
-  const newestFirst = store.listRuns(threadId, { limit: options.threadRuns + 1 });
-  const hasOlder = newestFirst.length > options.threadRuns;
-  const runs = newestFirst.slice(0, options.threadRuns).reverse();
-  const runIds = runs.map((run) => run.id);
+  // Messages that wait their turn take no place from the turns, least of all from the running one.
+  const maxRuns = options.threadRuns + thread.queuedCount;
+  const window = readThreadWindow(store, threadId, { maxRuns });
+  const open = store.listRequests(threadId, { status: "open" });
+  const notice = options.unsavedNotice?.(threadId) ?? null;
   return {
     thread,
-    runs,
-    items: store.listItems(runIds),
-    requests: mergeRequests(
-      store.listRequests(threadId, { runIds }),
-      store.listRequests(threadId, { status: "open" }),
-    ),
-    hasOlder,
+    ...window,
+    items: notice === null ? window.items : withNotice(window.items, notice),
+    requests: mergeRequests(window.requests, open),
   };
+}
+
+/** A client changes only the first item with an id, so what is said now replaces what was stored. */
+function withNotice(items: ThreadItem[], notice: ThreadItem): ThreadItem[] {
+  return [...items.filter(({ item }) => item.id !== notice.item.id), notice];
 }
 
 function mergeRequests(inWindow: RequestState[], open: RequestState[]): RequestState[] {
@@ -101,7 +113,7 @@ function readTeam(
   const run = store.getTeamRun(runId);
   if (run === null) return null;
   return {
-    run,
+    run: teamRunForClients(run),
     tasks: store.listTeamTasks(runId),
     messages: store.listTeamMessages(runId, { limit: options.teamMessages }),
   };

@@ -1,13 +1,17 @@
-import type {
-  Council,
-  CouncilAnswerRecord,
-  CouncilCritiqueRecord,
-  CouncilFormat,
-  CouncilSeat,
-  CouncilStatus,
-  CouncilVerificationRecord,
-  ModelRef,
-  ProviderEntry,
+import {
+  decidedRound,
+  describeRanking,
+  scoreCouncilVoices,
+  type Council,
+  type CouncilAnswerRecord,
+  type CouncilCritiqueRecord,
+  type CouncilFormat,
+  type CouncilSeat,
+  type CouncilStatus,
+  type CouncilSummary,
+  type CouncilVerificationRecord,
+  type ModelRef,
+  type ProviderEntry,
 } from "@chorus/core";
 
 /** How often a running council is read again. */
@@ -139,7 +143,7 @@ export function voiceSeat(council: Council, label: string): CouncilSeat | undefi
   return council.seats.find((seat) => seat.role === "voice" && seat.label === label);
 }
 
-export function voiceCount(council: Council): number {
+export function voiceCount(council: Pick<CouncilSummary, "seats">): number {
   return council.seats.filter((seat) => seat.role === "voice").length;
 }
 
@@ -228,6 +232,24 @@ export function latestVerification(council: Council): CouncilVerificationRecord 
   );
 }
 
+/**
+ * A decided council as its chair read it: the records of the round it decided on, which need not
+ * be the latest one. A council still working, a follow-up included, is read as it stands.
+ */
+export function asDecided(council: Council): Council {
+  const round = decidedRound(council);
+  if (round === null) return council;
+  // A debate's chair reads the rebuttals beside the openings; every other chair reads one round.
+  const first = council.format === "debate" ? round - 1 : round;
+  return {
+    ...council,
+    answers: council.answers.filter((answer) => answer.round >= first && answer.round <= round),
+    // Only that round's own rankings and verdict: one nobody could check has none.
+    critiques: council.critiques.filter((critique) => critique.round === round),
+    verifications: council.verifications.filter((verification) => verification.round === round),
+  };
+}
+
 const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth"];
 
 function ordinal(index: number): string {
@@ -250,22 +272,12 @@ export function rankSummary(
   return parts.length === 0 ? null : `Ranked ${parts.join(", ")}`;
 }
 
-/** The answer most voices ranked first, or null before the cross-check has any ranking. */
-export function leadingLabel(critiques: readonly CouncilCritiqueRecord[]): string | null {
-  const firsts = new Map<string, number>();
-  for (const critique of critiques) {
-    const first = critique.block.ranking[0];
-    if (first !== undefined) firsts.set(first, (firsts.get(first) ?? 0) + 1);
-  }
-  let best: string | null = null;
-  let bestCount = 0;
-  for (const [label, count] of [...firsts.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    if (count > bestCount) {
-      best = label;
-      bestCount = count;
-    }
-  }
-  return best;
+/** The answer the voices ranked best in a round, as the terminal shows it; null on a tie. */
+export function leadingLabel(council: Council, round = council.round): string | null {
+  const scores = scoreCouncilVoices(council, round);
+  const [first, second] = scores;
+  if (first === undefined || describeRanking(scores) === null) return null;
+  return first.score === second?.score ? null : first.label;
 }
 
 export function confidenceLabel(confidence: "low" | "medium" | "high"): string {
@@ -334,10 +346,11 @@ export function decisionChips(council: Council): DecisionChips | null {
   const record = council.decision;
   if (record === null) return null;
   const { agreement, dissent, confidence } = record.block;
-  const answered = latestAnswers(council).length;
+  const read = asDecided(council);
+  const answered = latestAnswers(read).length;
   const dissenters = new Set(dissent.map((entry) => entry.label)).size;
   const agreed = Math.max(1, answered - dissenters);
-  const verification = latestVerification(council);
+  const verification = latestVerification(read);
   return {
     agreement:
       agreement === "unanimous"
@@ -441,6 +454,11 @@ export function seatChip(council: Council, seat: CouncilSeat): Chip {
   }
 }
 
+/** An earlier round's cross-checks say nothing about how far this one has got. */
+function thisRoundsCritiques(council: Council): CouncilCritiqueRecord[] {
+  return latestCritiques(council).filter((critique) => critique.round === council.round);
+}
+
 /** What the room says while the council is still working. */
 export function waitingNote(
   council: Council,
@@ -464,14 +482,14 @@ export function waitingNote(
       };
     }
     case "cross_checking": {
-      const done = latestCritiques(council).length;
+      const done = thisRoundsCritiques(council).length;
       return {
         title: "The voices are ranking each other's answers",
         sub: `${done} of ${voices.length} cross-checks are in. Names stay hidden.`,
       };
     }
     case "verifying": {
-      const leading = leadingLabel(latestCritiques(council));
+      const leading = leadingLabel(council);
       const checks = council.plan?.acceptanceChecks.length ?? 0;
       const target = leading === null ? "the leading answer" : `answer ${leading}`;
       const scope = checks > 0 ? ` against the plan's ${checks} checks` : "";

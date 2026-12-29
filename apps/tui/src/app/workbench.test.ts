@@ -82,6 +82,73 @@ describe("workbench loop", () => {
     expect(text).toContain("Uriel");
   });
 
+  it("says that its own server stopped and how to go on, instead of trying a dead address", () => {
+    const { stdin, stdout } = terminal();
+    const client = fakeClient(async () => {});
+    let lose: (reason: string) => void = () => {};
+    const workbench = createWorkbench({
+      client,
+      config: config(),
+      stdin,
+      stdout,
+      theme: createTheme({ noColor: true }),
+      onServerLost: (listener) => {
+        lose = listener;
+      },
+    });
+    const text = () => workbench.render({ width: 100, height: 30 }).rows.join("\n");
+    expect(text()).not.toContain("stopped");
+
+    lose("exit code 1\nerror database disk image is malformed");
+    expect(client.close).toHaveBeenCalledOnce();
+    expect(text()).toContain("The Uriel server stopped");
+    expect(text()).toContain("exit code 1");
+    expect(text()).toContain("database disk image is malformed");
+    expect(text()).toContain("uriel --continue");
+    expect(text()).not.toContain("unsent");
+  });
+
+  it("says why it lost the Uriel it had joined, and what to do", async () => {
+    const { stdin, stdout } = terminal();
+    let lose: (reason: string, next?: string) => void = () => {};
+    const workbench = createWorkbench({
+      client: fakeClient(async () => {}),
+      config: config(),
+      stdin,
+      stdout,
+      theme: createTheme({ noColor: true }),
+      onServerLost: (listener) => {
+        lose = listener;
+      },
+    });
+    await workbench.handlePaste("half a thought");
+    lose("The Uriel that this terminal had joined was closed.", "Press Ctrl+C to quit.");
+    const text = workbench.render({ width: 100, height: 30 }).rows.join("\n");
+    expect(text).toContain("The Uriel that this terminal had joined was closed.");
+    expect(text).toContain("Press Ctrl+C to quit.");
+    expect(text).toContain("unsent");
+    expect(text).not.toContain("ended by itself");
+  });
+
+  it("warns that an unsent message goes with the terminal when its server stopped", async () => {
+    const { stdin, stdout } = terminal();
+    let lose: (reason: string) => void = () => {};
+    const workbench = createWorkbench({
+      client: fakeClient(async () => {}),
+      config: config(),
+      stdin,
+      stdout,
+      theme: createTheme({ noColor: true }),
+      onServerLost: (listener) => {
+        lose = listener;
+      },
+    });
+    await workbench.handlePaste("half a thought");
+    lose("exit code 1");
+    expect(workbench.render({ width: 100, height: 30 }).rows.join("\n")).toContain("unsent");
+    expect(workbench.state().draft.text).toBe("half a thought");
+  });
+
   it("renders the home screen with no thread open", () => {
     const { stdin, stdout } = terminal();
     const workbench = createWorkbench({
@@ -315,6 +382,63 @@ describe("workbench loop", () => {
     expect(sent).toEqual([long]);
     expect(workbench.state().draft.text).toBe("");
     expect(workbench.state().pastes).toHaveLength(0);
+  });
+
+  it("follows the live text of a thought while it is being written", async () => {
+    const { stdin, stdout } = terminal();
+    const client = fakeClient(async () => {});
+    const thought = (id: string, streaming: boolean) => ({
+      threadId: "t1",
+      runId: "r1",
+      seq: 1,
+      item: {
+        id,
+        type: "reasoning",
+        status: streaming ? "running" : "completed",
+        text: "why",
+        streaming,
+      },
+    });
+    const followed: string[] = [];
+    client.subscribe = vi.fn(
+      (
+        topic: { kind: string; itemId?: string },
+        handlers: {
+          onSnapshot?: (snap: unknown, seq: number) => void;
+          onOutput?: (mode: "replace" | "append", text: string) => void;
+        },
+      ) => {
+        if (topic.kind === "thread") {
+          handlers.onSnapshot?.(
+            {
+              thread: { id: "t1", projectId: null, title: "Thinking", worktree: null },
+              runs: [],
+              items: [thought("done", false), thought("now", true)],
+              requests: [],
+              hasOlder: false,
+            },
+            0,
+          );
+        }
+        if (topic.kind === "output") {
+          followed.push(topic.itemId ?? "");
+          handlers.onOutput?.("replace", "why not");
+        }
+        return () => {};
+      },
+    ) as unknown as UrielClient["subscribe"];
+    const workbench = createWorkbench({
+      client,
+      config: config(),
+      stdin,
+      stdout,
+      theme: createTheme({ noColor: true }),
+    });
+
+    await workbench.actions.openThread("t1");
+
+    expect(followed).toEqual(["now"]);
+    expect(workbench.state().liveOutput).toEqual({ now: "why not" });
   });
 
   it("pastes short text inline and expands the placeholder when it is deleted", async () => {

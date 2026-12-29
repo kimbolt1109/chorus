@@ -8,16 +8,22 @@ import {
 } from "@chorus/core";
 
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
+import { ClaudeMcpHandover } from "@/infrastructure/providers/claudeMcp/claudeMcpHandover.js";
+import { mergeEnv } from "@/infrastructure/providers/claudeMcp/claudeServerEnv.js";
 
 import { ClaudeConnection, readInitialization } from "./claudeConnection.js";
 import { claudeFailure } from "./claudeFailure.js";
+import { readLaunchSettings } from "./claudeKeptSettings.js";
 import {
   CLAUDE_CAPABILITIES,
   claudeEnv,
   isLeanSession,
+  keepsProjectServers,
+  keepsUserSettings,
   passiveArgs,
   prepareSessionArgs,
   resolveClaude,
+  sessionEnv,
 } from "./claudeLaunch.js";
 import { ClaudeSession, type ClaudeSessionTimeouts } from "./claudeSession.js";
 import { cliQuota } from "./claudeUsage.js";
@@ -29,10 +35,12 @@ export function createClaudeAdapter(
   timeouts: ClaudeSessionTimeouts = {},
 ): ProviderAdapter {
   const env = claudeEnv(deps.env);
-  const spawn = (command: string, args: string[], cwd: string = deps.dataDir) =>
-    deps.spawn({ command, args, cwd, env });
+  const spawn = (command: string, args: string[]) =>
+    deps.spawn({ command, args, cwd: deps.dataDir, env });
   const passive = (command: string) => new ClaudeConnection(spawn(command, passiveArgs()), deps);
   const resolve = () => resolveClaude(profile, env);
+  const handover =
+    deps.mcpHub === undefined ? null : new ClaudeMcpHandover({ ...deps, hub: deps.mcpHub });
 
   async function commandOutput(command: string, args: string[]) {
     const child = spawn(command, args);
@@ -101,6 +109,11 @@ export function createClaudeAdapter(
       return result;
     }
     result.installed = true;
+    if (!profile.lean) {
+      handover
+        ?.warm({ command, folder: deps.dataDir, env, sessionId: () => null })
+        .catch((error: unknown) => deps.logger.debug("Claude plugins are unknown", { error }));
+    }
 
     const [auth, init] = await Promise.allSettled([
       commandOutput(command, ["auth", "status"]),
@@ -118,7 +131,7 @@ export function createClaudeAdapter(
       if (typeof loggedIn === "boolean") result.signedIn = loggedIn ? "yes" : "no";
       else result.warnings.push("Claude auth status did not report a login state.");
     } else result.warnings.push("Could not read Claude auth status.");
-    if (init.status === "fulfilled") result.models = init.value.models.map(({ info }) => info);
+    if (init.status === "fulfilled") result.models = init.value.models;
     else result.warnings.push("Could not read Claude models.");
     return result;
   }
@@ -152,23 +165,57 @@ export function createClaudeAdapter(
         throw new ProviderError(
           claudeFailure("transport_error", "Claude executable was not found."),
         );
-      const launch = await prepareSessionArgs(
-        options,
-        isLeanSession(profile.lean, options),
-        deps.dataDir,
-      );
-      cleanup = launch.cleanup;
+      const lean = isLeanSession(profile.lean, options);
+      const projectOnly = keepsProjectServers(profile.lean, options);
+      const mcp =
+        lean && !projectOnly
+          ? undefined
+          : await handover?.open({
+              command,
+              folder: options.cwd,
+              env: sessionEnv(env, options),
+              projectOnly,
+              sessionId: () => session?.nativeSessionId() ?? null,
+            });
+      cleanup = async () => mcp?.close();
+      const { kept, policy } = await readLaunchSettings(env, options, {
+        isLean: lean,
+        keepsUserSettings: keepsUserSettings(profile.lean, options),
+        isLight: projectOnly,
+      });
+      if (projectOnly && kept?.servers === undefined) {
+        deps.logger.warn(
+          "the owner's Claude Code settings could not be read, so this light session gets only the MCP servers that Uriel hands it",
+        );
+      }
+      const ownEnv = kept?.standIn ? mergeEnv(process.platform, env, kept.standIn.env) : env;
+      const launch = await prepareSessionArgs(options, lean, deps.dataDir, {
+        kept,
+        policy,
+        ownerServers: mcp?.entries,
+      });
+      cleanup = async () => {
+        await Promise.all([mcp?.close(), launch.cleanup()]);
+      };
       options.signal?.throwIfAborted();
       session = new ClaudeSession(
         profile.id,
-        options,
+        // Under the policy no saved allow rule counts, so one for the project would ask again.
+        policy === undefined ? options : { ...options, sessionGrantsOnly: true },
         deps,
-        spawn(command, launch.args, options.cwd),
+        deps.spawn({
+          command,
+          args: launch.args,
+          cwd: options.cwd,
+          env: sessionEnv(ownEnv, options),
+        }),
         cleanup,
         timeouts,
       );
       await session.initialize();
       options.signal?.throwIfAborted();
+      const opened = session;
+      mcp?.watch(() => opened.mcpStatus());
       return session;
     } catch (error) {
       try {
@@ -188,5 +235,9 @@ export function createClaudeAdapter(
     }
   }
 
-  return { profile, capabilities: () => CLAUDE_CAPABILITIES, probe, readQuota, open };
+  // Every session of a lean profile leaves out more than a light thread would.
+  const capabilities = () =>
+    profile.lean ? { ...CLAUDE_CAPABILITIES, lightThreads: undefined } : CLAUDE_CAPABILITIES;
+
+  return { profile, capabilities, probe, readQuota, open };
 }

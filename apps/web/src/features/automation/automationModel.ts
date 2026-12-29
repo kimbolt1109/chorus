@@ -1,12 +1,17 @@
-import type {
-  HumanQuestion,
-  ProviderEntry,
-  ScheduleDelivery,
-  ScheduleSpec,
-  WorkflowDefinition,
-  WorkflowRun,
-  WorkflowStep,
+import {
+  PERMISSION_MODE_ORDER,
+  type HumanQuestion,
+  type PermissionMode,
+  type ProviderEntry,
+  type ScheduleDelivery,
+  type ScheduleSpec,
+  type Thread,
+  type WorkflowDefinition,
+  type WorkflowRun,
+  type WorkflowStep,
 } from "@chorus/core";
+
+import { readyTools } from "@/features/models/modelAvailability";
 
 /** Local date and time, or a plain label when nothing is scheduled. */
 export function whenLabel(iso: string | null): string {
@@ -117,13 +122,63 @@ export function newWebhookToken(): string {
   return crypto.randomUUID().replaceAll("-", "");
 }
 
-export function defaultModelRef(
+export interface AgentChoice {
+  readonly modelRef: { profileId: string; model: string };
+  readonly mode: PermissionMode;
+}
+
+/** The modes this tool can run in, strictest first; `current` stays on offer, so it can be seen. */
+export function modeChoices(
+  profileId: string,
+  current: PermissionMode | null,
   providers: readonly ProviderEntry[],
-): { profileId: string; model: string } | null {
-  const provider = providers.find((entry) => entry.profile.enabled);
-  if (provider === undefined) return null;
-  const model = provider.status?.models[0]?.id ?? "default";
-  return { profileId: provider.profile.id, model };
+): readonly PermissionMode[] {
+  const supported = providers.find(({ profile }) => profile.id === profileId)?.capabilities
+    .permissionModes;
+  return PERMISSION_MODE_ORDER.filter(
+    (mode) => supported === undefined || supported.includes(mode) || mode === current,
+  );
+}
+
+/** An agent moved to this tool: the tool's first model, and `mode` or the strictest it has. */
+export function agentOn(
+  profileId: string,
+  mode: PermissionMode,
+  providers: readonly ProviderEntry[],
+): AgentChoice {
+  const entry = providers.find(({ profile }) => profile.id === profileId);
+  const modes = modeChoices(profileId, null, providers);
+  return {
+    modelRef: { profileId, model: entry?.status?.models[0]?.id ?? "default" },
+    mode: modes.includes(mode) ? mode : (modes[0] ?? mode),
+  };
+}
+
+/** What a new task or step starts with: read-only, on a tool that can work now where there is one. */
+export function startingAgent(providers: readonly ProviderEntry[]): AgentChoice {
+  const entry = readyTools(providers)[0] ?? providers.find(({ profile }) => profile.enabled);
+  return agentOn(entry?.profile.id ?? "", "plan", providers);
+}
+
+/** Why a task's last run failed, as its thread or the delivery log tells; null when it did not. */
+export function lastRunFailure(
+  taskId: string,
+  deliveries: readonly ScheduleDelivery[],
+  threads: readonly Thread[],
+): { message: string; threadId: string | null } | null {
+  const [last] = deliveries
+    .filter((entry) => entry.taskId === taskId)
+    .filter(({ status }) => status === "started" || status === "failed")
+    .sort((left, right) => right.at.localeCompare(left.at));
+  if (last === undefined) return null;
+  if (last.status === "failed") {
+    return { message: last.note ?? "It could not start.", threadId: last.threadId };
+  }
+  const thread = threads.find(({ id }) => id === last.threadId);
+  if (thread === undefined || thread.lastError === null || thread.lastRunId !== last.runId) {
+    return null;
+  }
+  return { message: thread.lastError.message, threadId: thread.id };
 }
 
 export function parseTags(text: string): string[] {

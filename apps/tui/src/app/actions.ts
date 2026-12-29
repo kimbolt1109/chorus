@@ -1,5 +1,6 @@
 import {
   PERMISSION_MODE_ORDER,
+  runAtWork,
   type Attachment,
   type ModelSelection,
   type PermissionMode,
@@ -7,6 +8,7 @@ import {
   type ProviderEntry,
   type RequestDecision,
   type RequestState,
+  type Run,
   type ShellEvent,
   type ShellSnapshot,
   type Thread,
@@ -17,9 +19,8 @@ import {
 
 import type { UrielClient } from "@/client/urielClient.js";
 import { attachTui } from "@/terminalAttach.js";
-import { expandPastes } from "@/ui/paste.js";
 import { deriveConnectorList } from "@/ui/projections.js";
-import { submitDraft } from "@/ui/textInput.js";
+import { keptWorktreeNotice } from "./deleteThread.js";
 import type { KeyStroke } from "./keymap.js";
 import {
   chooseDefaultProvider,
@@ -30,9 +31,11 @@ import {
   resolveThreadRef,
   type LaunchMode,
 } from "./launch.js";
+import { countImages, createPromptDraft, type OutgoingMessage } from "./promptDraft.js";
+import { createQuestions, type Questions } from "./questions.js";
 import {
+  agentsAtWork,
   createAppState,
-  latestRun,
   openRequest,
   selectedThread,
   sidebarThreads,
@@ -72,32 +75,46 @@ export interface Defaults {
   mode: PermissionMode;
 }
 
+export interface NewThread {
+  readonly projectId: string | null;
+  readonly profileId: string;
+  readonly model: ModelSelection;
+  readonly mode: PermissionMode;
+  readonly worktree: boolean;
+  readonly light?: boolean;
+}
+
+type Delivery = "queue" | "steer" | "interrupt";
+
 /** The controller the keymap and the loop call: every network effect lives here. */
 export interface Actions {
   start(): Promise<StartOutcome>;
   close(): void;
   openThread(threadId: string): Promise<void>;
   refreshShell(): Promise<void>;
-  send(delivery: "queue" | "steer" | "interrupt"): Promise<void>;
+  send(delivery: Delivery): Promise<void>;
+  /** Stops the turn at work, or the agents that go on when there is none. */
   interrupt(): Promise<void>;
-  decide(request: RequestState, decision: RequestDecision): Promise<void>;
-  submitQuestionAnswer(): Promise<void>;
-  createThread(options: {
-    projectId: string | null;
-    profileId: string;
-    model: ModelSelection;
-    mode: PermissionMode;
-    worktree: boolean;
-    firstMessage: string | null;
-  }): Promise<Thread | null>;
+  /** Answers a request once. False when this decision was not taken; a refusal is shown. */
+  decide(request: RequestState, decision: RequestDecision): Promise<boolean>;
+  readonly questions: Questions;
+  /** Makes a thread and opens it. What stands in the prompt is sent to it as its first message. */
+  createThread(options: NewThread): Promise<Thread | null>;
   forkThread(): Promise<void>;
   setMode(mode: PermissionMode): Promise<void>;
   cycleMode(): Promise<void>;
   setModel(profileId: string, model: ModelSelection): Promise<void>;
   loadDiff(scope: DiffScope): Promise<void>;
   loadOlder(): Promise<void>;
-  revertLastTurn(): Promise<void>;
-  updateThread(patch: Record<string, unknown>): Promise<void>;
+  /** Puts the files back to how they were before this turn. */
+  revertTurn(run: Run): Promise<void>;
+  /** Changes the open thread. False when nothing changed; a refusal is shown as a toast. */
+  updateThread(patch: Record<string, unknown>): Promise<boolean>;
+  /**
+   * Deletes the open thread and leaves it, and names a worktree that had to stay. False when the
+   * thread is still there, with the reason shown.
+   */
+  deleteThread(): Promise<boolean>;
   attachProvider(): Promise<void>;
   uploadAttachment(path: string): Promise<Attachment | null>;
   attachImage(path: string): Promise<Attachment | null>;
@@ -110,14 +127,17 @@ function isCommandRunning(item: TurnItem): boolean {
   return item.type === "command" && (item.status === "running" || item.status === "pending");
 }
 
+/** What grows while it runs: the server saves only some of its snapshots and streams the rest. */
+function hasLiveOutput(item: TurnItem): boolean {
+  if (item.status !== "running") return false;
+  // The server opens a command's stream when it runs: a subscription before that ends at once.
+  if (item.type === "command") return true;
+  return (item.type === "reasoning" || item.type === "assistant_message") && item.streaming;
+}
+
 /** Uploads a local file through the client; separated so tests can inject a fake. */
 async function defaultUpload(client: UrielClient, path: string): Promise<Attachment> {
   return client.uploadAttachment(path);
-}
-
-/** How many images are already attached; image placeholders are numbered positionally. */
-export function countImages(attachments: readonly Attachment[]): number {
-  return attachments.filter((attachment) => attachment.kind === "image").length;
 }
 
 /** Appends a chip token such as `[Image #1]` at the end of the draft with a separating space. */
@@ -127,7 +147,10 @@ export function appendDraftToken(draft: AppState["draft"], token: string): AppSt
   return { ...draft, text, cursor: text.length, historyIndex: null };
 }
 
-/** The mode after the current one, over the modes this provider supports. */
+/**
+ * The mode after the current one, over the modes this provider supports. A mode it does not support
+ * leads to the first it does, also when that is the only one.
+ */
 export function nextPermissionMode(
   current: PermissionMode,
   supported: readonly PermissionMode[] | undefined,
@@ -135,7 +158,6 @@ export function nextPermissionMode(
   const modes = (supported ?? PERMISSION_MODE_ORDER).filter((mode) =>
     PERMISSION_MODE_ORDER.includes(mode),
   );
-  if (modes.length < 2) return current;
   const index = modes.indexOf(current);
   return modes[(index + 1) % modes.length] ?? current;
 }
@@ -164,6 +186,12 @@ export function createActions(deps: ActionDeps): Actions {
   let shellUnsub: (() => void) | null = null;
   const outputUnsubs = new Map<string, () => void>();
   let currentThreadId: string | null = null;
+  /** Counts the threads opened, so an answer that comes after a switch is known to be late. */
+  let openings = 0;
+  /** Counts the times a thread was chosen to be shown, also when it was on the screen already. */
+  let choices = 0;
+  /** The thread being made, so a message sent meanwhile goes to it and does not make another. */
+  let making: { readonly thread: Promise<Thread | null>; readonly choice: number } | null = null;
   let preferences: { defaultProfileId: string | null; defaultMode: PermissionMode } = {
     defaultProfileId: null,
     defaultMode: "ask",
@@ -171,6 +199,10 @@ export function createActions(deps: ActionDeps): Actions {
 
   const get = deps.getState;
   const set = deps.setState;
+  const prompt = createPromptDraft(get, set);
+  const questions = createQuestions({ get, set, prompt, decide, notify });
+  /** Requests whose decision is on its way or was taken: a second key must not decide again. */
+  const decided = new Set<string>();
 
   function notify(kind: "info" | "success" | "danger", text: string): void {
     set((previous) => toast(previous, kind, text, now()));
@@ -202,11 +234,16 @@ export function createActions(deps: ActionDeps): Actions {
     };
   }
 
-  /** Keeps one live-output subscription per running command card. */
+  function dropOutputSubscriptions(): void {
+    for (const unsub of outputUnsubs.values()) unsub();
+    outputUnsubs.clear();
+  }
+
+  /** Keeps one live-output subscription per running command card, thought and reply. */
   function syncOutputSubscriptions(snapshot: ThreadSnapshot | null): void {
     const running = new Set(
       (snapshot?.items ?? [])
-        .filter((entry) => isCommandRunning(entry.item))
+        .filter((entry) => hasLiveOutput(entry.item))
         .map((entry) => entry.item.id),
     );
     for (const [itemId, unsub] of outputUnsubs) {
@@ -235,38 +272,49 @@ export function createActions(deps: ActionDeps): Actions {
   function watchThread(threadId: string): void {
     threadUnsub?.();
     currentThreadId = threadId;
-    set((previous) => ({ ...previous, loadingThread: true }));
+    set((previous) => ({ ...previous, openingThreadId: threadId }));
     threadUnsub = client.subscribe<ThreadSnapshot, ThreadEvent>(
       { kind: "thread", threadId },
       {
         onSnapshot: (snapshot) => {
           set((previous) => withThreadSnapshot(previous, snapshot));
+          // The snapshot emptied the live output: only a new subscription sends it whole again.
+          dropOutputSubscriptions();
           syncOutputSubscriptions(snapshot);
         },
         onEvent: (event) => {
           set((previous) => withThreadEvent(previous, event));
+          if (event.type === "thread.removed" && event.threadId === threadId) leaveThread(threadId);
           syncOutputSubscriptions(get().thread);
         },
         onEnd: (reason, message) => {
-          if (reason === "removed") {
-            set((previous) => ({ ...previous, thread: null }));
-            return;
-          }
-          notify("danger", `Thread stream ended: ${message ?? reason}`);
+          if (reason === "removed" || get().thread === null) leaveThread(threadId);
+          if (reason !== "removed") notify("danger", `Thread stream ended: ${message ?? reason}`);
         },
       },
     );
   }
 
+  /** Goes back to the empty prompt when this thread is the open one, so nothing more is sent to it. */
+  function leaveThread(threadId: string): void {
+    if (currentThreadId !== threadId) return;
+    threadUnsub?.();
+    threadUnsub = null;
+    currentThreadId = null;
+    dropOutputSubscriptions();
+    set((previous) => ({ ...previous, thread: null, openingThreadId: null }));
+  }
+
   async function openThread(threadId: string): Promise<void> {
+    choices += 1;
     if (currentThreadId === threadId && get().thread !== null) return;
+    openings += 1;
     set((previous) => ({
       ...previous,
       thread: null,
+      loadingOlder: false,
       liveOutput: {},
       scrollFromBottom: 0,
-      answers: {},
-      questionIndex: 0,
     }));
     watchThread(threadId);
   }
@@ -393,8 +441,7 @@ export function createActions(deps: ActionDeps): Actions {
     shellUnsub = null;
     threadUnsub?.();
     threadUnsub = null;
-    for (const unsub of outputUnsubs.values()) unsub();
-    outputUnsubs.clear();
+    dropOutputSubscriptions();
   }
 
   /** Asks the server to probe a profile whose status is unknown, then waits for the shell to update. */
@@ -450,9 +497,8 @@ export function createActions(deps: ActionDeps): Actions {
     return null;
   }
 
-  async function ensureThread(): Promise<string | null> {
-    const existing = get().thread?.thread.id ?? null;
-    if (existing !== null) return existing;
+  /** The thread for the first message, on the provider and model that are chosen by default. */
+  async function makeDefaultThread(choice: number): Promise<Thread | null> {
     const starter = await resolveStarter();
     if (starter === null) {
       notify(
@@ -461,150 +507,149 @@ export function createActions(deps: ActionDeps): Actions {
       );
       return null;
     }
-    const thread = await createThread({
-      projectId: get().launchProjectId,
-      profileId: starter.profileId,
-      model: starter.model,
-      mode: starter.mode,
-      worktree: false,
-      firstMessage: null,
+    const options = { ...starter, projectId: get().launchProjectId, worktree: false };
+    return requestThread(options, choice);
+  }
+
+  /** Every message waits for the same promise, so they go out in the order they were sent. */
+  function track(make: (choice: number) => Promise<Thread | null>): Promise<Thread | null> {
+    notify("info", "Starting a thread…");
+    const choice = choices;
+    const thread = make(choice).finally(() => {
+      if (making?.thread === thread) making = null;
     });
+    making = { thread, choice };
+    return thread;
+  }
+
+  /** Where a message sent now belongs: the thread that comes next, the open one, or a new one. */
+  async function targetThread(): Promise<string | null> {
+    const isNext = making?.choice === choices;
+    if (currentThreadId !== null && !isNext) return currentThreadId;
+    if (making !== null) notify("info", "Starting a thread…");
+    const thread = await (making?.thread ?? track(makeDefaultThread));
     return thread?.id ?? null;
   }
 
-  async function send(delivery: "queue" | "steer" | "interrupt"): Promise<void> {
-    const state = get();
-    const expanded = expandPastes(state.draft.text, state.pastes);
-    const text = expanded.trim();
-    if (text === "" && state.attachments.length === 0) return;
-    const threadId = await ensureThread();
-    if (threadId === null) return;
-    const cleared = submitDraft(state.draft);
-    set((previous) => ({
-      ...previous,
-      draft: cleared.input,
-      attachments: [],
-      pastes: [],
-    }));
+  /** Sends a message under its id. It is back in the prompt when there is no thread or no answer. */
+  async function deliver(
+    message: OutgoingMessage,
+    threadId: string | null,
+    delivery: Delivery,
+  ): Promise<void> {
+    if (threadId === null) {
+      message.putBack();
+      return;
+    }
     try {
       await client.request("threads.send", {
         threadId,
-        text,
-        attachments: [...state.attachments],
+        text: message.text,
+        attachments: message.attachments,
         delivery,
+        clientMessageId: message.id,
       });
       set((previous) => ({ ...previous, scrollFromBottom: 0 }));
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
-      set((previous) => ({
-        ...previous,
-        draft: { ...previous.draft, text: state.draft.text, cursor: state.draft.text.length },
-        pastes: state.pastes,
-        attachments: state.attachments,
-      }));
+      message.putBack();
     }
+  }
+
+  async function send(delivery: Delivery): Promise<void> {
+    const message = prompt.take();
+    if (message !== null) await deliver(message, await targetThread(), delivery);
   }
 
   async function interrupt(): Promise<void> {
-    const threadId = get().thread?.thread.id;
-    if (threadId === undefined) return;
+    const shown = get().thread;
+    if (shown === null) return;
+    const threadId = shown.thread.id;
+    const runId = runAtWork(shown.runs)?.id;
+    const agents = runId === undefined ? agentsAtWork(get()) : 0;
     try {
-      await client.request("threads.interrupt", { threadId });
-      notify("info", "Stopped the running turn.");
+      await client.request("threads.interrupt", { threadId, runId });
+      const agent = agents === 1 ? "agent that was" : `${agents} agents`;
+      notify("info", agents === 0 ? "Stopped the running turn." : `Stopped the ${agent} at work.`);
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
     }
   }
 
-  async function decide(request: RequestState, decision: RequestDecision): Promise<void> {
-    const threadId = request.threadId;
+  async function decide(request: RequestState, decision: RequestDecision): Promise<boolean> {
+    const requestId = request.request.id;
+    if (decided.has(requestId)) return false;
+    decided.add(requestId);
     try {
-      await client.request("threads.respond", {
-        threadId,
-        requestId: request.request.id,
-        decision,
-      });
-      set((previous) => ({
-        ...previous,
-        answers: {},
-        questionIndex: 0,
-        draft: submitDraft(previous.draft).input,
-      }));
+      await client.request("threads.respond", { threadId: request.threadId, requestId, decision });
+      return true;
     } catch (error) {
+      decided.delete(requestId);
       notify("danger", error instanceof Error ? error.message : String(error));
+      return false;
     }
   }
 
-  async function submitQuestionAnswer(): Promise<void> {
-    const request = openRequest(get());
-    if (request === null || request.request.kind !== "question") return;
-    const body = request.request;
-    const question = body.questions[get().questionIndex];
-    if (question === undefined) return;
-    const state = get();
-    const typed = state.draft.text.trim();
-    let answer = typed;
-    if (/^\d+$/.test(typed)) {
-      const choice = question.choices[Number(typed) - 1];
-      if (choice !== undefined) answer = choice;
-    }
-    if (answer === "") {
-      notify("info", "Type an answer, or a choice number, before pressing Enter.");
+  /** Opens a thread the owner asked for, unless they have chosen another since `choice`. */
+  async function arrive(
+    thread: Thread,
+    choice: number,
+    { made, opened = made }: { readonly made: string; readonly opened?: string },
+  ): Promise<void> {
+    if (choice !== choices) {
+      notify("success", `${made} Ctrl+O lists the threads.`);
       return;
     }
-    const answers = { ...state.answers, [question.id]: answer };
-    const isLast = state.questionIndex >= body.questions.length - 1;
-    if (!isLast) {
-      set((previous) => ({
-        ...previous,
-        answers,
-        questionIndex: previous.questionIndex + 1,
-        draft: { ...previous.draft, text: "", cursor: 0 },
-      }));
-      return;
-    }
-    await decide(request, { type: "answers", answers });
+    set((previous) => ({ ...previous, sidebarIndex: 0 }));
+    await openThread(thread.id);
+    notify("success", opened);
   }
 
-  async function createThread(options: {
-    projectId: string | null;
-    profileId: string;
-    model: ModelSelection;
-    mode: PermissionMode;
-    worktree: boolean;
-    firstMessage: string | null;
-  }): Promise<Thread | null> {
+  /** Makes a thread and opens it. Null when the server refuses, which is shown. */
+  async function requestThread(options: NewThread, choice: number): Promise<Thread | null> {
+    let thread: Thread;
     try {
-      const thread = (await client.request("threads.create", {
+      thread = await client.request("threads.create", {
         projectId: options.projectId,
         profileId: options.profileId,
         model: options.model,
         mode: options.mode,
         worktree: options.projectId === null || !options.worktree ? null : {},
-        ...(options.firstMessage === null
-          ? {}
-          : { message: { text: options.firstMessage, attachments: [] } }),
-      })) as Thread;
-      set((previous) => ({ ...previous, sidebarIndex: 0 }));
-      await openThread(thread.id);
-      notify("success", `Opened ${thread.title || "a new thread"}.`);
-      return thread;
+        ...(options.light === true ? { light: true } : {}),
+      });
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
       return null;
     }
+    const name = thread.title || "a new thread";
+    await arrive(thread, choice, { made: `Started ${name}.`, opened: `Opened ${name}.` });
+    return thread;
+  }
+
+  /**
+   * The message goes on its own, as only `threads.send` takes its id: along with a thread whose
+   * answer is lost, it would be back in the prompt while the server already runs it.
+   */
+  async function createThread(options: NewThread): Promise<Thread | null> {
+    const message = prompt.take();
+    const thread = await track((choice) => requestThread(options, choice));
+    if (message !== null) await deliver(message, thread?.id ?? null, "queue");
+    return thread;
   }
 
   async function forkThread(): Promise<void> {
     const threadId = get().thread?.thread.id;
     if (threadId === undefined) return;
-    try {
-      const thread = (await client.request("threads.fork", { threadId })) as Thread;
-      await openThread(thread.id);
-      notify("success", `Forked into ${thread.title || "a new thread"}.`);
-    } catch (error) {
-      notify("danger", error instanceof Error ? error.message : String(error));
-    }
+    await track(async (choice) => {
+      try {
+        const thread = await client.request("threads.fork", { threadId });
+        await arrive(thread, choice, { made: `Forked into ${thread.title || "a new thread"}.` });
+        return thread;
+      } catch (error) {
+        notify("danger", error instanceof Error ? error.message : String(error));
+        return null;
+      }
+    });
   }
 
   async function setMode(mode: PermissionMode): Promise<void> {
@@ -698,6 +743,7 @@ export function createActions(deps: ActionDeps): Actions {
     if (snapshot === null || !snapshot.hasOlder || get().loadingOlder) return;
     const first = [...snapshot.runs].sort((a, b) => a.ordinal - b.ordinal)[0];
     if (first === undefined) return;
+    const opening = openings;
     set((previous) => ({ ...previous, loadingOlder: true }));
     try {
       const page = (await client.request("threads.history", {
@@ -705,36 +751,54 @@ export function createActions(deps: ActionDeps): Actions {
         beforeOrdinal: first.ordinal,
         maxRuns: 10,
       })) as { runs: ThreadSnapshot["runs"]; items: ThreadSnapshot["items"]; hasOlder: boolean };
-      set((previous) =>
-        previous.thread === null
-          ? previous
-          : { ...previous, thread: mergeOlder(previous.thread, page), loadingOlder: false },
-      );
+      if (opening !== openings) return;
+      set((previous) => ({
+        ...previous,
+        thread: previous.thread === null ? null : mergeOlder(previous.thread, page),
+        loadingOlder: false,
+      }));
     } catch (error) {
+      if (opening !== openings) return;
       set((previous) => ({ ...previous, loadingOlder: false }));
       notify("danger", error instanceof Error ? error.message : String(error));
     }
   }
 
-  async function revertLastTurn(): Promise<void> {
-    const threadId = get().thread?.thread.id;
-    const run = latestRun(get());
-    if (threadId === undefined || run === null) return;
+  async function revertTurn(run: Run): Promise<void> {
     try {
-      await client.request("threads.revert", { threadId, runId: run.id });
+      await client.request("threads.revert", { threadId: run.threadId, runId: run.id });
       notify("success", `Reverted turn ${run.ordinal}.`);
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
     }
   }
 
-  async function updateThread(patch: Record<string, unknown>): Promise<void> {
+  async function updateThread(patch: Record<string, unknown>): Promise<boolean> {
     const threadId = get().thread?.thread.id;
-    if (threadId === undefined) return;
+    if (threadId === undefined) return false;
     try {
       await client.request("threads.update", { threadId, patch });
+      return true;
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  }
+
+  async function deleteThread(): Promise<boolean> {
+    const threadId = get().thread?.thread.id;
+    if (threadId === undefined) return false;
+    try {
+      const { keptWorktree } = await client.request("threads.delete", { threadId });
+      leaveThread(threadId);
+      set((previous) => ({
+        ...previous,
+        ...(keptWorktree === undefined ? {} : { modal: keptWorktreeNotice(keptWorktree) }),
+      }));
+      return true;
+    } catch (error) {
+      notify("danger", error instanceof Error ? error.message : String(error));
+      return false;
     }
   }
 
@@ -751,7 +815,11 @@ export function createActions(deps: ActionDeps): Actions {
       return;
     }
     const attach = deps.attachFn ?? attachTui;
-    await attach(match.command, [], { env: deps.env });
+    try {
+      await attach(match.command, [], { env: deps.env });
+    } catch (error) {
+      notify("danger", error instanceof Error ? error.message : String(error));
+    }
   }
 
   async function uploadAttachment(
@@ -800,7 +868,7 @@ export function createActions(deps: ActionDeps): Actions {
     send,
     interrupt,
     decide,
-    submitQuestionAnswer,
+    questions,
     createThread,
     forkThread,
     setMode,
@@ -808,8 +876,9 @@ export function createActions(deps: ActionDeps): Actions {
     setModel,
     loadDiff,
     loadOlder,
-    revertLastTurn,
+    revertTurn,
     updateThread,
+    deleteThread,
     attachProvider,
     uploadAttachment,
     attachImage,
@@ -845,11 +914,13 @@ export function keyContext(state: AppState): {
   busy: boolean;
   draftEmpty: boolean;
   typing: boolean;
+  isDraftMessage: boolean;
+  takesOnlyChoices: boolean;
+  questionParts: number;
 } {
   const request = openRequest(state);
+  const parts = request?.request.kind === "question" ? request.request.questions : [];
   const draft = state.draft.text.trim();
-  // A picked choice is copied into the draft; that is an answer, not a sentence being written.
-  const isAnswer = Object.values(state.answers).includes(draft);
   return {
     modal: state.modal,
     dockKind:
@@ -858,7 +929,10 @@ export function keyContext(state: AppState): {
     screen: state.screen !== "thread",
     busy: state.thread?.thread.status === "running" || state.thread?.thread.status === "starting",
     draftEmpty: draft === "",
-    typing: state.focus === "composer" && draft !== "" && !isAnswer,
+    typing: state.focus === "composer" && draft !== "",
+    isDraftMessage: state.isDraftMessage,
+    takesOnlyChoices: parts[state.questionIndex]?.allowFreeText === false,
+    questionParts: parts.length,
   };
 }
 

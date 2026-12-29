@@ -3,7 +3,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import { BackendRpc } from "../backends/backendContract.js";
 import { RpcMethods, type RpcParams } from "../protocol/rpc.js";
 import { TimerRpc } from "../timers/timerContract.js";
-import { CouncilRpc, CouncilStartParamsSchema } from "./councilRpc.js";
+import { COUNCIL_PAGE_SIZE, CouncilRpc, CouncilStartParamsSchema } from "./councilRpc.js";
 
 describe("CouncilStartParamsSchema", () => {
   it("accepts a bare question and trims it", () => {
@@ -26,6 +26,20 @@ describe("CouncilStartParamsSchema", () => {
     expect(
       CouncilStartParamsSchema.safeParse({ question: "q", maxVerificationRounds: 5 }).success,
     ).toBe(false);
+  });
+});
+
+describe("councils.list", () => {
+  const [params] = CouncilRpc["councils.list"];
+
+  it("leaves it open whether the caller asked for a page, which 0.2.11 never does", () => {
+    expect(params.parse({ projectId: "p1" })).toEqual({ projectId: "p1" });
+    expect(params.parse({ cursor: "c1" })).toEqual({ cursor: "c1" });
+  });
+
+  it("gives at most fifty councils a page", () => {
+    expect(params.parse({ limit: COUNCIL_PAGE_SIZE })).toEqual({ limit: 50 });
+    expect(params.safeParse({ limit: 51 }).success).toBe(false);
   });
 });
 

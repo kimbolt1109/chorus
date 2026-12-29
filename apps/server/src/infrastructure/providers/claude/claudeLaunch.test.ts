@@ -14,6 +14,7 @@ import {
   prepareSessionArgs,
   resolveClaude,
   sessionArgs,
+  sessionEnv,
 } from "./claudeLaunch.js";
 
 const PROFILE: ProviderProfile = {
@@ -73,6 +74,15 @@ describe("Claude launch configuration", () => {
     });
   });
 
+  it("turns Claude's own notes off when asked, over what the owner's environment says", () => {
+    const env = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" };
+
+    expect(sessionEnv(env, { disableMemory: true })).toEqual({
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    });
+    expect(sessionEnv(env, {})).toEqual(env);
+  });
+
   it("maps each permission mode and launches a full-access fork with explicit native flags", () => {
     expect(
       ["plan", "ask", "edits", "auto", "full"].map((mode) =>
@@ -122,6 +132,13 @@ describe("Claude launch configuration", () => {
     expect(args).toContain("--setting-sources");
     expect(args).toContain("project,local");
     expect(args).toContain("--strict-mcp-config");
+  });
+
+  it("turns hooks off when asked, so settings another agent wrote cannot run code", () => {
+    const options = { cwd: "fixture", model: { model: "haiku" }, mode: "plan" as const };
+    const args = sessionArgs({ ...options, disableHooks: true }, true);
+    expect(args[args.indexOf("--settings") + 1]).toBe('{"disableAllHooks":true}');
+    expect(sessionArgs(options, true)).not.toContain("--settings");
   });
 
   it("writes scoped launch files below dataDir and removes them after use", async () => {

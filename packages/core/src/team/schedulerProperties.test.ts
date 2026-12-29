@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { ModelRef } from "../provider/models.js";
 import type { ProviderProfile } from "../provider/profiles.js";
+import { isParked } from "./parking.js";
 import { profileHeadroom } from "./routing.js";
 import { nextTeamActions } from "./scheduler.js";
 import { areasOverlap } from "./scheduling/areas.js";
 import type { SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
+import { createRandom, type Random } from "./seededRandom.fixtures.js";
 import {
   AGY,
   CAPABILITIES,
@@ -17,37 +19,12 @@ import {
   routingTable,
   schedulerInput,
   teamTask,
-  usage,
+  NOW,
+  usageUntil,
 } from "./team.fixtures.js";
 import type { TeamTask, TeamTaskStatus } from "./teamModel.js";
 import { TeamTaskStatusSchema } from "./teamModel.js";
 import type { ReviewIssue } from "./teamPlan.js";
-
-/** Small deterministic PRNG (mulberry32) so a failing case can be replayed from its seed. */
-function createRandom(seed: number) {
-  let state = seed >>> 0;
-  const next = (): number => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
-    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
-  };
-  const int = (min: number, max: number): number => min + Math.floor(next() * (max - min + 1));
-  const chance = (probability: number): boolean => next() < probability;
-  const pick = <T>(items: readonly T[]): T => {
-    const item = items[int(0, items.length - 1)];
-    if (item === undefined) throw new Error("cannot pick from an empty list");
-    return item;
-  };
-  const subset = <T>(items: readonly T[], min: number): T[] => {
-    const chosen = items.filter(() => chance(0.5));
-    while (chosen.length < min) chosen.push(pick(items));
-    return chosen;
-  };
-  return { int, chance, pick, subset };
-}
-
-type Random = ReturnType<typeof createRandom>;
 
 const KINDS: Record<string, ProviderProfile["kind"]> = {
   [CLAUDE]: "claude",
@@ -57,6 +34,7 @@ const KINDS: Record<string, ProviderProfile["kind"]> = {
 };
 const AREAS = ["src/a", "src/a/deep.ts", "src/b", "docs", "./tests/", "src\\b\\x.ts"];
 const ROLES = ["workers", "reviewers", "judges"] as const;
+const PARKABLE: TeamTaskStatus[] = ["ready", "awaiting_judge", "awaiting_review", "reviewed"];
 const SEVERITIES: ReviewIssue["severity"][] = ["blocker", "major", "minor", "nit"];
 
 function randomProfiles(random: Random) {
@@ -88,6 +66,7 @@ function randomTask(random: Random, index: number, refs: ModelRef[]): TeamTask {
       : [];
   return teamTask(id, status, {
     assignee: random.chance(0.9) ? random.pick(refs) : null,
+    ...(PARKABLE.includes(status) ? randomParking(random) : {}),
     reviewRound,
     verdicts,
     planned: {
@@ -100,6 +79,25 @@ function randomTask(random: Random, index: number, refs: ModelRef[]): TeamTask {
       ...(topology === "best_of_n" ? { n: random.int(2, 4) } : {}),
     },
   });
+}
+
+/** One or two windows that start again soon, later, a moment ago, or nobody knows when. */
+function randomUsage(random: Random, profileId: string) {
+  const window = () => ({
+    used: random.chance(0.3) ? 100 : random.int(0, 99),
+    hours: random.chance(0.3) ? null : random.int(-2, 40),
+  });
+  return usageUntil(profileId, ...Array.from({ length: random.int(1, 2) }, window));
+}
+
+/** Some tasks have waited for quota before, and some still do. */
+function randomParking(random: Random): Pick<TeamTask, "parked" | "parkCount"> {
+  if (random.chance(0.6)) return {};
+  const at = new Date(NOW + random.int(-5, 20) * 3_600_000).toISOString();
+  return {
+    parked: { until: at, opensAt: at, profileId: CLAUDE, canStartAnyway: false },
+    parkCount: random.int(1, 4),
+  };
 }
 
 function randomInput(seed: number): SchedulerInput {
@@ -123,6 +121,7 @@ function randomInput(seed: number): SchedulerInput {
     randomTask(random, index, refs),
   );
   return schedulerInput(tasks, {
+    ...(random.chance(0.5) ? { slotLimit: random.int(1, 6) } : {}),
     options: {
       maxParallel: random.int(1, 6),
       reviewersPerTask: random.int(0, 3),
@@ -144,7 +143,7 @@ function randomInput(seed: number): SchedulerInput {
       quota: Object.fromEntries(
         profiles.map((entry) => [
           entry.id,
-          random.chance(0.4) ? null : usage(entry.id, random.int(0, 100)),
+          random.chance(0.4) ? null : randomUsage(random, entry.id),
         ]),
       ),
     },
@@ -155,7 +154,9 @@ function startedSessions(actions: TeamAction[]): ModelRef[] {
   return actions.flatMap((action) => {
     switch (action.type) {
       case "start_worker":
-        return [action.assignee];
+        return action.oneAtATime === true && (action.variant?.index ?? 0) > 0
+          ? []
+          : [action.assignee];
       case "start_judge":
         return [action.judge];
       case "start_reviews":
@@ -173,6 +174,8 @@ const HOLDING: TeamTaskStatus[] = [
   "awaiting_review",
   "in_review",
   "reviewed",
+  "passed",
+  "merging",
 ];
 
 function assertInvariants(input: SchedulerInput, actions: TeamAction[]): void {
@@ -180,7 +183,8 @@ function assertInvariants(input: SchedulerInput, actions: TeamAction[]): void {
   const open = [input.active.workers, input.active.reviewers, input.active.judges]
     .flatMap((counts) => Object.values(counts))
     .reduce((total, count) => total + count, 0);
-  const freeSlots = Math.max(0, input.run.options.maxParallel - open);
+  const { maxParallel } = input.run.options;
+  const freeSlots = Math.max(0, Math.min(maxParallel, input.slotLimit ?? maxParallel) - open);
 
   for (const action of actions) {
     if ("taskId" in action)
@@ -188,13 +192,24 @@ function assertInvariants(input: SchedulerInput, actions: TeamAction[]): void {
   }
 
   const started = startedSessions(actions);
-  expect(started.length, "started sessions fit the free slots").toBeLessThanOrEqual(freeSlots);
+  // A fix turn reopens its worker's session, so it spends a slot and capacity like any start.
+  const resumed = actions.flatMap((action) => {
+    if (action.type !== "send_back") return [];
+    const assignee = input.tasks.find((task) => task.id === action.taskId)?.assignee;
+    return assignee ? [assignee] : [];
+  });
+  expect(
+    started.length + resumed.length,
+    "started sessions fit the free slots",
+  ).toBeLessThanOrEqual(freeSlots);
 
   const perProfile = new Map<string, number>();
   for (const ref of started) {
     expect(profileHeadroom(ref.profileId, input.routing), "started on an available profile").toBe(
       "available",
     );
+  }
+  for (const ref of [...started, ...resumed]) {
     perProfile.set(ref.profileId, (perProfile.get(ref.profileId) ?? 0) + 1);
   }
   for (const [profileId, count] of perProfile) {
@@ -212,12 +227,16 @@ function assertInvariants(input: SchedulerInput, actions: TeamAction[]): void {
     expect(input.active.merging).toBe(false);
     expect(input.tasks.some((task) => task.status === "merging")).toBe(false);
   }
+  if (input.active.merging) {
+    const ends = actions.filter((a) => a.type === "start_integration" || a.type === "fail_run");
+    expect(ends, "the run does not end while a merge or its check is going on").toEqual([]);
+  }
 
   const startedTaskIds = [
     ...new Set(actions.flatMap((a) => (a.type === "start_worker" ? [a.taskId] : []))),
   ];
   const startedTasks = input.tasks.filter((task) => startedTaskIds.includes(task.id));
-  const held = input.tasks.filter((task) => HOLDING.includes(task.status));
+  const held = input.tasks.filter((task) => HOLDING.includes(task.status) && !task.parked);
   startedTasks.forEach((task, index) => {
     for (const other of [...held, ...startedTasks.slice(index + 1)]) {
       expect(
@@ -226,6 +245,24 @@ function assertInvariants(input: SchedulerInput, actions: TeamAction[]): void {
       ).toBe(false);
     }
   });
+
+  for (const action of actions) {
+    if (action.type === "park_task") {
+      expect(action.until, "it is looked at again later than now").toBeGreaterThan(NOW);
+      expect(action.until).toBeGreaterThan(action.opensAt);
+    }
+    if (action.type !== "mark_task" || action.code !== "no_quota") continue;
+    const task = input.tasks.find(({ id }) => id === action.taskId)!;
+    const opens = nextTeamActions({
+      ...input,
+      tasks: input.tasks.map((other) =>
+        other === task
+          ? { ...task, parked: undefined, parkCount: 0 }
+          : { ...other, status: "merged" as const },
+      ),
+    }).some(({ type }) => type === "park_task");
+    expect(opens && (task.parkCount ?? 0) < 3, `${task.id} is given up before a reset`).toBe(false);
+  }
 
   for (const taskId of startedTaskIds) {
     const starts = actions.flatMap((a) =>
@@ -255,7 +292,7 @@ function assertInvariants(input: SchedulerInput, actions: TeamAction[]): void {
 }
 
 const NON_HOLDING_STATUSES = TeamTaskStatusSchema.options.filter(
-  (status) => !HOLDING.includes(status) && status !== "merging",
+  (status) => !HOLDING.includes(status),
 );
 
 /** A run with nothing open and nothing holding an area, so only the scheduler can move it on. */
@@ -267,7 +304,7 @@ function idleInputWithReadyTask(seed: number): SchedulerInput {
     status:
       index === 0
         ? ("ready" as const)
-        : HOLDING.includes(task.status) || task.status === "merging"
+        : HOLDING.includes(task.status)
           ? random.pick(NON_HOLDING_STATUSES)
           : task.status,
     verdicts: [],
@@ -302,18 +339,25 @@ describe("nextTeamActions properties", () => {
       "start_judge",
       "merge_task",
       "mark_task",
+      "park_task",
+      "hand_over",
     ]) {
       expect(seen.has(type), `the generator produced a ${type} action`).toBe(true);
     }
   });
 
-  it("produces an action for every idle run that has a ready task", () => {
+  it("produces an action for every idle run that has a ready task, or has one that wakes it", () => {
+    let asleep = 0;
     for (let seed = 1; seed <= 200; seed += 1) {
       const input = idleInputWithReadyTask(seed);
       const actions = nextTeamActions(input);
-      expect(actions.length, `seed ${seed} leaves the idle run without an action`).toBeGreaterThan(
-        0,
-      );
+      const wakes = input.tasks.some((task) => isParked(task, NOW));
+      if (actions.length === 0 && wakes) asleep += 1;
+      expect(
+        actions.length > 0 || wakes,
+        `seed ${seed} leaves the idle run without an action or a time to wake`,
+      ).toBe(true);
     }
+    expect(asleep, "some of the runs only wait").toBeGreaterThan(0);
   });
 });

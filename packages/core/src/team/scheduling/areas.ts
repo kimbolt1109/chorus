@@ -1,15 +1,16 @@
 /**
  * Paths compare by folder segments, case-insensitively because the target is Windows: slashes of
  * either kind are equal, repeated and trailing ones vanish, and "." segments (so "./") are dropped.
- * What remains is empty for the repository root.
+ * A glob claims the whole folder above its first wildcard. What remains is empty for the root.
  */
 function normalizeArea(path: string): string {
-  return path
+  const segments = path
     .replaceAll("\\", "/")
     .toLowerCase()
     .split("/")
-    .filter((segment) => segment !== "" && segment !== ".")
-    .join("/");
+    .filter((segment) => segment !== "" && segment !== ".");
+  const wildcard = segments.findIndex((segment) => /[*?{]/.test(segment));
+  return (wildcard === -1 ? segments : segments.slice(0, wildcard)).join("/");
 }
 
 /** True when `inner` is `outer` or sits below it; an empty `outer` is the repository root. */

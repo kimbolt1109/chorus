@@ -6,7 +6,7 @@ import {
   type DotSpriteState,
 } from "@chorus/core";
 
-import { createAnsiStyler, drawBox, truncateText, type AnsiStyler } from "./ansi.js";
+import { createAnsiStyler, drawBox, truncateText, wrapText, type AnsiStyler } from "./ansi.js";
 import {
   renderConnectorsView,
   renderCouncilView,
@@ -98,6 +98,12 @@ export function renderTodayView(state: TuiState, options: ViewRenderOptions = {}
       const sprite = spriteBadge(item.sprite, "needs_you", styler);
       const row = `${cursor} ${sprite} ${styler.bold(item.title)} — ${item.detail}`;
       needsLines.push(truncateText(row, width - 6));
+      if (item.kind !== "thread_request") return;
+      const rowsOf = (text: string) => wrapText(text, width - 10).map((line) => `    ${line}`);
+      needsLines.push(
+        ...item.facts.warnings.flatMap(rowsOf).map((line) => styler.fgHex("#F59E0B", line)),
+        ...item.facts.notes.flatMap(rowsOf).map((line) => styler.dim(line)),
+      );
     });
     needsLines.push(styler.fgHex("#6093E8", "Actions: [a] Allow  [d] Deny  [j/k] Select"));
   }

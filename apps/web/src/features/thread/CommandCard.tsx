@@ -1,12 +1,18 @@
-import type { TurnItem } from "@chorus/core";
-import { useContext, useEffect, useRef, useState } from "react";
+import { OUTPUT_TAIL_CHARS, type TurnItem } from "@chorus/core";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { RpcContext } from "@/features/sync/useRpc";
 import { Button } from "@/ui/controls/Button";
 import { Spinner } from "@/ui/display/Spinner";
 
+import { CutNote } from "./CutNote";
+import { useFollowStream } from "./useFollowStream";
+import { useLiveOutput } from "./useLiveOutput";
+import { useRowBody } from "./useRowBody";
 import { useWorkspaceRoot } from "./useWorkspaceRoot";
 import { relativeToRoot } from "./workspacePaths";
+
+/** A page with more text than this in one block takes long to lay out, so the rest is on request. */
+const WINDOW_CHARS = 32_768;
 
 type CommandItem = Extract<TurnItem, { type: "command" }>;
 
@@ -19,44 +25,28 @@ function formatElapsed(seconds: number): string {
 export function CommandCard({
   item,
   threadId,
+  turnOver = false,
   onStop,
 }: {
   item: CommandItem;
   threadId?: string;
+  /** Its turn has ended, so Stop ends the programs left in the background and no turn. */
+  turnOver?: boolean;
   onStop?(): void;
 }) {
-  const rpc = useContext(RpcContext);
   const workspaceRoot = useWorkspaceRoot();
   // The workspace root is the default directory, so only a different one is worth showing.
   const shownCwd = item.cwd ? relativeToRoot(item.cwd, workspaceRoot) : null;
   const running = item.status === "running";
-  const [liveOutput, setLiveOutput] = useState<string | null>(null);
+  const liveOutput = useLiveOutput(threadId, item.id, running);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [showAll, setShowAll] = useState(false);
+  /** Where the shown text starts while the reader is scrolled up; it grows then instead of moving. */
+  const [heldStart, setHeldStart] = useState<number | null>(null);
   const outRef = useRef<HTMLPreElement>(null);
   const followRef = useRef(true);
-
-  // Subscribe to live unpersisted output while the command is running.
-  useEffect(() => {
-    if (!running || !threadId || !rpc) return;
-    let active = true;
-    const unsubscribe = rpc.client.subscribe(
-      { kind: "output", threadId, itemId: item.id },
-      {
-        snapshot: () => undefined,
-        event: () => undefined,
-        synced: () => undefined,
-        ended: () => undefined,
-        output: (mode, text) => {
-          if (!active) return;
-          setLiveOutput((current) => (mode === "replace" ? text : (current ?? "") + text));
-        },
-      },
-    );
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [rpc, running, threadId, item.id]);
+  const keepBelow = useRef<number | null>(null);
+  const watched = useRef(running);
 
   useEffect(() => {
     if (!running) return;
@@ -71,26 +61,55 @@ export function CommandCard({
     ? (liveOutput ?? item.outputPreview ?? "")
     : (item.outputPreview ?? liveOutput ?? "");
 
-  useEffect(() => {
+  const tailStart = Math.max(0, displayedOutput.length - WINDOW_CHARS);
+  const start = showAll ? 0 : Math.min(heldStart ?? tailStart, tailStart);
+  const shownOutput = displayedOutput.slice(start);
+  const cut =
+    displayedOutput === item.outputPreview
+      ? item.outputTruncated
+      : displayedOutput.length >= OUTPUT_TAIL_CHARS;
+
+  // Reading the height lays the page out, so commands that were over before they were shown skip it.
+  const follow = useFollowStream();
+  useLayoutEffect(() => {
+    if (running) watched.current = true;
+    if (!watched.current) return;
     const element = outRef.current;
-    if (element === null || !followRef.current) return;
-    element.scrollTop = element.scrollHeight;
-  }, [displayedOutput]);
+    if (element !== null && followRef.current) element.scrollTop = element.scrollHeight;
+    else if (element !== null && keepBelow.current !== null) {
+      element.scrollTop = element.scrollHeight - keepBelow.current;
+    }
+    keepBelow.current = null;
+    if (running) follow();
+  }, [follow, running, displayedOutput, start]);
 
   function onOutputScroll() {
     const element = outRef.current;
     if (element === null) return;
-    followRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
+    const atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
+    followRef.current = atEnd;
+    setHeldStart((held) => (atEnd ? null : (held ?? start)));
+  }
+
+  /** The earlier text goes in front of the line the reader is at, which must not move. */
+  function showWholeOutput() {
+    const element = outRef.current;
+    if (element !== null) keepBelow.current = element.scrollHeight - element.scrollTop;
+    setShowAll(true);
   }
 
   const failed = item.status === "failed" || item.status === "declined";
-  const hasBody = displayedOutput !== "" || running;
+  const hasOutput = displayedOutput !== "" || running;
+  const holdsOpen =
+    hasOutput && (running || failed || (item.exitCode !== undefined && item.exitCode !== 0));
+  const { hasBody, onToggle } = useRowBody(holdsOpen);
 
   return (
     <details
       className="tool cmdcard"
       data-status={failed ? "error" : running ? "running" : undefined}
-      open={hasBody && (running || failed || (item.exitCode !== undefined && item.exitCode !== 0))}
+      open={holdsOpen}
+      onToggle={onToggle}
     >
       <summary className="tool__row">
         <span className="tool__verb">{running ? "Running" : "Ran"}</span>
@@ -121,12 +140,24 @@ export function CommandCard({
           </span>
         )}
       </summary>
-      {hasBody && (
+      {hasOutput && hasBody && (
         <div className="tool__body">
           {running && onStop && (
             <Button variant="ghost" className="btn--chip cmdcard__stop" onClick={onStop}>
-              Stop command
+              {turnOver ? "Stop background work" : "Stop the turn"}
             </Button>
+          )}
+          {start > 0 ? (
+            <div className="cmdcard__window">
+              <span className="tool__cut">
+                Showing the last {Math.round(shownOutput.length / 1_024)} KB
+              </span>
+              <Button variant="ghost" className="btn--chip" onClick={showWholeOutput}>
+                Show all
+              </Button>
+            </div>
+          ) : (
+            cut && <CutNote />
           )}
           <pre
             ref={outRef}
@@ -134,7 +165,7 @@ export function CommandCard({
             aria-label="Command output"
             onScroll={onOutputScroll}
           >
-            {displayedOutput}
+            {shownOutput}
             {running && <span className="caret" aria-hidden="true" />}
           </pre>
         </div>

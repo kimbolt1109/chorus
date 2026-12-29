@@ -1,5 +1,5 @@
 import type { Effort, PermissionMode, ProviderEntry, ShellSnapshot } from "@chorus/core";
-import { PERMISSION_MODE_ORDER } from "@chorus/core";
+import { describeLightThread, PERMISSION_MODE_ORDER } from "@chorus/core";
 
 import { cleanText, stripAnsi, truncateText, visibleWidth, wrapText } from "@/ui/ansi.js";
 import { clipToWidth, dropCells } from "@/ui/frame.js";
@@ -24,12 +24,14 @@ const INSET = 3;
 /** Edge, title and the blank row under it, then the blank row, the hints and the edge at the foot. */
 const DIALOG_CHROME = 6;
 
-function innerWidth(options: OverlayOptions): number {
+type DialogSize = Pick<OverlayOptions, "width" | "height">;
+
+function innerWidth(options: DialogSize): number {
   return Math.max(14, options.width - INSET * 2);
 }
 
 /** Body rows a dialog can show without growing past its height. */
-function bodyRoom(options: OverlayOptions): number {
+function bodyRoom(options: DialogSize): number {
   return Math.max(1, options.height - DIALOG_CHROME);
 }
 
@@ -163,6 +165,7 @@ const PALETTE_ACTIONS: readonly { id: string; title: string; meta: string }[] = 
   { id: "diff", title: "Show changes", meta: "diff for this thread" },
   { id: "fork", title: "Fork thread", meta: "copy into a new thread" },
   { id: "pin", title: "Pin or unpin thread", meta: "keep it on top" },
+  { id: "light", title: "Light thread on or off", meta: "without your own setup" },
   { id: "settle", title: "Settle or reopen thread", meta: "close its sessions" },
   { id: "archive", title: "Archive thread", meta: "keep its history" },
   { id: "help", title: "Keys and commands", meta: "reference" },
@@ -300,7 +303,7 @@ const HELP_ROWS: readonly string[] = [
   "  ctrl+g   sections                ctrl+f   find in thread",
   "  ctrl+n   new thread              ctrl+p   model picker",
   "  ctrl+o   open a session          ctrl+t   cycle permission mode",
-  "  ctrl+s   stop the running turn   ?        this help",
+  "  ctrl+s   stop the turn or agents ?        this help",
   "  ctrl+c   exit                    /exit    leave the workbench",
   "  esc      back out of a section",
   "",
@@ -343,8 +346,9 @@ const HELP_ROWS: readonly string[] = [
 const DIFF_FILE_ROW = /^(\w+) (.+?) {2}\+(\d+) -(\d+)$/;
 
 /** Furthest a scrolling dialog may go before its last row would leave the bottom. */
-export function maxModalOffset(modal: Modal, height: number): number {
-  const room = Math.max(1, height - DIALOG_CHROME);
+export function maxModalOffset(modal: Modal, size: DialogSize): number {
+  const room = bodyRoom(size);
+  if (modal.kind === "notice") return Math.max(0, noticeRows(modal, size).length - room);
   if (modal.kind === "help") return Math.max(0, HELP_ROWS.length - room);
   if (modal.kind === "diff") {
     // Every file heading after the first also gets a blank row above it.
@@ -359,7 +363,7 @@ export function renderHelp(
   options: OverlayOptions,
 ): string[] {
   const { styler, palette } = options.theme;
-  const offset = Math.min(modal.offset, maxModalOffset(modal, options.height));
+  const offset = Math.min(modal.offset, maxModalOffset(modal, options));
   const body = HELP_ROWS.slice(offset, offset + bodyRoom(options)).map((row) => {
     if (!row.startsWith("  ")) return styler.bold(styler.fgHex(palette.accent, row));
     const command = /^ {2}(\/\S+)(\s+)(.*)$/.exec(row);
@@ -382,12 +386,22 @@ export function renderConfirm(
   ]);
 }
 
+function noticeRows(modal: Extract<Modal, { kind: "notice" }>, size: DialogSize): string[] {
+  return modal.rows.flatMap((row) => wrapText(row, innerWidth(size)));
+}
+
 export function renderNotice(
   modal: Extract<Modal, { kind: "notice" }>,
   options: OverlayOptions,
 ): string[] {
-  const body = modal.rows.flatMap((row) => wrapText(row, innerWidth(options)));
-  return dialog(modal.title, body, options, [{ key: "esc", label: "close" }]);
+  const limit = maxModalOffset(modal, options);
+  const offset = Math.min(modal.offset ?? 0, limit);
+  const body = noticeRows(modal, options).slice(offset, offset + bodyRoom(options));
+  const below = limit - offset;
+  return dialog(modal.title, body, options, [
+    ...(limit > 0 ? [{ key: "↑↓", label: "scroll" }] : []),
+    { key: "esc", label: below > 0 ? `close   ↓ ${below} more` : "close" },
+  ]);
 }
 
 /** A single-line text prompt. */
@@ -395,7 +409,13 @@ export function renderPrompt(
   modal: Extract<Modal, { kind: "prompt" }>,
   options: OverlayOptions,
 ): string[] {
-  const body = [options.theme.styler.dim(modal.label), "", dialogSearch(modal.value, "", options)];
+  const room = Math.max(1, bodyRoom(options) - 2);
+  const label = wrapText(cleanText(modal.label), innerWidth(options)).slice(0, room);
+  const body = [
+    ...label.map((row) => options.theme.styler.dim(row)),
+    "",
+    dialogSearch(modal.value, "", options),
+  ];
   return dialog(modal.title, body, options, [
     { key: "enter", label: "confirm" },
     { key: "esc", label: "cancel" },
@@ -443,6 +463,7 @@ export const SECTIONS: readonly { id: string; title: string; description: string
   { id: "teams", title: "Team runs", description: "plans, tasks, approvals" },
   { id: "councils", title: "Councils", description: "several models, one decision" },
   { id: "layers", title: "Layers", description: "GrokBot topology and scorecard" },
+  { id: "playbook", title: "Playbook", description: "what Uriel learned from its runs" },
   { id: "workflows", title: "Workflows", description: "runs, steps and questions" },
   { id: "schedules", title: "Scheduled tasks", description: "prompts on a clock" },
   { id: "timers", title: "Timers", description: "send a message later" },
@@ -652,8 +673,10 @@ export function adjustDraftField(
       const index = MODES.indexOf(draft.mode);
       return { ...draft, mode: MODES[wrap(index + delta, MODES.length)] ?? "ask" };
     }
-    default:
+    case 4:
       return { ...draft, worktree: !draft.worktree };
+    default:
+      return { ...draft, light: !draft.light };
   }
 }
 
@@ -676,6 +699,7 @@ export function renderNewThread(
   const provider = providers[draft.profileIndex];
   const model = models[draft.modelIndex];
   const scratch = project?.id === null || project === undefined;
+  const lightMode = provider?.capabilities.lightThreads;
 
   const field = (index: number, label: string, value: string): string => {
     const selected = draft.field === index;
@@ -705,7 +729,16 @@ export function renderNewThread(
     ),
     field(3, "Mode", draft.mode),
     field(4, "Worktree", scratch ? "not for a scratch thread" : draft.worktree ? "yes" : "no"),
+    field(
+      5,
+      "Light",
+      lightMode === undefined ? "not with this provider" : draft.light ? "yes" : "no",
+    ),
   ];
+  if (draft.field === 5 && lightMode !== undefined) {
+    const text = wrapText(describeLightThread(lightMode), innerWidth(options) - 2);
+    body.push("", ...text.map((row) => dialogNote(row, options)));
+  }
   if (providers.length === 0) {
     body.push("", styler.fgHex(palette.warn, "  No provider is available."));
   } else if (models.length === 0) {

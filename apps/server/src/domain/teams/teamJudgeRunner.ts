@@ -1,28 +1,28 @@
 import {
   buildJudgePrompt,
+  eligibleWinners,
   JudgeBlockSchema,
-  pickAssignee,
-  profileHeadroom,
-  withSessionReserved,
-  workerPreferences,
+  seededOrder,
   type JudgeBlock,
   type ModelRef,
   type Project,
-  type RoutingContext,
   type TaskResult,
-  type TeamAction,
   type TeamRun,
   type TeamTask,
 } from "@chorus/core";
 
+import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
+import { gatherEvidence, NO_EVIDENCE, type JudgeEvidence } from "./candidateEvidence.js";
+import { sayOutOfQuota } from "./quotaStops.js";
+import type { TeamChecks } from "./teamChecks.js";
 import { readOnlyHandoff } from "./teamHandoffs.js";
-import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
+import type { TeamPersistence } from "./teamPersistence.js";
 import type { HandoffRecorderPort, HandoffTicket } from "./teamPorts.js";
 import { describeError, type TeamSessionPool } from "./teamSessionPool.js";
-import { runStructuredTurn } from "./teamStructuredTurn.js";
+import { isOutOfQuota, runStructuredTurn } from "./teamStructuredTurn.js";
 
 export interface CandidateRecord {
   label: string;
@@ -33,6 +33,8 @@ export interface CandidateRecord {
   assignee: ModelRef;
   result: TaskResult;
   diffStat: string;
+  /** The commit this attempt's folder started from; null for a proposal. */
+  baseRef: string | null;
 }
 
 export interface VariantTracker {
@@ -41,36 +43,46 @@ export interface VariantTracker {
   settledCount: number;
   candidates: CandidateRecord[];
   errors: string[];
+  /** Whether a usage limit ended one of the attempts. */
+  isCutOff?: boolean;
+  /** Set while one attempt begins only when the one before it is over. */
+  isInTurn?: true;
+  /** The owner wants something else done with the task, so no other attempt begins. */
+  isCalledOff?: true;
 }
 
 export interface ImplementerRequest {
   dirSuffix: string;
   branchTag: string;
   title: string;
-  brief: string;
+  /** What the judge of a debate decided, when that is what the worker carries out. */
+  approach?: string;
   failPrefix: string;
   signal: AbortSignal;
+}
+
+/** The worker that carries out what a debate decided. */
+export function debateImplementer(title: string) {
+  return {
+    branchTag: "-impl",
+    title: `Implementer: ${title}`,
+    failPrefix: "Debate implementer",
+  };
 }
 
 export interface TeamJudgeRunnerDeps {
   persistence: TeamPersistence;
   threads: ThreadServicePort;
   providers: ProviderRegistryPort;
+  git: WorkspaceGit;
+  checks: TeamChecks;
   pool: TeamSessionPool;
   variants: Map<string, VariantTracker>;
-  getGlobalActiveSessions: () => Record<string, number>;
-  runImplementer: (
-    run: TeamRun,
-    project: Project,
-    task: TeamTask,
-    assignee: ModelRef,
-    opts: ImplementerRequest,
-  ) => Promise<void>;
   /** Records the judge as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
 }
 
-/** Evaluates `best_of_n` and `debate` candidates, cleans up losers, and dispatches debate implementers. */
+/** Evaluates `best_of_n` and `debate` candidates, cleans up losers, and leaves what a debate decided on its task. */
 export class TeamJudgeRunner {
   constructor(private readonly deps: TeamJudgeRunnerDeps) {}
 
@@ -123,42 +135,75 @@ export class TeamJudgeRunner {
         );
         return;
       }
+      const mode = tracker.mode === "proposal" ? "debate" : "best_of_n";
+      const evidence =
+        mode === "best_of_n"
+          ? await gatherEvidence(this.deps, run, project, task, tracker.candidates, signal)
+          : NO_EVIDENCE;
+      if (signal.aborted) return;
+      const eligible = this.eligibleLabels(run.id, task, tracker.candidates, evidence);
+      const only = mode === "best_of_n" && eligible.size === 1;
+      if (only) {
+        const winner = tracker.candidates.find((c) => eligible.has(c.label))!;
+        releaseJudgeSlot();
+        this.deps.variants.delete(task.id);
+        this.deps.persistence.postSystem(
+          run.id,
+          `Only attempt ${winner.label} can win for "${task.planned.id}": the others changed nothing or fail a check it passes, so no judge was asked.`,
+        );
+        await this.takeAttempt(run.id, project.path, task.id, tracker.candidates, winner);
+        return;
+      }
       handoff =
         this.deps.handoffs?.open(
           readOnlyHandoff(task, judge, "chair", `Judge candidates: ${task.planned.title}`),
         ) ?? null;
 
-      const mode = tracker.mode === "proposal" ? "debate" : "best_of_n";
-      const opened = this.deps.pool.openAgentThread({
-        runId: run.id,
-        projectId: project.id,
-        taskId: task.id,
-        role: "judge",
-        title: `Judge: ${task.planned.title}`,
-        modelRef: judge,
-        mode: "plan",
-        worktree: null,
-      });
+      const { persistence } = this.deps;
+      const seed = persistence.idGenerator();
+      const noteSeed = (current: TeamTask): TeamTask => ({ ...current, judgeSeed: seed });
+      const shown = seededOrder(tracker.candidates, seed, (c) => c.label);
+      // Every attempt is finished work, which a judge that cannot be opened now would throw away.
+      await persistence.insist(() => persistence.updateTask(run.id, task.id, noteSeed), signal);
+      const openJudge = () =>
+        this.deps.pool.openAgentThread({
+          runId: run.id,
+          projectId: project.id,
+          taskId: task.id,
+          role: "judge",
+          title: `Judge: ${task.planned.title}`,
+          modelRef: judge,
+          mode: "plan",
+          worktree: null,
+        });
+      const opened = await persistence.insist(openJudge, signal);
       judgeThreadId = opened.thread.id;
 
-      const validLabels = new Set(tracker.candidates.map((c) => c.label));
       const outcome = await runStructuredTurn({
         threads: this.deps.threads,
         threadId: opened.thread.id,
         prompt: buildJudgePrompt({
+          goal: run.goal,
           task: task.planned,
           mode,
-          candidates: tracker.candidates.map((c) => ({
+          candidates: shown.map((c) => ({
             label: c.label,
             result: c.result,
             diffStat: c.diffStat,
+            diff: evidence.byLabel.get(c.label)?.diff,
+            check: evidence.byLabel.get(c.label)?.check,
           })),
+          eligible: shown.filter((c) => eligible.has(c.label)).map((c) => c.label),
+          failedBefore: shown
+            .filter((c) => evidence.byLabel.get(c.label)?.failedBefore)
+            .map((c) => c.label),
         }),
         tag: "chorus-judge",
         schema: JudgeBlockSchema,
         mcpServers: opened.mcpServers,
         signal,
-        validate: (candidate) => validateJudgeBlock(candidate, validLabels, mode),
+        seat: this.deps.pool.seats.of("judges", judge.profileId),
+        validate: (candidate) => validateJudgeBlock(candidate, eligible, mode),
       });
 
       judgeThreadId = null;
@@ -166,6 +211,15 @@ export class TeamJudgeRunner {
       releaseJudgeSlot();
       await finishHandoff();
 
+      if (isOutOfQuota(outcome) && !signal.aborted) {
+        // The candidates stay as they are, for another judge or for this one after the reset.
+        sayOutOfQuota(this.deps.persistence, run.id, opened.thread.title, outcome.reason);
+        this.deps.pool.endPhase(run.id, task.id, (current) => ({
+          ...current,
+          status: "awaiting_judge",
+        }));
+        return;
+      }
       if (!outcome.ok) {
         if (!signal.aborted) {
           await this.abortCandidates(
@@ -189,27 +243,22 @@ export class TeamJudgeRunner {
         synthesis === ""
           ? `Judge selected ${winner.label} for "${task.planned.id}": ${block.reasons}`
           : `Judge selected ${winner.label} for "${task.planned.id}": ${block.reasons}\n\nSynthesis:\n${synthesis}`;
-      this.deps.persistence.postMessage(
-        run.id,
-        { role: "judge", label: opened.thread.title, threadId: opened.thread.id },
-        "all",
-        note,
-      );
+      const { thread } = opened;
+      const from = { role: "judge" as const, label: thread.title, threadId: thread.id };
+      persistence.note(() => persistence.postMessage(run.id, from, "all", note));
 
       if (mode === "best_of_n") {
-        await this.cleanupLosingCandidates(project.path, tracker.candidates, winner.threadId);
-        this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-          ...current,
-          activeThreadId: winner.threadId,
-          branch: winner.branch,
-          assignee: winner.assignee,
-          result: winner.result,
-          status: "awaiting_review",
-        }));
+        await this.takeAttempt(run.id, project.path, task.id, tracker.candidates, winner);
         return;
       }
 
-      await this.runDebateImplementer(run, project, task, winner.assignee, synthesis, signal);
+      // The scheduler starts whoever carries it out, and a restart finds the decision on the task.
+      this.deps.pool.endPhase(run.id, task.id, (current) => ({
+        ...current,
+        status: "ready",
+        assignee: winner.assignee,
+        approach: synthesis,
+      }));
     } catch (error) {
       if (!signal.aborted) {
         const reason = `Judge failed: ${describeError(error)}`;
@@ -226,51 +275,49 @@ export class TeamJudgeRunner {
     }
   }
 
-  private async runDebateImplementer(
-    run: TeamRun,
-    project: Project,
+  /** The labels that may win on what Uriel saw; says which attempts that rules out. */
+  private eligibleLabels(
+    runId: string,
     task: TeamTask,
-    preferred: ModelRef,
-    synthesis: string,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const routing = buildRoutingContext(
-      this.deps.providers.listEntries(),
-      this.deps.getGlobalActiveSessions(),
-      run.options.usageCutoffPercent,
-    );
-    const assignee =
-      profileHeadroom(preferred.profileId, routing, preferred.model) === "available"
-        ? preferred
-        : pickAssignee(workerPreferences(run.options.routing, task.planned), routing);
-
-    if (assignee === null) {
-      this.deps.pool.escalateTask(
-        run.id,
-        task.id,
-        `Debate implementer cannot start: no provider with available headroom for ${task.planned.difficulty} tasks`,
+    candidates: readonly CandidateRecord[],
+    evidence: JudgeEvidence,
+  ): Set<string> {
+    const outcomes = candidates.map(({ label }) => {
+      const seen = evidence.byLabel.get(label);
+      return {
+        label,
+        changed: seen?.changed ?? true,
+        checkPassed: seen?.check?.passed ?? null,
+        failedBefore: seen?.failedBefore ?? false,
+      };
+    });
+    const labels = eligibleWinners(outcomes, { needsChange: task.planned.kind === "implement" });
+    if (labels.length > 1 && labels.length < candidates.length) {
+      this.deps.persistence.postSystem(
+        runId,
+        `Only attempts ${labels.join(", ")} can win for "${task.planned.id}": the others changed nothing or fail a check that passes elsewhere.`,
       );
-      return;
     }
+    return new Set(labels);
+  }
 
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+  /** Makes one attempt the task's work and sends it to review; the other folders go. */
+  private async takeAttempt(
+    runId: string,
+    projectPath: string,
+    taskId: string,
+    candidates: readonly CandidateRecord[],
+    winner: CandidateRecord,
+  ): Promise<void> {
+    await this.cleanupLosingCandidates(projectPath, candidates, winner.threadId);
+    this.deps.pool.endPhase(runId, taskId, (current) => ({
       ...current,
-      status: "running",
-      assignee,
+      activeThreadId: winner.threadId,
+      branch: winner.branch,
+      assignee: winner.assignee,
+      result: winner.result,
+      status: "awaiting_review",
     }));
-    this.deps.pool.increment("workers", assignee.profileId);
-    try {
-      await this.deps.runImplementer(run, project, task, assignee, {
-        dirSuffix: `impl-a${task.attempts}`,
-        branchTag: "-impl",
-        title: `Implementer: ${task.planned.title}`,
-        brief: `${task.planned.brief}\n\n## Synthesized Approach (from team debate)\n${synthesis}`,
-        failPrefix: "Debate implementer",
-        signal,
-      });
-    } finally {
-      this.deps.pool.decrement("workers", assignee.profileId);
-    }
   }
 
   private async cleanupLosingCandidates(
@@ -324,71 +371,4 @@ export function validateJudgeBlock(
     return { ok: false, reason: 'debate judge must provide a non-empty "synthesis"' };
   }
   return { ok: true };
-}
-
-type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
-
-export function resolveSoloAssignee(
-  run: TeamRun,
-  task: TeamTask,
-  scheduled: ModelRef,
-  ctx: RoutingContext,
-):
-  { kind: "ready"; assignee: ModelRef } | { kind: "defer" } | { kind: "escalate"; reason: string } {
-  const prefs = workerPreferences(run.options.routing, task.planned, task.assignee);
-  if (
-    task.assignee !== null &&
-    profileHeadroom(task.assignee.profileId, ctx, task.assignee.model) === "available"
-  ) {
-    return { kind: "ready", assignee: task.assignee };
-  }
-  if (profileHeadroom(scheduled.profileId, ctx, scheduled.model) === "available") {
-    return { kind: "ready", assignee: scheduled };
-  }
-  const alternate = pickAssignee(prefs, ctx);
-  if (alternate !== null) return { kind: "ready", assignee: alternate };
-
-  if (prefs.some((ref) => profileHeadroom(ref.profileId, ctx, ref.model) === "busy")) {
-    return { kind: "defer" };
-  }
-  return {
-    kind: "escalate",
-    reason: `No provider with available quota for ${task.planned.difficulty} tasks`,
-  };
-}
-
-export function resolveVariantActions(
-  run: TeamRun,
-  task: TeamTask,
-  actions: readonly StartWorkerAction[],
-  initialCtx: RoutingContext,
-):
-  | { kind: "ready"; actions: StartWorkerAction[] }
-  | { kind: "defer" }
-  | { kind: "escalate"; reason: string } {
-  let ctx = initialCtx;
-  const prefs = workerPreferences(run.options.routing, task.planned, task.assignee);
-  const usedProfiles: string[] = [];
-  const resolved: StartWorkerAction[] = [];
-
-  for (const action of actions) {
-    const chosen =
-      profileHeadroom(action.assignee.profileId, ctx, action.assignee.model) === "available"
-        ? action.assignee
-        : pickAssignee(prefs, ctx, usedProfiles);
-    if (chosen === null) {
-      if (prefs.some((ref) => profileHeadroom(ref.profileId, ctx, ref.model) === "busy")) {
-        return { kind: "defer" };
-      }
-      return {
-        kind: "escalate",
-        reason: `No provider with available headroom for ${task.planned.difficulty} variant task`,
-      };
-    }
-    resolved.push({ ...action, assignee: chosen });
-    usedProfiles.push(chosen.profileId);
-    ctx = withSessionReserved(ctx, chosen.profileId);
-  }
-
-  return { kind: "ready", actions: resolved };
 }

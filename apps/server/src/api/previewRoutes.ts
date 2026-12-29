@@ -17,7 +17,9 @@ import {
   PayloadTooLargeError,
   readBody,
   sendJson,
+  tokenSource,
 } from "./httpCodec.js";
+import { WRITE_REFUSAL } from "./rpcAccess.js";
 import { toWireError } from "./rpcRouter.js";
 
 const PROXY_ROUTE = /^\/api\/preview\/([^/]+)(\/.*)?$/;
@@ -67,6 +69,7 @@ export interface PreviewRouteDeps {
  * Proxies `/api/preview/:sessionId/*` to the loopback server opened for that session. Auth comes
  * from a Bearer token, `?token=`, or the HttpOnly cookie the first authenticated load sets, so an
  * iframe's relative `<script src="/app.js">` and `<link href="/style.css">` load without a token.
+ * A paired device also needs write access, on every request: the proxy forwards every method.
  */
 export async function handlePreviewRequest(
   req: IncomingMessage,
@@ -116,12 +119,16 @@ export async function handlePreviewRequest(
   }
 
   const token = extractAuthToken(req, url);
-  const caller = token !== null ? deps.auth.authenticateToken(token) : null;
-  const authorizedByCookie =
-    caller === null && hasValidPreviewCookie(req, deps.auth, sessionId, deps.audience);
+  const caller = token !== null ? deps.auth.authenticateToken(token, tokenSource(req)) : null;
+  const viewer = caller ?? previewCookieHolder(req, deps.auth, sessionId, deps.audience);
 
-  if (caller === null && !authorizedByCookie) {
+  if (viewer === null) {
     sendJson(res, 401, { error: { code: "unauthorized", message: "Unauthorized" } });
+    return true;
+  }
+  // Read now, not when the preview was opened: write access can be taken away since.
+  if (!deps.auth.getDevicePermissions(viewer.deviceId).filesystemWrite) {
+    sendJson(res, 403, { error: { code: "forbidden", message: WRITE_REFUSAL } });
     return true;
   }
 
@@ -217,23 +224,25 @@ function previewCookie(sessionId: string, value: string, audience: PreviewAudien
   ].join("; ");
 }
 
-function hasValidPreviewCookie(
+/** Whose valid cookie the request carries; a null deviceId is this computer. */
+function previewCookieHolder(
   req: IncomingMessage,
   auth: AuthServicePort,
   sessionId: string,
   audience: PreviewAudience,
-): boolean {
+): { deviceId: string | null } | null {
   const header = req.headers.cookie;
-  if (typeof header !== "string") return false;
+  if (typeof header !== "string") return null;
   const nowSec = Math.floor(Date.now() / 1000);
   for (const part of header.split(";")) {
     const separator = part.indexOf("=");
     if (separator <= 0) continue;
     if (part.slice(0, separator).trim() !== AUDIENCES[audience].cookieName) continue;
     const raw = part.slice(separator + 1).trim();
-    if (verifySignedPreviewCookie(raw, auth, sessionId, nowSec, audience)) return true;
+    const holder = verifySignedPreviewCookie(raw, auth, sessionId, nowSec, audience);
+    if (holder !== null) return holder;
   }
-  return false;
+  return null;
 }
 
 function verifySignedPreviewCookie(
@@ -242,28 +251,28 @@ function verifySignedPreviewCookie(
   sessionId: string,
   nowSec: number,
   audience: PreviewAudience,
-): boolean {
+): { deviceId: string | null } | null {
   const dot = raw.indexOf(".");
-  if (dot <= 0 || dot === raw.length - 1) return false;
+  if (dot <= 0 || dot === raw.length - 1) return null;
   const payload = raw.slice(0, dot);
   const sig = raw.slice(dot + 1);
   const expectedSig = signCookiePayload(auth.sessionToken, payload, audience);
-  if (!constantTimeEqual(sig, expectedSig)) return false;
+  if (!constantTimeEqual(sig, expectedSig)) return null;
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
   } catch {
-    return false;
+    return null;
   }
-  if (typeof parsed !== "object" || parsed === null) return false;
+  if (typeof parsed !== "object" || parsed === null) return null;
   const record = parsed as Record<string, unknown>;
-  if (record.s !== sessionId) return false;
-  if (record.a !== AUDIENCES[audience].tag) return false;
-  if (typeof record.e !== "number" || nowSec >= record.e) return false;
-  if (typeof record.d !== "string" || record.d === "") return false;
+  if (record.s !== sessionId) return null;
+  if (record.a !== AUDIENCES[audience].tag) return null;
+  if (typeof record.e !== "number" || nowSec >= record.e) return null;
+  if (typeof record.d !== "string" || record.d === "") return null;
   const deviceId = record.d === "host" ? null : record.d;
-  return auth.isDeviceActive(deviceId);
+  return auth.isDeviceActive(deviceId) ? { deviceId } : null;
 }
 
 /**

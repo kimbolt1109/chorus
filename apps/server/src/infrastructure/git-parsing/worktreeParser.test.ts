@@ -33,6 +33,36 @@ describe("parseWorktreeList", () => {
     ]);
   });
 
+  it("marks a locked worktree, with a reason or without", () => {
+    const output = [
+      `worktree /srv/kept\0HEAD ${A}\0branch refs/heads/a\0locked it holds work\0`,
+      `worktree /srv/plain\0HEAD ${B}\0branch refs/heads/b\0locked\0`,
+    ].join("\0");
+    expect(parseWorktreeList(output)).toEqual([
+      { path: normalize("/srv/kept"), branch: "a", head: A, locked: true },
+      { path: normalize("/srv/plain"), branch: "b", head: B, locked: true },
+    ]);
+  });
+
+  it("tells a worktree that git never finished making from one that somebody locked", () => {
+    const output = [
+      `worktree /srv/half\0HEAD ${A}\0branch refs/heads/a\0locked initializing\0`,
+      `worktree /srv/kept\0HEAD ${B}\0branch refs/heads/b\0locked initializing it by hand\0`,
+    ].join("\0");
+    expect(parseWorktreeList(output)).toEqual([
+      { path: normalize("/srv/half"), branch: "a", head: A, halfMade: true },
+      { path: normalize("/srv/kept"), branch: "b", head: B, locked: true },
+    ]);
+  });
+
+  it("marks a worktree whose folder is gone", () => {
+    const reason = "prunable gitdir file points to non-existent location";
+    const output = `worktree /srv/gone\0HEAD ${A}\0branch refs/heads/a\0${reason}\0\0`;
+    expect(parseWorktreeList(output)).toEqual([
+      { path: normalize("/srv/gone"), branch: "a", head: A, missing: true },
+    ]);
+  });
+
   it("returns nothing for empty output", () => {
     expect(parseWorktreeList("")).toEqual([]);
   });

@@ -62,7 +62,7 @@ export function FollowUp({
         <textarea
           className="council-composer__input"
           aria-label="Follow-up question"
-          placeholder="Ask the same voices a follow-up. They will see this decision."
+          placeholder="Ask the same voices a follow-up. They will see the last decision."
           rows={2}
           maxLength={20_000}
           value={text}

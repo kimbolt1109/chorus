@@ -160,6 +160,11 @@ describe("recommendGroup", () => {
     expect(result.notes.some((note) => note.startsWith("Reviewer:"))).toBe(true);
   });
 
+  it("leaves some of each account to its owner in the new group", () => {
+    const { policy } = groupOf(recommendGroup({ providers: [claude(), codex()] }));
+    expect(policy).toMatchObject({ usageCutoffPercent: 90, usageReserve: "auto" });
+  });
+
   it("suggests no reviewer when only one provider is connected, and says what is missing", () => {
     const result = recommendGroup({ providers: [claude()] });
     const group = groupOf(result);
@@ -265,6 +270,72 @@ describe("recommendGroup", () => {
     });
 
     expect(seatsOf(groupOf(result), "claude", "claude-opus-5-5")).toContain("lead");
+  });
+
+  describe("between two models of the same tier on one tool", () => {
+    const twoHeavy = entry({
+      id: "claude",
+      label: "Claude Code",
+      plan: true,
+      models: [model("claude-opus-5-5", ALL_EFFORTS), model("claude-fable-5-1", ALL_EFFORTS)],
+    });
+    const leadWith = (...scorecard: ModelScorecardEntry[]) =>
+      groupOf(recommendGroup({ providers: [twoHeavy], scorecard })).members.find((member) =>
+        member.seats.includes("lead"),
+      )?.ref.model;
+
+    it("takes an untested model over one that keeps failing its reviews", () => {
+      expect(leadWith(scored("claude", "claude-opus-5-5", 20, 3))).toBe("claude-fable-5-1");
+      expect(leadWith(scored("claude", "claude-fable-5-1", 20, 3))).toBe("claude-opus-5-5");
+    });
+
+    it("takes a model with a good record over an untested one", () => {
+      expect(leadWith(scored("claude", "claude-fable-5-1", 95, 5))).toBe("claude-fable-5-1");
+    });
+
+    it.each([
+      ["below it by 1", "claude-opus-5-5", 79, "claude-fable-5-1"],
+      ["above it by 1", "claude-fable-5-1", 81, "claude-fable-5-1"],
+      ["equal, first in the list", "claude-opus-5-5", 80, "claude-opus-5-5"],
+      ["equal, last in the list", "claude-fable-5-1", 80, "claude-opus-5-5"],
+    ])("counts an untested model as 80: a score %s", (_what, tested, score, lead) => {
+      expect(leadWith(scored("claude", tested, score, 5))).toBe(lead);
+    });
+
+    it("keeps the tool's own order when a score has too few tasks behind it", () => {
+      expect(leadWith(scored("claude", "claude-fable-5-1", 99, 2))).toBe("claude-opus-5-5");
+      expect(leadWith(scored("claude", "claude-opus-5-5", 5, 2))).toBe("claude-opus-5-5");
+    });
+  });
+
+  it("does not let a light model's score decide which tool leads", () => {
+    const group = groupOf(
+      recommendGroup({
+        providers: [claude(), codex()],
+        scorecard: [
+          scored("claude", "claude-opus-5-5", 85, 5),
+          scored("codex", "gpt-6.2-sol", 70, 5),
+          scored("codex", "gpt-6.2-mini", 99, 5),
+        ],
+      }),
+    );
+
+    expect(seatsOf(group, "claude", "claude-opus-5-5")).toContain("lead");
+  });
+
+  it("calls the lead the strongest only when it has been scored here", () => {
+    const leadNote = (scorecard: ModelScorecardEntry[]) =>
+      recommendGroup({ providers: [claude(), codex()], scorecard }).notes.find((note) =>
+        note.startsWith("Lead and builder:"),
+      );
+
+    expect(leadNote([])).toBe(
+      "Lead and builder: claude-opus-5-5 on Claude Code, not yet scored here.",
+    );
+    expect(leadNote([scored("claude", "claude-opus-5-5", 99, 2)])).toContain("not yet scored here");
+    expect(leadNote([scored("claude", "claude-opus-5-5", 90, 5)])).toBe(
+      "Lead and builder: claude-opus-5-5 on Claude Code, scores 90 on past tasks, the strongest connected model.",
+    );
   });
 
   it("skips signed-out, missing and still-checking providers and says why", () => {

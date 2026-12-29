@@ -7,7 +7,10 @@ import type {
   TerminalInfo,
   TerminalListerPort,
 } from "@/domain/timers/timerModel.js";
+import { windowsProgram } from "@/infrastructure/process/windowsPrograms.js";
 import { ProviderError } from "@chorus/core";
+
+import { orcaBatchArguments } from "./orcaBatchCommand.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -127,9 +130,9 @@ export class OrcaTerminalAdapter
     try {
       if (needsCmdWrapper) {
         const { stdout } = await execFileAsync(
-          "cmd.exe",
-          ["/d", "/c", this.cliPath, ...args],
-          execOptions,
+          windowsProgram("cmd"),
+          orcaBatchArguments(this.cliPath.trim(), args),
+          { ...execOptions, windowsVerbatimArguments: true },
         );
         return stdout;
       }

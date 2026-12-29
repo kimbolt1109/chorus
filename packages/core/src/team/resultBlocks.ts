@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+import { LessonsBlockSchema } from "../playbook/playbookModel.js";
 import {
   JudgeBlockSchema,
   TaskResultSchema,
@@ -7,16 +8,21 @@ import {
   VerdictBlockSchema,
 } from "./teamPlan.js";
 
-export type TeamBlockTag = "chorus-plan" | "chorus-result" | "chorus-verdict" | "chorus-judge";
+export type TeamBlockTag =
+  "chorus-plan" | "chorus-result" | "chorus-verdict" | "chorus-judge" | "chorus-lessons";
 
 export const TEAM_BLOCK_SCHEMAS = {
   "chorus-plan": TeamPlanSchema,
   "chorus-result": TaskResultSchema,
   "chorus-verdict": VerdictBlockSchema,
   "chorus-judge": JudgeBlockSchema,
+  "chorus-lessons": LessonsBlockSchema,
 } as const satisfies Record<TeamBlockTag, z.ZodType>;
 
-export type TeamBlockParse<T> = { ok: true; value: T } | { ok: false; reason: string };
+export type TeamBlockParse<T> =
+  | { ok: true; value: T }
+  /** `problems`: the single things that are wrong, when `reason` names more than one. */
+  | { ok: false; reason: string; problems?: readonly string[] };
 
 const MAX_REPORTED_ISSUES = 8;
 const OPENING_FENCE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
@@ -63,12 +69,9 @@ export function extractFencedBlock(text: string, tag: TeamBlockTag): string | nu
   return found;
 }
 
-function describeIssues(error: z.ZodError): string {
-  const shown = error.issues.slice(0, MAX_REPORTED_ISSUES).map((issue) => {
-    const path = issue.path.map(String).join(".");
-    return `${path === "" ? "(root)" : path}: ${issue.message}`;
-  });
-  return shown.join("; ");
+function describeIssue(issue: z.core.$ZodIssue): string {
+  const path = issue.path.map(String).join(".");
+  return `${path === "" ? "(root)" : path}: ${issue.message}`;
 }
 
 /** Extracts the last `tag` block from `text`, parses it as JSON and validates it with `schema`. */
@@ -90,7 +93,9 @@ export function parseTeamBlock<T>(
 
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
-    return { ok: false, reason: `schema mismatch: ${describeIssues(parsed.error)}` };
+    const problems = parsed.error.issues.map(describeIssue);
+    const shown = problems.slice(0, MAX_REPORTED_ISSUES).join("; ");
+    return { ok: false, reason: `schema mismatch: ${shown}`, problems };
   }
   return { ok: true, value: parsed.data };
 }

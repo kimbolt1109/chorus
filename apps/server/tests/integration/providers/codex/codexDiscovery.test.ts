@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapter.js";
+import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
 
 import { assertContract, CWD, DEFAULT_CWD, NOW, replay, THREAD, watch } from "./codexReplay.js";
 
@@ -11,8 +15,19 @@ const defaultWarnings = [
   'Codex lean mode cannot disable MCP server "team.dev".',
 ];
 
+/** A folder whose own Codex configuration can add MCP servers. */
+function projectWithCodexConfig(): string {
+  const folder = createTempDir("chorus-codex-");
+  mkdirSync(join(folder, ".codex"));
+  writeFileSync(join(folder, ".codex", "config.toml"), "");
+  return folder;
+}
+
 describe("Codex discovery and startup", () => {
-  it("caches MCP names per cwd, clears all cwds on probe and warns about unsupported keys", async () => {
+  afterEach(removeTempDirs);
+
+  it("caches MCP names per configuration, clears them on probe and warns about unsupported keys", async () => {
+    const project = projectWithCodexConfig();
     const defaultLaunch = {
       role: "session" as const,
       fixture: "03-fork",
@@ -22,7 +37,7 @@ describe("Codex discovery and startup", () => {
     const projectLaunch = {
       role: "session" as const,
       fixture: "03-fork",
-      cwd: CWD,
+      cwd: project,
       mcpOverrides: ["-c", "mcp_servers.project_tools.enabled=false"],
     };
     const run = replay("01-probe", {
@@ -30,7 +45,7 @@ describe("Codex discovery and startup", () => {
         { role: "version" },
         { role: "discovery", fixture: "01-probe", configReadCwd: DEFAULT_CWD },
         defaultLaunch,
-        { role: "discovery", fixture: "lean-project-mcp", configReadCwd: CWD },
+        { role: "discovery", fixture: "lean-project-mcp", configReadCwd: project },
         projectLaunch,
         defaultLaunch,
         { role: "version" },
@@ -39,7 +54,7 @@ describe("Codex discovery and startup", () => {
           ...defaultLaunch,
           mcpOverrides: ["-c", "mcp_servers.refreshed.enabled=false"],
         },
-        { role: "discovery", fixture: "lean-project-mcp", configReadCwd: CWD },
+        { role: "discovery", fixture: "lean-project-mcp", configReadCwd: project },
         projectLaunch,
       ],
     });
@@ -53,11 +68,11 @@ describe("Codex discovery and startup", () => {
     expect(first.warnings).toEqual(defaultWarnings);
     expect(JSON.stringify(first)).not.toContain("synthetic-config-value");
     await fork(DEFAULT_CWD);
-    await fork(CWD);
+    await fork(project);
     await fork(DEFAULT_CWD);
     expect((await run.adapter.probe()).warnings).toEqual([defaultWarnings[0]]);
     await fork(DEFAULT_CWD);
-    await fork(CWD);
+    await fork(project);
     expect(run.logger.warn.mock.calls).toEqual(
       ["review team", "team.dev", "project.tool", "review team", "project.tool"].map((server) => [
         "Codex lean mode cannot disable this MCP server",
@@ -68,7 +83,120 @@ describe("Codex discovery and startup", () => {
     await run.assertExit([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
-  it("closes malformed passive discovery without opening an unisolated lean session", async () => {
+  it("starts lean when only the session asks for it, and reads the server names once", async () => {
+    const worktrees = [createTempDir("chorus-codex-"), createTempDir("chorus-codex-")];
+    const run = replay("03-fork", {
+      profileLean: false,
+      launches: [
+        { role: "discovery", fixture: "lean-user-mcp", configReadCwd: worktrees[0] },
+        ...worktrees.map((cwd) => ({
+          role: "session" as const,
+          fixture: "03-fork",
+          cwd,
+          mcpOverrides: ["-c", "mcp_servers.codegraph.enabled=false"],
+        })),
+      ],
+    });
+    for (const cwd of worktrees) {
+      const session = await run.open({
+        cwd,
+        lean: true,
+        resume: { nativeSessionId: THREAD, fork: true },
+      });
+      // Read from the live session to tell when a thread that was switched needs a new one.
+      expect(session.capabilities.lightThreads).toBe("leavesProjectOut");
+      await session.close();
+    }
+    await run.assertExit([0, 0, 0]);
+  });
+
+  it("reads the server names once for sessions that start at the same moment", async () => {
+    const worktrees = [createTempDir("chorus-codex-"), createTempDir("chorus-codex-")];
+    const run = replay("03-fork", {
+      profileLean: false,
+      launches: [
+        { role: "discovery", fixture: "lean-user-mcp", configReadCwd: worktrees[0] },
+        ...worktrees.map((cwd) => ({
+          role: "session" as const,
+          fixture: "03-fork",
+          cwd,
+          mcpOverrides: ["-c", "mcp_servers.codegraph.enabled=false"],
+        })),
+      ],
+    });
+    const sessions = await Promise.all(
+      worktrees.map((cwd) =>
+        run.open({ cwd, lean: true, resume: { nativeSessionId: THREAD, fork: true } }),
+      ),
+    );
+    for (const session of sessions) await session.close();
+    await run.assertExit([0, 0, 0]);
+  });
+
+  it("goes on reading the names for the other sessions when one start is aborted", async () => {
+    const run = replay("03-fork", {
+      launches: [
+        { role: "discovery", fixture: "lean-no-mcp", configReadCwd: CWD },
+        { role: "session", fixture: "03-fork" },
+      ],
+    });
+    const controller = new AbortController();
+    const resume = { nativeSessionId: THREAD, fork: true };
+    const aborted = run.open({ signal: controller.signal, resume });
+    const other = run.open({ resume });
+    controller.abort();
+
+    await expect(aborted).rejects.toMatchObject({ message: "Codex startup aborted" });
+    await (await other).close();
+    await run.assertExit([0, 0]);
+  });
+
+  it("stops reading the names when no session waits for them, and reads them for the next", async () => {
+    const run = replay("03-fork", {
+      launches: [
+        { role: "discovery", fixture: "abort-startup" },
+        { role: "discovery", fixture: "lean-no-mcp", configReadCwd: CWD },
+        { role: "session", fixture: "03-fork" },
+      ],
+    });
+    const controller = new AbortController();
+    const resume = { nativeSessionId: THREAD, fork: true };
+    const aborted = run.open({ signal: controller.signal, resume });
+    controller.abort();
+    // By now the first lookup is being stopped, but its process is not gone yet.
+    await new Promise((resolve) => setImmediate(resolve));
+    const next = run.open({ resume });
+
+    await expect(aborted).rejects.toMatchObject({ message: "Codex startup aborted" });
+    await (await next).close();
+    await run.assertExit([0, 0, 0]);
+  });
+
+  it("starts a session with everything when Codex cannot start lean and the owner did not ask for it", async () => {
+    const run = replay("03-fork", {
+      profileLean: false,
+      launches: [
+        { role: "discovery", fixture: "lean-config-failure", configReadCwd: CWD },
+        { role: "session", fixture: "03-fork", lean: false },
+      ],
+    });
+    const session = await run.open({
+      lean: true,
+      resume: { nativeSessionId: THREAD, fork: true },
+    });
+    await session.close();
+
+    expect(run.logger.warn.mock.calls).toEqual([
+      ["Codex did not give its MCP server names", { reason: "Malformed Codex MCP table" }],
+      [
+        "Codex could not start lean, so this session has the owner's hooks, plugins and MCP servers",
+        { cwd: CWD },
+      ],
+    ]);
+    await run.assertExit([0, 0]);
+  });
+
+  it("closes malformed passive discovery without opening an unisolated session for a lean profile", async () => {
     const run = replay("lean-config-failure", {
       launches: [{ role: "discovery", fixture: "lean-config-failure", configReadCwd: CWD }],
     });
@@ -136,6 +264,7 @@ describe("Codex discovery and startup", () => {
           usedPercent: 98,
           resetsAt: "2026-12-05T17:28:47.000Z",
           pool: null,
+          minutes: 300,
         },
         {
           id: "weekly",
@@ -143,6 +272,7 @@ describe("Codex discovery and startup", () => {
           usedPercent: 49,
           resetsAt: "2026-12-10T11:18:52.000Z",
           pool: null,
+          minutes: 10_080,
         },
       ],
     });

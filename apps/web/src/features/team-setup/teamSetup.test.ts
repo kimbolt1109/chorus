@@ -51,7 +51,9 @@ describe("setupToOptions", () => {
       requirePlanApproval: true,
       requireFinalApproval: true,
       checkCommand: "pnpm test",
+      checkBeforeReview: true,
       usageCutoffPercent: 90,
+      usageReserve: "auto",
     } satisfies TeamOptions);
   });
 
@@ -106,8 +108,26 @@ describe("setupFromOptions", () => {
         requirePlanApproval: true,
         requireFinalApproval: true,
         checkCommand: "pnpm run test",
+        checkBeforeReview: true,
       },
     });
+  });
+
+  it("starts a new team with a reserve, and keeps the number of a run that has one", () => {
+    const options = setupToOptions(setup()) as TeamOptions;
+    expect(options).toMatchObject({ usageCutoffPercent: 90, usageReserve: "auto" });
+    expect(setupToOptions(setupFromOptions(options))).toEqual(options);
+    const stored = { ...options, usageCutoffPercent: 85, usageReserve: undefined };
+    const again = setupToOptions(setupFromOptions(stored));
+    expect(again?.usageCutoffPercent).toBe(85);
+    expect(again?.usageReserve).toBeUndefined();
+  });
+
+  it("keeps the check before a review off when the last run had it off", () => {
+    const options = setupToOptions(setup()) as TeamOptions;
+    const off = setupFromOptions({ ...options, checkBeforeReview: false });
+    expect(off.rules.checkBeforeReview).toBe(false);
+    expect(setupToOptions(off)?.checkBeforeReview).toBe(false);
   });
 
   it("calls every builder standard when all tiers list the same models", () => {
@@ -149,7 +169,12 @@ describe("setupFromGroup", () => {
         { ref: OPENCODE, strength: "light" },
       ],
       reviewers: [CODEX],
-      rules: { ...DEFAULT_TEAM_RULES, maxParallel: 2, usageCutoffPercent: 85 },
+      rules: {
+        ...DEFAULT_TEAM_RULES,
+        maxParallel: 2,
+        usageCutoffPercent: 85,
+        usageReserve: undefined,
+      },
     });
   });
 });

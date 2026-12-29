@@ -13,6 +13,17 @@ interface RunningTurn {
 
 const INTERRUPT_RESULT_TIMEOUT_MS = 10_000;
 
+/**
+ * How many of the CLI's background tasks are agent work, which belongs to the turn. A workflow is
+ * counted for the agents it runs.
+ */
+export function countBackgroundAgents(tasks: readonly unknown[]): number {
+  return tasks.filter((task) => {
+    const type = wireString(wireObject(task)?.task_type);
+    return type === undefined || type.includes("agent") || type === "local_workflow";
+  }).length;
+}
+
 export class ClaudeTurns {
   private readonly tokens = new ClaudeTokenLedger();
   private current: RunningTurn | undefined;
@@ -31,9 +42,9 @@ export class ClaudeTurns {
     return this.current?.interrupt !== undefined;
   }
 
-  start(nativeTurnId?: string): void {
+  start(nativeTurnId?: string, unprompted?: boolean): void {
     this.current = {};
-    this.emit({ type: "turn.started", nativeTurnId });
+    this.emit({ type: "turn.started", nativeTurnId, ...(unprompted ? { unprompted } : {}) });
   }
 
   finish(terminal: ClaudeTerminal): void {

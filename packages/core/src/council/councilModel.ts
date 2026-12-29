@@ -147,6 +147,13 @@ export const CouncilDecisionRecordSchema = z.object({
 });
 export type CouncilDecisionRecord = z.infer<typeof CouncilDecisionRecordSchema>;
 
+/** Tokens the council's turns reported, added up over every round. */
+export const CouncilUsageSchema = z.object({
+  inputTokens: z.number().nonnegative(),
+  outputTokens: z.number().nonnegative(),
+});
+export type CouncilUsage = z.infer<typeof CouncilUsageSchema>;
+
 export const CouncilSchema = z.object({
   id: z.string().min(1),
   projectId: z.string().min(1).nullable(),
@@ -164,6 +171,8 @@ export const CouncilSchema = z.object({
   verifications: z.array(CouncilVerificationRecordSchema).default([]),
   decision: CouncilDecisionRecordSchema.nullable().default(null),
   error: z.string().nullable().default(null),
+  /** Absent until a turn reports tokens, and on councils stored before they were kept. */
+  usage: CouncilUsageSchema.optional(),
   createdAt: isoTime,
   updatedAt: isoTime,
 });
@@ -194,6 +203,11 @@ export const CouncilEventSchema = z.discriminatedUnion("type", [
     verification: CouncilVerificationRecordSchema,
   }),
   z.object({ type: z.literal("council.decision.recorded"), decision: CouncilDecisionRecordSchema }),
+  z.object({
+    type: z.literal("council.usage.recorded"),
+    ...CouncilUsageSchema.shape,
+    at: isoTime,
+  }),
   z.object({
     type: z.literal("council.followup.started"),
     question: z.string().min(1),

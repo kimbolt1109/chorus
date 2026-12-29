@@ -2,6 +2,7 @@ import {
   AutomationEventSchema,
   AutomationSnapshotSchema,
   applyAutomationEvent,
+  PreferencesSchema,
   ShellEventSchema,
   ShellSnapshotSchema,
   TeamEventSchema,
@@ -41,9 +42,16 @@ export function createTopicStores(client: RpcClient) {
     },
   );
 
+  const preferences = createTopicStore(
+    client,
+    { kind: "preferences" },
+    { snapshot: PreferencesSchema, event: PreferencesSchema, apply: (_data, next) => next },
+  );
+
   return {
     shell,
     automation,
+    preferences,
     thread(threadId: string) {
       let store = threads.get(threadId);
       if (store === undefined) {

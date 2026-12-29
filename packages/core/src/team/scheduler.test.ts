@@ -118,6 +118,31 @@ describe("nextTeamActions: reviewed tasks (rule c)", () => {
     ]);
   });
 
+  const failedReview = () =>
+    teamTask("a", "reviewed", {
+      assignee: OPUS,
+      reviewRound: 1,
+      verdicts: [reviewVerdict("a", 1, { decision: "fail", score: 40 })],
+    });
+
+  it("holds a send-back until a session is free, then sends it", () => {
+    const full = schedulerInput([failedReview()], {
+      options: { maxParallel: 1 },
+      active: { workers: { [CODEX]: 1 } },
+    });
+    expect(nextTeamActions(full)).toEqual([]);
+    const free = schedulerInput([failedReview()], { options: { maxParallel: 1 } });
+    expect(types(nextTeamActions(free))).toEqual(["send_back"]);
+  });
+
+  it("holds a send-back while the worker's profile is at its session limit", () => {
+    const input = schedulerInput([failedReview()], {
+      options: { maxParallel: 8 },
+      active: { reviewers: { [CLAUDE]: 2 } },
+    });
+    expect(nextTeamActions(input)).toEqual([]);
+  });
+
   it("escalates with the review reason when the last round still fails", () => {
     const task = teamTask("a", "reviewed", {
       reviewRound: 3,
@@ -167,6 +192,18 @@ describe("nextTeamActions: merging (rule d)", () => {
   it("waits while a task is still in the merging state", () => {
     const tasks = [teamTask("a", "merging"), teamTask("b", "passed")];
     expect(nextTeamActions(schedulerInput(tasks))).toEqual([]);
+  });
+
+  it("starts what depends on a merged task while its merge is still being checked", () => {
+    const tasks = [
+      teamTask("a", "merged"),
+      teamTask("b", "ready", { planned: { dependsOn: ["a"] } }),
+      teamTask("c", "passed", { planned: { area: ["src/c"] } }),
+    ];
+    const input = schedulerInput(tasks, { active: { merging: true } });
+    expect(nextTeamActions(input)).toEqual([
+      expect.objectContaining({ type: "start_worker", taskId: "b" }),
+    ]);
   });
 
   it("merges without needing a free slot", () => {
@@ -288,6 +325,14 @@ describe("nextTeamActions: completion (rule j)", () => {
     expect(actions).not.toContainEqual({ type: "start_integration" });
     expect(types(actions)).not.toContain("fail_run");
   });
+
+  it.each<TeamTaskStatus>(["merged", "failed"])(
+    "does not end the run on %s tasks while the last merge is still being checked",
+    (status) => {
+      const input = schedulerInput([teamTask("a", status)], { active: { merging: true } });
+      expect(nextTeamActions(input)).toEqual([]);
+    },
+  );
 
   it("does nothing for a run without tasks", () => {
     expect(nextTeamActions(schedulerInput([]))).toEqual([]);
@@ -430,6 +475,7 @@ describe("nextTeamActions: pipeline stages", () => {
         taskId: "staged",
         status: "escalated",
         reason: "no provider with quota for hardest pipeline stage final",
+        code: "no_quota",
       },
     ]);
   });

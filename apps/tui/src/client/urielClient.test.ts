@@ -1,5 +1,5 @@
-import type { OpenAiChatResponse } from "@chorus/core";
-import { describe, expect, it, vi } from "vitest";
+import { describeNoAnswer, requestLimitMs, type OpenAiChatResponse } from "@chorus/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildWebSocketUrl,
@@ -86,6 +86,36 @@ describe("createUrielClient WebSocket RPC and subscriptions", () => {
     socket.emitMessage({ t: "res", id: sentFrame.id, ok: true, result: { ok: true } });
     await expect(reqPromise).resolves.toEqual({ ok: true });
     client.close();
+  });
+
+  it("waits for a slow commit, and then says that it may still be running", async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = new FakeSocket();
+      const client = createUrielClient({
+        serverUrl: "http://127.0.0.1:4317",
+        sessionToken: "ok",
+        createWebSocket: () => socket,
+      });
+      const connected = client.connect();
+      socket.emitOpen();
+      await connected;
+
+      const outcomes: string[] = [];
+      const note = (name: string) => (error: UrielRpcError) => {
+        outcomes.push(`${name}, ${error.code}: ${error.message}`);
+      };
+      client.request("git.commit", { projectId: "p1" }).catch(note("commit"));
+      client.request("threads.interrupt", { threadId: "t1" }).catch(note("stop"));
+      const limitMs = requestLimitMs("git.commit");
+      await vi.advanceTimersByTimeAsync(limitMs - 1_000);
+      expect(outcomes).toEqual(["stop, timeout: " + describeNoAnswer(30_000)]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(outcomes.at(-1)).toBe("commit, timeout: " + describeNoAnswer(limitMs));
+      client.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("rejects RPC requests on server err frame and unauthorized close", async () => {
@@ -191,6 +221,107 @@ describe("createUrielClient WebSocket RPC and subscriptions", () => {
 
     unsubTeam();
     client.close();
+  });
+});
+
+describe("a dropped connection", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  function connectable() {
+    const sockets: FakeSocket[] = [];
+    const states: string[] = [];
+    const client = createUrielClient({
+      serverUrl: "http://10.0.0.5:4317",
+      sessionToken: "tok",
+      autoReconnect: true,
+      createWebSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    client.onStateChange((state) => states.push(state));
+    const last = () => sockets.at(-1) as FakeSocket;
+    return { client, sockets, states, last };
+  }
+
+  async function opened() {
+    const rig = connectable();
+    const connecting = rig.client.connect();
+    rig.last().emitOpen();
+    await connecting;
+    return rig;
+  }
+
+  const ignore = { onSnapshot: () => {}, onEvent: () => {} };
+
+  it("is tried again with growing pauses until it opens, and every subscription is sent again", async () => {
+    const { client, sockets, states, last } = await opened();
+    client.subscribe({ kind: "shell" }, ignore);
+    client.subscribe({ kind: "thread", threadId: "t-1" }, ignore);
+    last().emitMessage({ t: "snap", sub: 1, seq: 7, data: {} });
+
+    last().emitClose();
+    for (const pauseMs of [1_000, 2_000, 4_000, 8_000, 15_000, 15_000]) {
+      const before = sockets.length;
+      await vi.advanceTimersByTimeAsync(pauseMs - 1);
+      expect(sockets).toHaveLength(before);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sockets).toHaveLength(before + 1);
+      last().emitClose();
+      expect(client.state).toBe("reconnecting");
+    }
+    await vi.advanceTimersByTimeAsync(15_000);
+    last().emitOpen();
+
+    expect(client.state).toBe("open");
+    expect(states).toEqual(["connecting", "open", "reconnecting", "open"]);
+    expect(last().sent.map((frame) => JSON.parse(frame) as unknown)).toEqual([
+      { t: "sub", id: 1, topic: { kind: "shell" }, afterSeq: 7 },
+      { t: "sub", id: 2, topic: { kind: "thread", threadId: "t-1" }, afterSeq: null },
+    ]);
+
+    // The next outage starts with a short pause again.
+    const before = sockets.length;
+    last().emitClose();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sockets).toHaveLength(before + 1);
+    client.close();
+  });
+
+  it("is not tried again after an explicit close", async () => {
+    const { client, sockets, last } = await opened();
+    last().emitClose();
+    await vi.advanceTimersByTimeAsync(1_000);
+    last().emitClose();
+    client.close();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(sockets).toHaveLength(2);
+    expect(client.state).toBe("closed");
+  });
+
+  it("is not tried again once the server refuses the token", async () => {
+    const { client, sockets, last } = await opened();
+    const onEnd = vi.fn();
+    client.subscribe({ kind: "shell" }, { ...ignore, onEnd });
+    last().emitClose();
+    await vi.advanceTimersByTimeAsync(1_000);
+    last().emitClose(4401, "unauthorized");
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(sockets).toHaveLength(2);
+    expect(client.state).toBe("unauthorized");
+    expect(onEnd).toHaveBeenCalledOnce();
+  });
+
+  it("still fails at once when it never opened", async () => {
+    const { client, sockets, last } = connectable();
+    const connecting = client.connect();
+    last().emitClose();
+    await expect(connecting).rejects.toBeInstanceOf(UrielRpcError);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(sockets).toHaveLength(1);
+    expect(client.state).toBe("disconnected");
   });
 });
 

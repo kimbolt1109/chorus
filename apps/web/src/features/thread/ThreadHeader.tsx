@@ -1,4 +1,9 @@
-import type { PermissionMode, ProviderEntry } from "@chorus/core";
+import {
+  describeLightThread,
+  type LightMode,
+  type PermissionMode,
+  type ProviderEntry,
+} from "@chorus/core";
 
 import { modeSentence } from "./permissionModes";
 import { Voice } from "./Voice";
@@ -9,12 +14,15 @@ export function ThreadHeader({
   provider,
   modelLabel,
   mode,
+  light,
   branch,
 }: {
   title: string;
   provider: ProviderEntry | undefined;
   modelLabel: string;
   mode: PermissionMode;
+  /** What a light thread leaves out here; absent when the thread runs with the full setup. */
+  light: LightMode | undefined;
   /** The worktree's branch; absent when the thread works in the project checkout. */
   branch: string | null;
 }) {
@@ -28,6 +36,11 @@ export function ThreadHeader({
           {agent}
         </span>
         <span className="thread-chip">{modeSentence(mode)}</span>
+        {light !== undefined && (
+          <span className="thread-chip" title={describeLightThread(light)}>
+            Light
+          </span>
+        )}
         {branch !== null && <span className="thread-chip thread-chip--mono">{branch}</span>}
       </div>
     </header>

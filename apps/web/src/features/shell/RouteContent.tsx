@@ -13,6 +13,7 @@ import {
   CouncilRoom,
   LayersView,
   PairView,
+  PlaybookView,
   SettingsView,
   TeamView,
   TimersPage,
@@ -90,6 +91,12 @@ export function RouteContent({
           <LayersView />
         </RouteBoundary>
       );
+    case "playbook":
+      return (
+        <RouteBoundary key={route.name} label="Loading the playbook">
+          <PlaybookView />
+        </RouteBoundary>
+      );
     case "timers":
       return (
         <RouteBoundary key={route.name} label="Loading timers">
@@ -137,6 +144,7 @@ export function fillsOutlet(route: Route): boolean {
     route.name === "council" ||
     route.name === "councilRoom" ||
     route.name === "layers" ||
+    route.name === "playbook" ||
     route.name === "timers" ||
     route.name === "settings"
   );

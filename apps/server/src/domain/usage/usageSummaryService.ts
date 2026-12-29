@@ -2,6 +2,7 @@ import type {
   Preferences,
   ProviderProfile,
   UsageScanState,
+  UsageSourceId,
   UsageSummary,
   UsageSummaryRange,
 } from "@chorus/core";
@@ -28,7 +29,7 @@ const FROM_THE_START = new Date(0).toISOString();
 /** The part of the store a summary reads. */
 export type UsageSummaryStore = Pick<
   Store,
-  | "listExternalUsage"
+  | "iterateExternalUsage"
   | "listUsageRecords"
   | "listProjects"
   | "listProviderSessionIds"
@@ -78,23 +79,22 @@ export class UsageSummaryService implements UsageSummaryServicePort {
     const scan = this.scanState();
     const lifetime = this.deps.claudeLifetime?.read() ?? null;
     const codexThreads = this.deps.codexThreads?.read() ?? null;
+    // The scan's state and times are left out: a pass that added no rows changes nothing else.
     const inputsKey = JSON.stringify([
       localDay(now),
       store.usageDataVersion(),
       customPrices,
       projects,
-      lastReadAt,
-      scan,
       lifetime,
       codexThreads,
     ]);
     const nowMs = now.getTime();
     const reused = this.memo.read(params.range, inputsKey, nowMs);
-    if (reused !== null) return reused;
+    if (reused !== null) return withScanFacts(reused, scan, lastReadAt);
     const summary = summarizeUsage({
       range: params.range,
       now,
-      rows: store.listExternalUsage(null),
+      rows: store.iterateExternalUsage(null),
       chorusRecords: store.listUsageRecords(FROM_THE_START),
       chorusSessionIds: {
         claude_code: new Set(store.listProviderSessionIds("claude_code")),
@@ -179,6 +179,29 @@ export class UsageSummaryService implements UsageSummaryServicePort {
     clearTimeout(this.timer);
     this.timer = null;
   }
+}
+
+/** A reused summary carrying the scan's state and read times as they are now. */
+function withScanFacts(
+  summary: UsageSummary,
+  scan: UsageScanState,
+  lastReadAt: Readonly<Partial<Record<ExternalUsageSource, string>>>,
+): UsageSummary {
+  const readAt = (source: UsageSourceId): string | null =>
+    source === "antigravity" ? null : (lastReadAt[source] ?? null);
+  const isCurrent =
+    summary.scan.running === scan.running &&
+    summary.scan.lastFinishedAt === scan.lastFinishedAt &&
+    summary.bySource.every((entry) => entry.coverage.lastReadAt === readAt(entry.source));
+  if (isCurrent) return summary;
+  return {
+    ...summary,
+    scan,
+    bySource: summary.bySource.map((entry) => ({
+      ...entry,
+      coverage: { ...entry.coverage, lastReadAt: readAt(entry.source) },
+    })),
+  };
 }
 
 export interface ProviderSessionLedgerDeps {

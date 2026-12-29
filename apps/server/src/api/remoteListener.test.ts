@@ -18,15 +18,48 @@ async function reserveFreePort(): Promise<number> {
 }
 
 describe("buildPairingUrls and getBridgeBaseUrl", () => {
-  it("returns null from getBridgeBaseUrl while unbound and formats IPv4 / IPv6 once bound", async () => {
-    const server = createHttpNodeServer();
+  it("has no bridge address while unbound", () => {
     expect(getBridgeBaseUrl(null)).toBeNull();
-    expect(getBridgeBaseUrl(server)).toBeNull();
+    expect(getBridgeBaseUrl(createHttpNodeServer())).toBeNull();
+  });
 
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const port = (server.address() as AddressInfo).port;
-    expect(getBridgeBaseUrl(server)).toBe(`http://127.0.0.1:${port}`);
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+  // 127.0.0.2 stands in for the LAN or Tailscale address an owner may set as APP_HOST. Nothing
+  // listens on 127.0.0.1 then, and the bridge routes take no call from any other address.
+  it.each([
+    ["127.0.0.1", "http://127.0.0.1"],
+    ["0.0.0.0", "http://127.0.0.1"],
+    ["::1", "http://[::1]"],
+    ["127.0.0.2", null],
+  ])("bound to %s it gives programs on this computer %s", async (host, expected) => {
+    const server = createHttpNodeServer((_req, res) => res.end("here"));
+    await new Promise<void>((resolve) => server.listen(0, host, resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const url = getBridgeBaseUrl(server);
+      expect(url).toBe(expected === null ? null : `${expected}:${port}`);
+      if (url !== null) expect(await (await fetch(url)).text()).toBe("here");
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("names the address a phone can reach when the main server has one of its own", async () => {
+    const server = createHttpNodeServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.2", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const urls = buildPairingUrls({
+        publicUrl: `http://127.0.0.2:${port}`,
+        publicUrlExplicit: false,
+        primaryServer: server,
+        remoteAddress: null,
+      });
+
+      expect(urls).toEqual([`http://127.0.0.2:${port}/pair`]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("uses explicit APP_PUBLIC_URL trimmed of trailing slashes without any token", () => {
@@ -40,7 +73,7 @@ describe("buildPairingUrls and getBridgeBaseUrl", () => {
     expect(urls).toEqual(["https://chorus.tail.ts.net/pair"]);
   });
 
-  it("enumerates non-internal IPv4 network interfaces for wildcard remote listeners", () => {
+  it("lists the network addresses for a wildcard listener, the Tailscale one first", () => {
     const fakeInterfaces = (): NodeJS.Dict<NetworkInterfaceInfo[]> => ({
       lo: [
         {
@@ -91,7 +124,7 @@ describe("buildPairingUrls and getBridgeBaseUrl", () => {
       readNetworkInterfaces: fakeInterfaces,
     });
 
-    expect(urls).toEqual(["http://192.168.1.42:4317/pair", "http://100.64.0.9:4317/pair"]);
+    expect(urls).toEqual(["http://100.64.0.9:4317/pair", "http://192.168.1.42:4317/pair"]);
   });
 
   it("falls back to the primary bound origin when remote access is disabled", async () => {
@@ -138,6 +171,7 @@ describe("RemoteListenerManager", () => {
             throw new Error("unused");
           },
           read: async () => null,
+          holds: () => false,
         },
         rpc: createRpcRouter(harness.rpcDeps),
         streamHub: harness.rig.hub,

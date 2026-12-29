@@ -1,4 +1,5 @@
 import {
+  appendTail,
   applyShellEvent,
   applyThreadEvent,
   type Attachment,
@@ -11,6 +12,7 @@ import {
   type Thread,
   type ThreadEvent,
   type ThreadSnapshot,
+  type TurnItem,
 } from "@chorus/core";
 
 import type { ConnectionState } from "@/client/urielClient.js";
@@ -25,6 +27,7 @@ export type ScreenId =
   | "teams"
   | "councils"
   | "layers"
+  | "playbook"
   | "workflows"
   | "schedules"
   | "timers"
@@ -48,13 +51,14 @@ export interface FormFieldSpec {
 export type DiffScope = "run" | "thread" | "uncommitted" | "changes" | "commit";
 
 export interface NewThreadDraft {
-  /** Which row of the wizard has focus: project, provider, model, mode, worktree. */
+  /** Which row of the wizard has focus: project, provider, model, mode, worktree, light. */
   readonly field: number;
   readonly projectIndex: number;
   readonly profileIndex: number;
   readonly modelIndex: number;
   readonly mode: PermissionMode;
   readonly worktree: boolean;
+  readonly light: boolean;
   readonly title: string;
 }
 
@@ -71,7 +75,13 @@ export type Modal =
       readonly command: string;
       readonly argument: string | null;
     }
-  | { readonly kind: "notice"; readonly title: string; readonly rows: readonly string[] }
+  | {
+      readonly kind: "notice";
+      readonly title: string;
+      readonly rows: readonly string[];
+      /** Rows scrolled past, in a notice that is taller than the screen. */
+      readonly offset?: number;
+    }
   | {
       readonly kind: "diff";
       readonly title: string;
@@ -109,10 +119,31 @@ export type Modal =
   | { readonly kind: "switcher"; readonly index: number }
   | { readonly kind: "resume"; readonly query: TextInput; readonly index: number };
 
+export type Notice = Extract<Modal, { readonly kind: "notice" }>;
+
 export interface Toast {
   readonly kind: "info" | "success" | "danger";
   readonly text: string;
   readonly at: number;
+}
+
+/** What the owner has marked and written for one part of a question. */
+export interface PartAnswer {
+  /** In the order they were pressed. */
+  readonly picks: readonly string[];
+  /** The words in the prompt, kept here while another part is on the screen. */
+  readonly typed: string;
+  /** What the paste chips in those words stand for: the prompt counts its chips from one again. */
+  readonly pastes: readonly PasteEntry[];
+}
+
+/** A message as the server is given it. */
+export interface SentMessage {
+  /** Its own: the server takes a message only once under the same id. */
+  readonly id: string;
+  /** With the pasted text in place of its chips. */
+  readonly text: string;
+  readonly attachments: readonly Attachment[];
 }
 
 export interface AppState {
@@ -134,18 +165,25 @@ export interface AppState {
   readonly attachments: readonly Attachment[];
   /** Long pastes folded into placeholder chips in the draft. */
   readonly pastes: readonly PasteEntry[];
+  /** What was put back in the prompt after it was sent, until the prompt is sent or emptied. */
+  readonly returnedMessages: readonly SentMessage[];
   /** Rows scrolled away from the newest line; 0 follows the tail. */
   readonly scrollFromBottom: number;
   readonly modal: Modal | null;
   readonly toast: Toast | null;
   readonly frame: number;
   readonly keybindings: Readonly<Record<string, string | null>>;
-  readonly loadingThread: boolean;
+  /** The chosen thread until its conversation has arrived. */
+  readonly openingThreadId: string | null;
   readonly loadingOlder: boolean;
-  /** Answers already given to the open question request, keyed by question id. */
-  readonly answers: Readonly<Record<string, string>>;
+  /** What the open question got so far, by the id of its part. */
+  readonly answers: Readonly<Record<string, PartAnswer>>;
   /** Which question of the open request the composer is answering. */
   readonly questionIndex: number;
+  /** The prompt was not empty when the open question came, so its words are no answer. */
+  readonly isDraftMessage: boolean;
+  /** Such a message was put aside, and comes back when the question is closed. */
+  readonly isMessageAside: boolean;
   /** Highlighted option of the approval card. */
   readonly dockIndex: number;
   /** Highlighted row of the slash menu. */
@@ -185,15 +223,18 @@ export function createAppState(options: {
     draft: createTextInput(),
     attachments: [],
     pastes: [],
+    returnedMessages: [],
     scrollFromBottom: 0,
     modal: null,
     toast: null,
     frame: 0,
     keybindings: options.keybindings ?? {},
-    loadingThread: false,
+    openingThreadId: null,
     loadingOlder: false,
     answers: {},
     questionIndex: 0,
+    isDraftMessage: false,
+    isMessageAside: false,
     dockIndex: 0,
     slashIndex: 0,
     launchProjectId: null,
@@ -317,6 +358,19 @@ export function threadBusy(state: AppState): boolean {
   return thread.status === "running" || thread.status === "starting" || thread.status === "waiting";
 }
 
+/**
+ * How many agents of the open thread work in the background. They can go on after their turn, and
+ * only Stop ends them then. A server that does not count them leaves it to their cards.
+ */
+export function agentsAtWork(state: AppState): number {
+  if (state.thread === null) return 0;
+  const { thread, items } = state.thread;
+  return (
+    thread.agentsAtWork ??
+    items.filter(({ item }) => item.type === "subagent" && item.status === "running").length
+  );
+}
+
 export function withShell(state: AppState, shell: ShellSnapshot): AppState {
   return { ...state, shell };
 }
@@ -327,14 +381,34 @@ export function withShellEvent(state: AppState, event: ShellEvent): AppState {
 }
 
 export function withThreadSnapshot(state: AppState, thread: ThreadSnapshot): AppState {
-  return { ...state, thread, loadingThread: false, liveOutput: {} };
+  return { ...state, thread, openingThreadId: null, liveOutput: {} };
 }
 
 export function withThreadEvent(state: AppState, event: ThreadEvent): AppState {
   if (state.thread === null) return state;
   const next = applyThreadEvent(state.thread, event);
   if (next === null) return { ...state, thread: null };
-  return { ...state, thread: next };
+  return { ...state, thread: next, liveOutput: stillNeeded(state.liveOutput, event) };
+}
+
+/**
+ * A finished command shows its stored preview, a finished thought or reply its stored text, so
+ * their live output can be let go.
+ */
+function stillNeeded(
+  liveOutput: AppState["liveOutput"],
+  event: ThreadEvent,
+): AppState["liveOutput"] {
+  if (event.type !== "item.upserted") return liveOutput;
+  const { item } = event;
+  if (liveOutput[item.id] === undefined || !isStoredInFull(item)) return liveOutput;
+  return Object.fromEntries(Object.entries(liveOutput).filter(([key]) => key !== item.id));
+}
+
+function isStoredInFull(item: TurnItem): boolean {
+  if (item.type === "reasoning" || item.type === "assistant_message") return !item.streaming;
+  if (item.type !== "command") return false;
+  return item.status !== "running" && item.status !== "pending" && Boolean(item.outputPreview);
 }
 
 /**
@@ -348,7 +422,7 @@ export function withOutput(
   mode: "replace" | "append",
 ): AppState {
   const current = mode === "replace" ? "" : (state.liveOutput[itemId] ?? "");
-  return { ...state, liveOutput: { ...state.liveOutput, [itemId]: current + text } };
+  return { ...state, liveOutput: { ...state.liveOutput, [itemId]: appendTail(current, text) } };
 }
 
 export function toggleCollapsed(state: AppState, itemId: string): AppState {

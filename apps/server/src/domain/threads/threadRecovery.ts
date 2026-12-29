@@ -4,7 +4,6 @@ import {
   type Failure,
   type RequestState,
   type Run,
-  type RunStatus,
   type ShellEvent,
   type Thread,
   type ThreadEvent,
@@ -13,6 +12,7 @@ import {
 } from "@chorus/core";
 
 import type { Store, StoreReader, StoreWriter, StreamKey } from "@/domain/persistence/store.js";
+import { StoreRefusedError } from "@/domain/persistence/storeRefused.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 
 const ACTIVE_THREAD_STATUSES: ReadonlySet<ThreadStatus> = new Set([
@@ -20,7 +20,6 @@ const ACTIVE_THREAD_STATUSES: ReadonlySet<ThreadStatus> = new Set([
   "running",
   "waiting",
 ]);
-const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set(["queued", "running", "waiting"]);
 const RUN_PAGE_SIZE = 200;
 
 const SERVER_RESTART_FAILURE: Failure = {
@@ -64,7 +63,7 @@ export function classifyRuntimeFailure(error: unknown, fallbackMessage: string):
       class: failureClass,
       message: error.message.slice(0, 4096),
       code: error.code,
-      retryable: false,
+      retryable: error instanceof StoreRefusedError,
     };
   }
   const detail = error instanceof Error ? error.message : error === undefined ? "" : String(error);
@@ -76,7 +75,10 @@ export function classifyRuntimeFailure(error: unknown, fallbackMessage: string):
   };
 }
 
-export function listAllRunsAscending(store: StoreReader, threadId: string): Run[] {
+export function listAllRunsAscending(
+  store: Pick<StoreReader, "listRuns">,
+  threadId: string,
+): Run[] {
   const collected: Run[] = [];
   let beforeOrdinal: number | undefined;
   for (;;) {
@@ -100,10 +102,15 @@ export function settleOpenItems(
   threadId: string,
   runId: string,
   terminalStatus: "interrupted" | "failed",
+  {
+    reader = tx,
+    goesOn = () => false,
+  }: { reader?: Pick<StoreReader, "listItems">; goesOn?: (item: TurnItem) => boolean } = {},
 ): void {
   const stream = threadStreamKey(threadId);
-  for (const entry of tx.listItems([runId])) {
+  for (const entry of reader.listItems([runId])) {
     if (entry.item.status !== "running" && entry.item.status !== "pending") continue;
+    if (goesOn(entry.item)) continue;
     const settled = settleItem(entry.item, terminalStatus);
     tx.putItem(threadId, runId, settled);
     const event: ThreadEvent = { type: "item.upserted", runId, item: settled };
@@ -116,9 +123,10 @@ export function cancelOpenRequests(
   threadId: string,
   now: string,
   runId?: string,
+  reader: Pick<StoreReader, "listRequests"> = tx,
 ): void {
   const stream = threadStreamKey(threadId);
-  const open = tx.listRequests(
+  const open = reader.listRequests(
     threadId,
     runId === undefined ? { status: "open" } : { status: "open", runIds: [runId] },
   );
@@ -134,19 +142,29 @@ export function cancelOpenRequests(
   }
 }
 
-/** Settles any threads, runs, items, or requests left mid-flight when a prior server stopped. */
+/**
+ * Settles any threads, runs, items, or requests left mid-flight when a prior server stopped. It
+ * lists through the store, not the transaction, so an unreadable row is left as it is and the
+ * others are still settled.
+ */
 export function recoverThreadsOnStartup(
   store: Store,
   unitOfWork: UnitOfWork,
   clock: () => string,
 ): void {
-  const threads = store.listThreads({ includeArchived: true });
-  for (const thread of threads) {
-    const runs = listAllRunsAscending(store, thread.id).filter((run) =>
-      ACTIVE_RUN_STATUSES.has(run.status),
-    );
+  const unfinished = new Map<string, Run[]>();
+  for (const run of store.listUnfinishedRuns()) {
+    const runs = unfinished.get(run.threadId);
+    if (runs === undefined) unfinished.set(run.threadId, [run]);
+    else runs.push(run);
+  }
+  settleWorkOfEndedRuns(store, unitOfWork, unfinished);
+  for (const thread of store.listThreads({ includeArchived: true })) {
+    const runs = unfinished.get(thread.id) ?? [];
     const openRequests = store.listRequests(thread.id, { status: "open" });
-    const threadNeedsRecovery = isActiveThreadStatus(thread.status) || thread.queuedCount > 0;
+    const hadAgents = (thread.agentsAtWork ?? 0) > 0;
+    const threadNeedsRecovery =
+      isActiveThreadStatus(thread.status) || thread.queuedCount > 0 || hadAgents;
     if (!threadNeedsRecovery && runs.length === 0 && openRequests.length === 0) continue;
 
     const now = clock();
@@ -155,10 +173,10 @@ export function recoverThreadsOnStartup(
       if (latest === null) return;
       const stream = threadStreamKey(latest.id);
 
-      cancelOpenRequests(tx, latest.id, now);
+      cancelOpenRequests(tx, latest.id, now, undefined, store);
 
       for (const run of runs) {
-        settleOpenItems(tx, latest.id, run.id, "interrupted");
+        settleOpenItems(tx, latest.id, run.id, "interrupted", { reader: store });
         const settledRun: Run = {
           ...run,
           status: "interrupted",
@@ -175,6 +193,7 @@ export function recoverThreadsOnStartup(
         ...latest,
         status: wasActive ? "stopped" : latest.status,
         queuedCount: 0,
+        ...(hadAgents ? { agentsAtWork: 0 } : {}),
         lastError: wasActive ? SERVER_RESTART_FAILURE : latest.lastError,
         updatedAt: now,
       };
@@ -185,6 +204,20 @@ export function recoverThreadsOnStartup(
         const shellEvent: ShellEvent = { type: "thread.upserted", thread: recoveredThread };
         tx.appendEvent("shell", shellEvent);
       }
+    });
+  }
+}
+
+/** Background agents outlive the turn that started them, so an ended run can have work still open. */
+function settleWorkOfEndedRuns(
+  store: Store,
+  unitOfWork: UnitOfWork,
+  unfinished: ReadonlyMap<string, readonly Run[]>,
+): void {
+  for (const { threadId, runId } of store.listRunsWithUnfinishedItems()) {
+    if (unfinished.get(threadId)?.some((run) => run.id === runId) === true) continue;
+    unitOfWork.run((tx) => {
+      settleOpenItems(tx, threadId, runId, "interrupted", { reader: store });
     });
   }
 }

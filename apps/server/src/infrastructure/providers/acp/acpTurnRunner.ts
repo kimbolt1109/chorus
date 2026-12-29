@@ -26,6 +26,8 @@ export interface TurnRunnerOptions {
   sendCancel: () => void;
   /** The model the session runs now, for judging the reply. */
   currentModel: () => string | null;
+  /** The folder the session works in. */
+  cwd?: () => string | undefined;
   /** True while the session can take another turn. */
   isReady: () => boolean;
   /** The agent process is gone. */
@@ -51,6 +53,7 @@ export class TurnRunner {
       emitItem: (item) => emit({ type: "item.updated", item }),
       newId: deps.newId,
       normalizeToolCall: (record) => flavor.normalizeToolCall(record),
+      cwd: this.options.cwd?.(),
       usageEndsReply: flavor.repliesEndWithUsageUpdate,
       onIgnored: (kind) => deps.logger.debug("ignoring a session update", { kind }),
       idleMs: timeouts.idleMs,

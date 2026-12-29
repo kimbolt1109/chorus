@@ -5,8 +5,16 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { UsageSummarySchema, type Council, type Group, type UsageSummary } from "@chorus/core";
+import {
+  CouncilSchema,
+  UsageSummarySchema,
+  type Council,
+  type Group,
+  type OpenSessionOptions,
+  type UsageSummary,
+} from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import type {
   AuthLaunchResult,
@@ -14,6 +22,7 @@ import type {
   CommandRunner,
 } from "@/domain/backends/backendPorts.js";
 import type { TokenVault } from "@/domain/backends/tokenVault.js";
+import { summarizeCouncil } from "@/domain/council/councilSummary.js";
 import type { AdapterFactory } from "@/domain/providers/providerPorts.js";
 import type {
   MessageDispatcherPort,
@@ -21,11 +30,13 @@ import type {
   TerminalInfo,
   TerminalListerPort,
 } from "@/domain/timers/timerModel.js";
+import { openSqliteCouncilStore } from "@/infrastructure/persistence/sqliteCouncilStore.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import { createReplayAdapter } from "@/infrastructure/providers/replay/replayAdapter.js";
 import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
 import { createChorusApp, type ChorusApp } from "@/index.js";
 
+import { aCouncil } from "@tests/support/councils.js";
 import { createTempDir, hermeticEnv, removeTempDirs } from "@tests/support/gitRepo.js";
 import { RpcSocket } from "@tests/support/rpcSocket.js";
 
@@ -173,15 +184,23 @@ interface Rig {
   dataDir: string;
   runner: FakeCommandRunner;
   consoles: FakeConsoles;
+  /** How each provider session was opened, in order. */
+  opened: OpenSessionOptions[];
   close(): Promise<void>;
 }
 
 const rigs: Rig[] = [];
 const sockets: RpcSocket[] = [];
 
-async function startRig(options: { backgroundWork?: boolean } = {}): Promise<Rig> {
+async function startRig(
+  options: { backgroundWork?: boolean; seed?: (dataDir: string) => void } = {},
+): Promise<Rig> {
   const tempRoot = createTempDir("uriel v2 wiring ");
   const dataDir = join(tempRoot, "data");
+  if (options.seed !== undefined) {
+    mkdirSync(dataDir, { recursive: true });
+    options.seed(dataDir);
+  }
   const homeDir = join(tempRoot, "home");
   mkdirSync(homeDir, { recursive: true });
   const adapterDeps: AdapterDeps = {
@@ -196,13 +215,21 @@ async function startRig(options: { backgroundWork?: boolean } = {}): Promise<Rig
   };
   // Every profile plays through the replay adapter but keeps its own kind, so the session ledger
   // sees a Claude or Codex profile.
-  const adapterFactory: AdapterFactory = (profile) => ({
-    ...createReplayAdapter({ ...profile, kind: "replay" }, adapterDeps, {
+  const opened: OpenSessionOptions[] = [];
+  const adapterFactory: AdapterFactory = (profile) => {
+    const replay = createReplayAdapter({ ...profile, kind: "replay" }, adapterDeps, {
       stepDelayMs: 0,
       scenarios: COUNCIL_SCENARIOS,
-    }),
-    profile,
-  });
+    });
+    return {
+      ...replay,
+      profile,
+      open(options) {
+        opened.push(options);
+        return replay.open(options);
+      },
+    };
+  };
   const runner = new FakeCommandRunner();
   const consoles = new FakeConsoles();
   const app = createChorusApp({
@@ -238,6 +265,7 @@ async function startRig(options: { backgroundWork?: boolean } = {}): Promise<Rig
     dataDir,
     runner,
     consoles,
+    opened,
     async close() {
       rpc.close();
       await app.close();
@@ -509,8 +537,13 @@ describe("councils and the gateway through createChorusApp", () => {
     expect(decided.answers).toHaveLength(2);
     expect(decided.decision?.block.recommendation).toBe("Persist the cache to disk");
 
-    const listed = await rig.rpc.call("councils.list", {});
-    expect(listed.councils.map((council) => council.id)).toContain(started.id);
+    const { councils } = await rig.rpc.call("councils.list", { limit: 50 });
+    expect(councils).toEqual([summarizeCouncil(decided)]);
+    // A 0.2.11 page asks for no page and refuses an answer in which one council is not whole.
+    const answerFor0211 = z.object({ councils: z.array(CouncilSchema) });
+    expect(answerFor0211.parse(await rig.rpc.call("councils.list", {}))).toEqual({
+      councils: [decided],
+    });
     await expect(rig.rpc.call("councils.get", { councilId: "no-such-council" })).rejects.toThrow(
       "not_found",
     );
@@ -525,6 +558,67 @@ describe("councils and the gateway through createChorusApp", () => {
     } finally {
       db.close();
     }
+  });
+
+  it("opens every council seat lean, but never without the hooks that can stop a tool", async () => {
+    const rig = await startRig();
+    await saveGroup(rig);
+    const ask = async (): Promise<unknown[]> => {
+      rig.opened.length = 0;
+      const { id } = await rig.rpc.call("councils.start", { question: "Q?", format: "quick_poll" });
+      await waitFor(
+        async () => (await rig.rpc.call("councils.get", { councilId: id })).council,
+        (council: Council) => council.status === "decided",
+      );
+      return rig.opened.map((options) => [
+        options.lean === true,
+        options.keepUserSettings === true,
+        options.keepGuardHooks === true,
+        options.disableHooks === true,
+      ]);
+    };
+
+    expect(await ask()).toEqual(Array(3).fill([true, true, true, false]));
+    await rig.rpc.call("preferences.update", { patch: { leanTeamAgents: false } });
+    expect(await ask()).toEqual(Array(3).fill([false, false, false, false]));
+  });
+
+  it("ends a council the last server left unfinished", async () => {
+    const council = aCouncil();
+    const rig = await startRig({
+      backgroundWork: true,
+      seed: (dataDir) => {
+        const store = openSqliteCouncilStore({ path: join(dataDir, "chorus.sqlite") });
+        store.appendEvent(council.id, { type: "council.created", council }, council);
+        store.close();
+      },
+    });
+
+    const { council: after } = await rig.rpc.call("councils.get", { councilId: council.id });
+
+    expect(after).toMatchObject({
+      status: "failed",
+      error: "The server stopped during this council",
+    });
+    expect(after.seats.map((seat) => seat.status)).toEqual(["absent", "absent"]);
+  });
+
+  it("starts even when a stored council cannot be read", async () => {
+    const council = aCouncil();
+    const rig = await startRig({
+      backgroundWork: true,
+      seed: (dataDir) => {
+        const path = join(dataDir, "chorus.sqlite");
+        const store = openSqliteCouncilStore({ path });
+        store.appendEvent(council.id, { type: "council.created", council }, council);
+        store.close();
+        const db = new DatabaseSync(path);
+        db.exec(`UPDATE councils SET state_json = '{}'`);
+        db.close();
+      },
+    });
+
+    expect(await rig.rpc.call("timers.list", {})).toBeDefined();
   });
 
   it("answers the gateway with 401 without a token and runs a council with one", async () => {

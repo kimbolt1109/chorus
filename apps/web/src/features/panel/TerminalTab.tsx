@@ -1,3 +1,4 @@
+import { appendTail } from "@chorus/core";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -236,16 +237,19 @@ export function TerminalTab({
         snapshot: () => undefined,
         event: () => undefined,
         synced: () => undefined,
-        ended: () => {
+        ended: (_reason, message) => {
           endedRef.current = true;
           setEnded(true);
+          if (message !== undefined) setError(message);
         },
         output: (mode, text) => {
           if (adapter) {
             if (mode === "replace") adapter.reset();
             adapter.write(text);
           } else {
-            setFallbackOutput((current) => (mode === "replace" ? text : (current ?? "") + text));
+            setFallbackOutput((current) =>
+              appendTail(mode === "replace" ? "" : (current ?? ""), text),
+            );
           }
         },
       },

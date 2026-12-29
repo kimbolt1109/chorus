@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -92,7 +93,8 @@ export function ThreadUndoProvider({ children }: { children: ReactNode }) {
   useEffect(() => () => forget(false), [forget]);
   useCommandShortcut("thread.undo", undoLast, { enabled: hasPending });
 
-  return createElement(ThreadUndoContext, { value: { record } }, children);
+  const value = useMemo(() => ({ record }), [record]);
+  return createElement(ThreadUndoContext, { value }, children);
 }
 
 export function useThreadUndo(): ThreadUndoValue {

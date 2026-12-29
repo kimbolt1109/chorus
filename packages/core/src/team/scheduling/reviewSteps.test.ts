@@ -100,27 +100,66 @@ describe("startReviewRound", () => {
     expect(budget.routing.activeSessions[AGY]).toBe(1);
   });
 
-  it("returns mark_task passed when no reviewers are wanted", () => {
-    const { input, task, budget } = budgetFor(undefined, { options: { reviewersPerTask: 0 } });
+  function written(branchAuthors: string[], overrides: Parameters<typeof schedulerInput>[1] = {}) {
+    const task = teamTask("a", "awaiting_review", { assignee: OPUS, branchAuthors });
+    return budgetFor([task], overrides);
+  }
+
+  it("leaves out every provider that wrote part of the branch", () => {
+    const { input, task, budget } = written([CODEX, CLAUDE]);
     expect(startReviewRound(task, input.run, budget)).toEqual({
-      type: "mark_task",
+      type: "start_reviews",
       taskId: "a",
-      status: "passed",
+      round: 1,
+      reviewers: [{ ref: GEMINI, independent: true }],
     });
+  });
+
+  it("waits for a busy provider that wrote none of the branch", () => {
+    const { input, task, budget } = written([CODEX, CLAUDE], {
+      active: { reviewers: { [AGY]: 2 } },
+    });
+    expect(startReviewRound(task, input.run, budget)).toBeNull();
+  });
+
+  it("falls back to a writer of the branch, never the current author, when no other is left", () => {
+    const { input, task, budget } = written([CODEX, AGY, CLAUDE]);
+    expect(startReviewRound(task, input.run, budget)).toEqual({
+      type: "start_reviews",
+      taskId: "a",
+      round: 1,
+      reviewers: [
+        { ref: SOL, independent: true },
+        { ref: GEMINI, independent: true },
+      ],
+      sharedAuthorship: true,
+    });
+  });
+
+  it("starts an empty round, and takes no slot, when no reviewers are wanted", () => {
+    const { input, task, budget } = budgetFor(undefined, { options: { reviewersPerTask: 0 } });
+    const free = budget.freeSlots;
+    expect(startReviewRound(task, input.run, budget)).toEqual({
+      type: "start_reviews",
+      taskId: "a",
+      round: 1,
+      reviewers: [],
+    });
+    expect(budget.freeSlots).toBe(free);
   });
 
   it("returns null and reserves nothing when the round has to wait for slots", () => {
     const { input, task, budget } = budgetFor(undefined, {
-      options: { maxParallel: 2 },
+      options: { maxParallel: 1 },
       active: { workers: { [CLAUDE]: 1 } },
     });
     expect(startReviewRound(task, input.run, budget)).toBeNull();
-    expect(budget.freeSlots).toBe(1);
+    expect(budget.freeSlots).toBe(0);
   });
 
   it("marks the budget as holding slots when the round has to wait for them", () => {
     const { input, task, budget } = budgetFor(undefined, {
-      options: { maxParallel: 2 },
+      options: { maxParallel: 1 },
       active: { workers: { [CLAUDE]: 1 } },
     });
     startReviewRound(task, input.run, budget);

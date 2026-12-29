@@ -3,7 +3,6 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { navigate, parseRoute } from "@/features/routing/routes";
 import { useRpc } from "@/features/sync/useRpc";
-import { useShell } from "@/features/sync/useShell";
 import { isOwnKeyEvent } from "@/lib/keyboard";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Icon } from "@/ui/icons/Icon";
@@ -32,7 +31,6 @@ export function ThreadActionsMenu({
   triggerClassName?: string;
 }) {
   const { client } = useRpc();
-  const { data: shell } = useShell();
   const toast = useToast();
   const undo = useThreadUndo();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -391,13 +389,7 @@ export function ThreadActionsMenu({
       {modal === "rename" && <ThreadRenameDialog thread={thread} close={() => setModal(null)} />}
       {modal === "snooze" && <ThreadSnoozeDialog thread={thread} close={() => setModal(null)} />}
       {modal === "promote" && <PromoteScratchDialog thread={thread} close={() => setModal(null)} />}
-      {modal === "move" && (
-        <MoveThreadDialog
-          thread={thread}
-          projects={shell?.projects ?? []}
-          close={() => setModal(null)}
-        />
-      )}
+      {modal === "move" && <MoveThreadDialog thread={thread} close={() => setModal(null)} />}
       {modal === "delete" && <ThreadDeleteDialog thread={thread} close={() => setModal(null)} />}
     </div>
   );

@@ -17,7 +17,11 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { MemoryProbe } from "@/domain/teams/memoryCap.js";
 import { TeamBridge } from "@/domain/teams/teamBridge.js";
-import type { CheckCommandRunner, HandoffRecorderPort } from "@/domain/teams/teamPorts.js";
+import type {
+  CheckCommandRunner,
+  HandoffRecorderPort,
+  LessonGuidePort,
+} from "@/domain/teams/teamPorts.js";
 import { TeamService } from "@/domain/teams/teamService.js";
 import type {
   CreateTeamThreadOptions,
@@ -25,6 +29,7 @@ import type {
   TeamTurnOutcome,
   ThreadServicePort,
 } from "@/domain/threads/threadPorts.js";
+import { FolderRestores } from "@/domain/threads/folderRestores.js";
 import { aProject, aThread } from "@tests/support/entities.js";
 import {
   createRepo,
@@ -35,10 +40,10 @@ import {
 import { createStreamRig, type StreamRig } from "@tests/support/streams.js";
 
 /**
- * Real git worktree, commit and merge calls dominate a run, so a full solo DAG measured 5 s on an
- * idle machine and 22 s with the machine saturated; this leaves ~2x headroom over the worst case.
+ * Real git worktree, commit and merge calls dominate a run. A full solo DAG takes 5 s on an idle
+ * machine, 22 s on a saturated one, and passed 45 s with several test suites beside it.
  */
-const WAIT_TIMEOUT_MS = 45_000;
+export const WAIT_TIMEOUT_MS = 150_000;
 
 export interface RecordedTurn {
   thread: Thread;
@@ -46,6 +51,8 @@ export interface RecordedTurn {
   turnIndex: number;
   mcpServers: McpServerSpec[] | undefined;
   mcpToken: string | null;
+  /** Whether the turn asked for a session that runs no hooks. */
+  disableHooks: boolean;
 }
 
 export type TurnScript = (
@@ -133,6 +140,11 @@ export interface TeamTestHarness {
   createdThreads: Thread[];
   closedThreads: string[];
   restedThreads: string[];
+  /** Titles of the threads that hold a session although no turn of theirs is running. */
+  idleSessions(): string[];
+  /** Threads whose running turn takes a message; what each was sent is in `steered`. */
+  steerable: Set<string>;
+  steered: Array<{ threadId: string; text: string }>;
   waitForRun(
     runId: string,
     predicate: (run: TeamRun) => boolean,
@@ -159,6 +171,14 @@ export interface CreateHarnessOptions {
   projectDefaultMode?: Project["defaultMode"];
   handoffs?: HandoffRecorderPort;
   memory?: MemoryProbe;
+  /** What resting quiet sessions does; omitted, there are none. */
+  restQuietSessions?: ThreadServicePort["restQuietSessions"];
+  /** The wait before a failed turn is tried again; omitted, the test does not wait. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** What the team takes the time for; omitted, it is the real one. */
+  clock?: () => string;
+  /** Builds the playbook on the harness's own store and providers. */
+  lessons?: (rig: StreamRig, providers: ProviderRegistryPort) => LessonGuidePort;
 }
 
 const activeServices = new Set<TeamService>();
@@ -172,7 +192,8 @@ export async function cleanupTeamHarnesses(): Promise<void> {
 export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarness {
   const repo = createRepo();
   const worktreesDir = createTempDir("chorus team wt ");
-  const git = createWorkspaceForTests();
+  const git = createWorkspaceForTests({ worktreesDir });
+  const restores = new FolderRestores(git);
   const entries = options.entries ?? [
     makeProviderEntry("claude-main", "claude", { maxConcurrentSessions: 2 }),
     makeProviderEntry("codex-main", "codex", { maxConcurrentSessions: 2 }),
@@ -210,6 +231,10 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
   const createdThreads: Thread[] = [];
   const closedThreads: string[] = [];
   const restedThreads: string[] = [];
+  const liveSessions = new Set<string>();
+  const turnsRunning = new Set<string>();
+  const steerable = new Set<string>();
+  const steered: Array<{ threadId: string; text: string }> = [];
   const turnCounts = new Map<string, number>();
 
   const buildThreads = (script: TurnScript): ThreadServicePort =>
@@ -238,6 +263,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       ): Promise<TeamTurnOutcome> {
         const thread = rig.store.getThread(threadId);
         if (thread === null) throw new Error(`Unknown thread ${threadId}`);
+        if (thread.worktree !== null) await restores.untilDone(thread.worktree.path);
         const turnIndex = (turnCounts.get(threadId) ?? 0) + 1;
         turnCounts.set(threadId, turnIndex);
         const recorded: RecordedTurn = {
@@ -246,9 +272,14 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
           turnIndex,
           mcpServers: turnOpts?.mcpServers,
           mcpToken: extractMcpToken(turnOpts?.mcpServers),
+          disableHooks: turnOpts?.disableHooks === true,
         };
         turns.push(recorded);
-        const reply = await script(recorded);
+        liveSessions.add(threadId);
+        turnsRunning.add(threadId);
+        const reply = await Promise.resolve(script(recorded)).finally(() =>
+          turnsRunning.delete(threadId),
+        );
         if (typeof reply === "string") {
           return {
             runId: `tr-${turns.length}`,
@@ -263,13 +294,22 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       async interrupt(): Promise<{ ok: true }> {
         return { ok: true };
       },
+      async steerTeamTurn(threadId: string, input: TurnInput): Promise<boolean> {
+        if (!steerable.has(threadId)) return false;
+        steered.push({ threadId, text: input.text });
+        return true;
+      },
       async closeThreadSession(threadId: string): Promise<void> {
         closedThreads.push(threadId);
+        liveSessions.delete(threadId);
       },
       async restThreadSession(threadId: string): Promise<boolean> {
         restedThreads.push(threadId);
-        return true;
+        return liveSessions.delete(threadId);
       },
+      restQuietSessions: options.restQuietSessions ?? (() => Promise.resolve([])),
+      listActiveSessions: () =>
+        [...liveSessions].map((id) => ({ id, label: id, profileId: "claude-main" })),
     }) as unknown as ThreadServicePort;
 
   const defaultCheckRunner: CheckCommandRunner = options.checkRunner ?? {
@@ -281,6 +321,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
   const bridgeUrl =
     options.bridgeBaseUrl === undefined ? "http://127.0.0.1:4317" : options.bridgeBaseUrl;
 
+  const lessons = options.lessons?.(rig, providers);
   const makeService = (svcThreads: ThreadServicePort, checkRunner: CheckCommandRunner) => {
     const svc = new TeamService({
       store: rig.store,
@@ -291,9 +332,13 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       checkRunner,
       bridge,
       worktreesDir,
+      restores,
       bridgeBaseUrl: () => bridgeUrl,
       handoffs: options.handoffs,
       memory: options.memory,
+      sleep: options.sleep ?? (async () => undefined),
+      clock: options.clock,
+      lessons,
     });
     activeServices.add(svc);
     return svc;
@@ -386,6 +431,12 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
     createdThreads,
     closedThreads,
     restedThreads,
+    idleSessions: () =>
+      createdThreads
+        .filter(({ id }) => liveSessions.has(id) && !turnsRunning.has(id))
+        .map(({ title }) => title),
+    steerable,
+    steered,
     waitForRun,
     waitForTask,
     rebuildService: (nextScript, opts) =>

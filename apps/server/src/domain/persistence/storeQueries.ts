@@ -1,4 +1,7 @@
-import type { RequestState } from "@chorus/core";
+import type { RequestState, RunStatus } from "@chorus/core";
+
+/** A run in one of these has not ended: it waits its turn, works, or waits for an answer. */
+export const UNFINISHED_RUN_STATUSES: readonly RunStatus[] = ["queued", "running", "waiting"];
 
 export interface ThreadFilter {
   projectId?: string;

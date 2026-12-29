@@ -169,6 +169,33 @@ describe("BackendsPanel", () => {
     await waitFor(() => expect(reload).toHaveBeenCalled());
   });
 
+  it("says when going back kept another provider, and offers it again", async () => {
+    const { user } = renderPanel([CODEX], {
+      "backends.useEverywhere": () => ({
+        ...CODEX,
+        everywhere: { mode: "official", backendId: null },
+        previousSetupSaved: true,
+      }),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Restore previous setup" }));
+
+    expect(await screen.findByText("Codex keeps the provider in its settings file")).toBeTruthy();
+    expect(screen.queryByText("Codex is back on its previous setup")).toBeNull();
+  });
+
+  it("offers Restore previous setup while one is saved, and not otherwise", () => {
+    renderPanel([CLAUDE, { ...CODEX, everywhere: CLAUDE.everywhere, previousSetupSaved: true }]);
+    const button = { name: "Restore previous setup" };
+
+    expect(
+      within(screen.getByRole("region", { name: "Codex" })).getByRole("button", button),
+    ).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "Claude Code" })).queryByRole("button", button),
+    ).toBeNull();
+  });
+
   it("sends Use everywhere with the chosen backend", async () => {
     const { user, calls } = renderPanel([CODEX], {
       "backends.useEverywhere": () => CODEX,

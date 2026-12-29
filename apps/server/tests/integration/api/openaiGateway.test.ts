@@ -30,10 +30,11 @@ function aCouncilService(): CouncilServicePort {
       council: aCouncil(),
       usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
     })),
+    startFollowUp: vi.fn(() => aCouncil()),
     followUp: vi.fn(async () => aCouncil()),
     cancel: vi.fn(async () => aCouncil()),
     get: vi.fn(() => null),
-    list: vi.fn(() => []),
+    list: vi.fn(() => ({ councils: [], nextCursor: null })),
     listEvents: vi.fn(() => []),
     listGroups: vi.fn(() => [aGroup()]),
     subscribe: vi.fn(() => () => undefined),
@@ -139,6 +140,38 @@ describe("OpenAI-compatible gateway over the HTTP server", () => {
       expect.objectContaining({ question: "Should we ship?", format: "quick_poll" }),
       expect.anything(),
     );
+  });
+
+  // Its agents read the project, so all of the owner's hooks have to run, as over councils.start.
+  it.each([
+    ["whole", false],
+    ["streamed", true],
+  ])("tells the council that a device may not write, for a %s answer", async (_how, stream) => {
+    const council = aCouncilService();
+    harness = await startApiTestHarness({ council });
+    const { auth, baseUrl, sessionToken } = harness;
+    const { code } = auth.createPairingCode({ filesystemWrite: false });
+    const { device, token } = auth.redeemPairingCode(code, "Phone");
+    const optionsFor = async (bearer: string) => {
+      const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "uriel/council",
+          messages: [{ role: "user", content: "Which?" }],
+          stream,
+        }),
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+      return vi.mocked(council.run).mock.lastCall?.[1];
+    };
+
+    expect(await optionsFor(token)).toMatchObject({ withoutWriteAccess: true });
+    expect(await optionsFor(sessionToken)).not.toHaveProperty("withoutWriteAccess");
+
+    auth.updateDevicePermissions(device.id, { filesystemWrite: true });
+    expect(await optionsFor(token)).not.toHaveProperty("withoutWriteAccess");
   });
 
   it("answers 404 for the gateway paths when no council service is mounted", async () => {

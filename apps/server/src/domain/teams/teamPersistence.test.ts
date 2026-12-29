@@ -1,72 +1,16 @@
+import { DEFAULT_PREFERENCES, type TeamOptions } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
+import { readSnapshot } from "@/domain/streams/snapshots.js";
 import { aProject, aProviderEntry, aTeamRun, aTeamTask } from "@tests/support/entities.js";
 import { createStreamRig } from "@tests/support/streams.js";
 
 import {
   authoredBrief,
-  buildRoutingContext,
   deriveDefaultOptions,
   TeamPersistence,
   withRetryNote,
 } from "./teamPersistence.js";
-
-describe("TeamPersistence.resetInterruptedTasks", () => {
-  it("requests a fresh review for an unmerged task that used the worker's provider", () => {
-    const rig = createStreamRig();
-    try {
-      const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
-      const run = aTeamRun();
-      const worker = { profileId: "worker", model: "model-a" };
-      const reviewer = { profileId: "other-account", model: "model-b" };
-      const secondAccount = aProviderEntry(reviewer.profileId);
-      const routing = buildRoutingContext(
-        [
-          aProviderEntry(worker.profileId),
-          {
-            ...secondAccount,
-            capabilities: { ...secondAccount.capabilities, permissionModes: ["plan"] },
-          },
-        ],
-        {},
-        run.options.usageCutoffPercent,
-      );
-      const task = aTeamTask({
-        runId: run.id,
-        status: "merging",
-        assignee: worker,
-        reviewRound: 1,
-        verdicts: [
-          {
-            id: "old-review",
-            taskId: "task-1",
-            round: 1,
-            reviewer,
-            threadId: "review-thread",
-            independent: true,
-            at: run.updatedAt,
-            decision: "pass",
-            score: 100,
-            summary: "Looks right",
-            issues: [],
-          },
-        ],
-      });
-      rig.unitOfWork.run((tx) => {
-        tx.putProject(aProject());
-        tx.putTeamRun(run);
-        tx.putTeamTask(task);
-      });
-
-      expect(persistence.resetInterruptedTasks(run, routing)).toBe(true);
-      expect(persistence.listTasks(run.id)).toEqual([
-        expect.objectContaining({ status: "awaiting_review", verdicts: task.verdicts }),
-      ]);
-    } finally {
-      rig.store.close();
-    }
-  });
-});
 
 describe("team brief sections", () => {
   it("returns the authored brief unchanged when Chorus appended nothing", () => {
@@ -165,6 +109,67 @@ describe("deriveDefaultOptions", () => {
     expect(options).not.toBeNull();
     expect(options!.conductor).toEqual({ profileId: "replay", model: "replay-fast" });
     expect(options!.routing.easy).toEqual([{ profileId: "replay", model: "replay-fast" }]);
+  });
+});
+
+describe("the usage limit of a new run", () => {
+  const entries = [aProviderEntry("claude"), aProviderEntry("codex")];
+  function withDefaults(teamDefaults?: TeamOptions) {
+    const rig = createStreamRig();
+    if (teamDefaults !== undefined) {
+      rig.unitOfWork.run((tx) => {
+        tx.setValue("preferences", { ...DEFAULT_PREFERENCES, teamDefaults });
+      });
+    }
+    return new TeamPersistence(rig.store, rig.unitOfWork);
+  }
+
+  it("leaves a reserve when nobody has set anything", () => {
+    expect(withDefaults().resolveTeamOptions(undefined, entries)).toMatchObject({
+      usageCutoffPercent: 90,
+      usageReserve: "auto",
+    });
+  });
+
+  it("is exactly the number that the owner has saved or that the request names", () => {
+    const { usageReserve, ...own } = withDefaults().resolveTeamOptions(undefined, entries);
+    expect(usageReserve).toBe("auto");
+    const saved = withDefaults({ ...own, usageCutoffPercent: 85 });
+    const ofSaved = saved.resolveTeamOptions({ maxParallel: 2 }, entries);
+    expect(ofSaved).toMatchObject({ usageCutoffPercent: 85, maxParallel: 2 });
+    expect(ofSaved.usageReserve).toBeUndefined();
+
+    const named = withDefaults().resolveTeamOptions({ usageCutoffPercent: 90 }, entries);
+    expect(named.usageReserve).toBeUndefined();
+    const both = { usageCutoffPercent: 90, usageReserve: "auto" as const };
+    expect(withDefaults().resolveTeamOptions(both, entries)).toMatchObject(both);
+  });
+});
+
+describe("the settings that the folders of a run were given", () => {
+  it("are kept with the run, and in nothing that clients are sent", () => {
+    const { store, unitOfWork } = createStreamRig();
+    const persistence = new TeamPersistence(store, unitOfWork);
+    const files = { ".claude/skills/one/SKILL.md": "0123abcd" };
+    persistence.saveRun(aTeamRun({ id: "run-1" }));
+    persistence.updateRun("run-1", (run) => ({
+      ...run,
+      givenSettings: [{ folders: ["integration"], files }],
+    }));
+    persistence.cancelRunAndTasks("run-1");
+
+    expect(store.getTeamRun("run-1")?.givenSettings).toEqual([{ folders: ["integration"], files }]);
+    for (const stream of ["shell", "team:run-1"] as const) {
+      const limits = { maxEvents: 100, maxBytes: 1_000_000 };
+      const sent = [
+        store.readEvents(stream, 0, limits),
+        readSnapshot(store, stream, { threadRuns: 5, teamMessages: 5, providers: () => [] }),
+      ].map((one) => JSON.stringify(one));
+      for (const text of sent) {
+        expect(text).toContain('"status":"cancelled"');
+        expect(text).not.toContain("SKILL.md");
+      }
+    }
   });
 });
 
@@ -335,6 +340,38 @@ describe("TeamPersistence.applyPlan", () => {
   });
 });
 
+describe("a task that is cancelled while it waits", () => {
+  const until = "2026-07-15T00:00:00.000Z";
+  const waiting = {
+    parked: { until, opensAt: until, profileId: "claude-main", canStartAnyway: false },
+    parkCount: 2,
+    outage: { profileId: "claude-main", nextTryAt: until },
+  };
+
+  function withWaitingTask() {
+    const rig = createStreamRig();
+    const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
+    rig.store.transaction((tx) => {
+      tx.putProject(aProject());
+      tx.putTeamRun(aTeamRun());
+      tx.putTeamTask(aTeamTask({ status: "ready", ...waiting }));
+    });
+    return { persistence, task: () => rig.store.listTeamTasks("team-1")[0]! };
+  }
+
+  it("waits for nothing any more, whether its run ends or a new plan has no use for it", () => {
+    const ended = withWaitingTask();
+    ended.persistence.cancelRunAndTasks("team-1");
+    const replaced = withWaitingTask();
+    const plan = { summary: "", risks: [], tasks: [] };
+    replaced.persistence.applyPlan("team-1", plan, (run) => run);
+    for (const { task } of [ended, replaced]) {
+      const { status, parked, parkCount, outage } = task();
+      expect({ status, parked, parkCount, outage }).toEqual({ status: "cancelled" });
+    }
+  });
+});
+
 describe("TeamPersistence pipeline recovery and retry", () => {
   const pipelinePlanned = {
     id: "p-1",
@@ -366,86 +403,6 @@ describe("TeamPersistence pipeline recovery and retry", () => {
     acceptance: ["done"],
   };
 
-  it("resumes a pipeline interrupted during review send-back at reviewed while preserving the worker thread", () => {
-    const rig = createStreamRig();
-    try {
-      const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
-      const run = aTeamRun({ id: "run-1" });
-      const routing = buildRoutingContext(
-        [aProviderEntry("claude"), aProviderEntry("codex")],
-        {},
-        90,
-      );
-      const task = aTeamTask({
-        runId: run.id,
-        id: "p-1",
-        planned: pipelinePlanned,
-        status: "running",
-        assignee: { profileId: "claude", model: "m1" },
-        activeThreadId: null,
-        branch: "chorus/p-1",
-        attempts: 1,
-        reviewRound: 1,
-        pipeline: {
-          worktreePath: "/tmp/wt-p1",
-          baseRef: "abc123",
-          currentStageIndex: 2,
-          completedStages: [
-            {
-              stageId: "draft",
-              title: "Draft",
-              threadId: "th-s1",
-              assignee: { profileId: "claude", model: "m1" },
-              result: {
-                summary: "Draft done",
-                filesChanged: ["draft.txt"],
-                checks: [],
-                openQuestions: [],
-              },
-              completedAt: run.updatedAt,
-            },
-            {
-              stageId: "polish",
-              title: "Polish",
-              threadId: "th-s2",
-              assignee: { profileId: "codex", model: "m2" },
-              result: {
-                summary: "Polish done",
-                filesChanged: ["polish.txt"],
-                checks: [],
-                openQuestions: [],
-              },
-              completedAt: run.updatedAt,
-            },
-          ],
-        },
-      });
-      rig.unitOfWork.run((tx) => {
-        tx.putProject(aProject());
-        tx.putTeamRun(run);
-        tx.putTeamTask(task);
-      });
-
-      persistence.resetInterruptedTasks(run, routing, 2);
-      const recovered = persistence.listTasks(run.id)[0]!;
-      expect(recovered.status).toBe("reviewed");
-      expect(recovered.activeThreadId).toBe("th-s2");
-
-      // Once attempts reach maxRecoveryAttempts, escalate instead of looping forever.
-      persistence.updateTask(run.id, task.id, (current) => ({
-        ...current,
-        status: "running",
-        attempts: 2,
-      }));
-      persistence.resetInterruptedTasks(run, routing, 2);
-      const escalated = persistence.listTasks(run.id)[0]!;
-      expect(escalated.status).toBe("escalated");
-      expect(escalated.escalation).toContain("review fixes");
-    } finally {
-      rig.store.close();
-    }
-  });
-
   it("resets attempts and re-runs the final stage when retrying a post-review escalated pipeline", () => {
     const rig = createStreamRig();
     try {
@@ -461,6 +418,7 @@ describe("TeamPersistence pipeline recovery and retry", () => {
         branch: "chorus/p-1",
         attempts: 2,
         reviewRound: 2,
+        reviewedCommit: "def456",
         result: { summary: "old", filesChanged: ["polish.txt"], checks: [], openQuestions: [] },
         escalation: "Review failed after max rounds",
         pipeline: {
@@ -511,6 +469,7 @@ describe("TeamPersistence pipeline recovery and retry", () => {
       expect(retried.activeThreadId).toBeNull();
       expect(retried.result).toBeNull();
       expect(retried.verdicts).toEqual([]);
+      expect(retried.reviewedCommit).toBeUndefined();
       expect(retried.pipeline?.completedStages.map((s) => s.stageId)).toEqual(["draft"]);
       expect(retried.pipeline?.currentStageIndex).toBe(1);
     } finally {

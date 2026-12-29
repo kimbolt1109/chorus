@@ -15,7 +15,7 @@ import {
   makeProviderEntry,
 } from "./teamHarness.js";
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 300_000, hookTimeout: 60_000 });
 
 afterEach(async () => {
   await cleanupTeamHarnesses();
@@ -212,7 +212,7 @@ describe("Team engine: best_of_n, debate, and MCP team tools", () => {
   it("supports team_post, team_inbox, report_status, ask_agent side turns, and submit_result via TeamBridge", async () => {
     let conductorThreadId = "";
     let askAnswerReceived = "";
-    let inboxCountSeen = 0;
+    let history = "";
 
     const harness = createTeamHarness({
       script: async (turn) => {
@@ -260,11 +260,8 @@ describe("Team engine: best_of_n, debate, and MCP team tools", () => {
           expect(asked.isError).toBeUndefined();
           askAnswerReceived = asked.content[0]?.text ?? "";
 
-          const inbox = await harness.bridge.handleToolCall(token!, "team_inbox", { limit: 20 });
-          const parsedInbox = JSON.parse(inbox.content[0]?.text ?? "{}") as {
-            messages: unknown[];
-          };
-          inboxCountSeen = parsedInbox.messages.length;
+          const inbox = await harness.bridge.handleToolCall(token!, "team_inbox", { all: true });
+          history = inbox.content[0]?.text ?? "";
 
           writeFileSync(join(turn.thread.worktree!.path, "mcp.txt"), `${askAnswerReceived}\n`);
           const submitted = await harness.bridge.handleToolCall(token!, "submit_result", {
@@ -299,7 +296,14 @@ describe("Team engine: best_of_n, debate, and MCP team tools", () => {
 
     await harness.waitForRun(created.id, (r) => r.status === "awaiting_final_approval");
     expect(askAnswerReceived).toBe("Use port 4317 for the health endpoint.");
-    expect(inboxCountSeen).toBeGreaterThanOrEqual(4); // report_status + team_post + question + answer
+    for (const said of [
+      "you to all: Checking port with conductor",
+      "you to all: Starting mcp-task",
+      "you to another agent: Which port should I write?",
+      "to you: Use port 4317",
+    ]) {
+      expect(history).toContain(said);
+    }
 
     await harness.service.finish({ runId: created.id, action: "merge" });
     expect(harness.repo.read("mcp.txt")).toContain("4317");

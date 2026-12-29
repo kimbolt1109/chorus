@@ -49,6 +49,10 @@ describe("SendLaterButton", () => {
 
   it("schedules the composer's text to this thread after a delay", async () => {
     const { user, create, socket, onScheduled } = await mount({ text: "keep going" });
+    let focusedWhenTold: Element | null = null;
+    onScheduled.mockImplementation(() => {
+      focusedWhenTold = document.activeElement;
+    });
     await user.click(screen.getByRole("button", { name: "Send later" }));
     const delay = screen.getByLabelText("Delay");
     await user.clear(delay);
@@ -66,6 +70,7 @@ describe("SendLaterButton", () => {
       socket().receive({ t: "res", id: request?.id ?? 0, ok: true, result: created });
     });
     expect(onScheduled).toHaveBeenCalledWith(created);
+    expect(focusedWhenTold).toBe(screen.getByRole("button", { name: "Send later" }));
     expect(screen.queryByRole("dialog", { name: "Send later" })).toBeNull();
   });
 
@@ -94,6 +99,19 @@ describe("SendLaterButton", () => {
     expect(create()).toBeUndefined();
   });
 
+  it("says why a message cannot be scheduled, and shows the owner's own part of it", async () => {
+    const { user } = await mount({
+      text: "x".repeat(20_001),
+      preview: "Fix the comments",
+      remarks: ["Goes with 9 review comments."],
+    });
+    await user.click(screen.getByRole("button", { name: "Send later" }));
+    expect(screen.getByText('"Fix the comments"')).toBeTruthy();
+    expect(screen.getByText("Goes with 9 review comments.")).toBeTruthy();
+    expect(screen.getByText("The message is too long.")).toBeTruthy();
+    expect(screen.queryByText(/^Sends/)).toBeNull();
+  });
+
   it("shows the server's reason and stays open when scheduling fails", async () => {
     const { user, create, socket, onScheduled } = await mount();
     await user.click(screen.getByRole("button", { name: "Send later" }));
@@ -109,6 +127,35 @@ describe("SendLaterButton", () => {
     expect(screen.getByRole("alert").textContent).toContain("That target is gone");
     expect(screen.getByRole("dialog", { name: "Send later" })).toBeTruthy();
     expect(onScheduled).not.toHaveBeenCalled();
+  });
+
+  // A browser takes the focus off a button that gets disabled, and a bare Y on the page answers an
+  // open approval. jsdom leaves the focus there, so this looks for the text field that must have it.
+  it.each([
+    ["After a delay", "Delay"],
+    ["At a time", "Time, 24-hour"],
+  ])("keeps the focus in a text field until it is scheduled: %s", async (when, label) => {
+    const { user, create, socket } = await mount();
+    await user.click(screen.getByRole("button", { name: "Send later" }));
+    await user.click(screen.getByRole("button", { name: when }));
+    const field = screen.getByLabelText<HTMLInputElement>(label);
+    const before = field.value;
+    await user.click(screen.getByRole("button", { name: "Schedule" }));
+    expect(document.activeElement).toBe(field);
+    await user.keyboard("yes");
+    expect(field.value).toBe(before);
+
+    await act(async () => {
+      socket().receive({
+        t: "err",
+        id: create()?.id ?? 0,
+        error: { code: "internal", message: "The database is locked" },
+      });
+    });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(document.activeElement).toBe(field);
+    await user.keyboard("{Backspace}");
+    expect(field.value).not.toBe(before);
   });
 
   it("closes when the owner clicks outside it", async () => {

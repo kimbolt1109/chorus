@@ -25,10 +25,13 @@ import { encodePayload } from "./rowCodec.js";
 import type { SqliteEventFeed } from "./sqliteEventFeed.js";
 import { SqliteUsageReader } from "./sqliteUsageReader.js";
 import type { StatementCache } from "./statementCache.js";
+import { rejectUnreadableRow } from "./unreadableRows.js";
 
 /**
  * Every put is an upsert that updates in place. Do not use INSERT OR REPLACE here: replacing a
  * parent row fires its ON DELETE CASCADE and would wipe the children.
+ *
+ * Its lists throw on an unreadable row: what a transaction writes must not rest on a partial list.
  */
 export class SqliteWriter extends SqliteUsageReader implements StoreWriter {
   constructor(
@@ -36,7 +39,7 @@ export class SqliteWriter extends SqliteUsageReader implements StoreWriter {
     feed: SqliteEventFeed,
     private readonly noteUsageDataWritten: () => void = () => undefined,
   ) {
-    super(statements, feed);
+    super(statements, feed, rejectUnreadableRow);
   }
 
   putProject(project: Project): void {

@@ -93,6 +93,21 @@ describe("visibleAgentItems in zen", () => {
   });
 });
 
+describe("a message the person sent during the turn", () => {
+  it("is shown in every mode", () => {
+    const steer: TurnItem = {
+      id: "u2",
+      type: "user_message",
+      status: "completed",
+      text: "use src/new",
+      attachments: [],
+    };
+    for (const mode of ["all", "hide_successful", "hide_all", "zen"] as const) {
+      expect(ids(visibleAgentItems([entry(TOOL), entry(steer)], mode))).toContain("u2");
+    }
+  });
+});
+
 describe("visibleAgentItems in the other modes", () => {
   const items = [
     entry(assistant("a1", "Hello")),

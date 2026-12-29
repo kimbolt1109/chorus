@@ -1,7 +1,9 @@
 # ADR 032: Memory, the usage summary, per-version prices, and what was left as it is
 
 Date: 2026-12-11
-Status: accepted.
+Status: accepted. Amended 2026-12-26 (one-hour cache writes; see the price rule below) and
+2026-12-27 (lean team agents follow the owner's settings; quiet threads rest early while memory is
+short).
 
 ## Context
 
@@ -20,6 +22,13 @@ source is named each time.
   1,033 MB in 19 processes to 159 MB in 3, and the next turn's cache read was identical rested
   and not rested (40,826 tokens), so resting costs no cache reads
   (`docs/research/agent-memory-2026-12-11.md`, "Resting a thread").
+- **While memory is short, quiet threads rest early (2026-12-27).** The longest quiet goes first,
+  and free memory is read again after each. A team run asks for this when work waits and memory is
+  why; the 60-second sweep does it while less than the 1,500 MB reserve is free. A thread has to
+  be quiet for two minutes and rests early at most once in ten. One with an open question, work in
+  the background, or an approval given for the rest of its session is left alone, because a
+  resumed session would ask for that approval again. The server does not know about an unsent
+  draft; the draft stays in the composer, and sending it reopens the session (`earlyRest.ts`).
 - **A team worker rests while its work is reviewed.** The worker's thread and bridge token stay,
   so a send-back reopens the same thread with resume; only the process goes away.
 - **Quota is read when it can have changed.** A read starts a CLI process, so the poll reads a
@@ -43,7 +52,7 @@ source is named each time.
 - **Team agents other than the Conductor start lean behind one switch.** With `Lean team agents`
   on (the default), worker, reviewer, judge, resolver and fixer sessions on Claude Code start
   with only project and local settings and an explicit MCP config, so the team bridge still
-  works. At rest a full Claude Code session measured 691 MB in 17 processes and a lean one
+  works (since 2026-12-27 with the owner's settings too, see the next rule). At rest a full Claude Code session measured 691 MB in 17 processes and a lean one
   178 MB in 1, a saving of 513 MB and 16 processes per agent, and a cold first turn saved 32,191
   cache-write tokens lean
   (`docs/research/agent-memory-2026-12-11.md`, opening table and "Lean first turns"). The per-role
@@ -53,6 +62,67 @@ source is named each time.
   prompt): two team runs on Claude Code's `haiku`, both completed. With the switch on, the run
   used 1 lean process (the worker) and 1 full process (the Conductor) and peaked at 1,135 MB
   private; with it off, it used 2 full processes and peaked at 1,843 MB.
+- **Lean team agents follow the owner's settings (2026-12-27).** Lean first meant that Claude Code
+  did not read the owner's settings at all, so their deny and ask rules and the backend of "Use
+  everywhere" did not count for a team's workers. Lean team agents now read those settings, as
+  council seats do, and what makes a session heavy is turned off by name through `--settings`: the
+  owner's plugins (`enabledPlugins`), their own skills and commands (`skillOverrides`, except names
+  the project uses too) and, with `--strict-mcp-config`, every MCP server but Uriel's. Claude Code
+  has no setting for only the owner's hooks, so `disableAllHooks` is set when their settings name
+  any, or cannot be read; the project's hooks then do not run either. An ask rule can stop a worker
+  until the owner answers, as it did before this ADR.
+
+  **Allow rules do not count without the hooks that limit them (2026-12-29).** What an allow rule
+  lets through may be just what a `PreToolUse` hook stops, whichever file the two are in. So where
+  such a hook of the owner, of one of their plugins or of the project is left out, no allow rule
+  counts. This holds for workers, reviewers and judges, also with the switch off, and for a lean
+  profile. Uriel starts Claude Code with `--managed-settings`, a policy with
+  `allowManagedPermissionRulesOnly`. Claude Code then obeys no rule of any settings file, so the
+  policy repeats the ask and deny rules of the owner and the project; a rule for a file below a
+  settings folder gets its full path. An "always" given in the session still counts, for that session
+  only: a rule saved for the project would not count in the next one, so Uriel offers none.
+
+  A lean team agent does not read the owner's file then. Uriel hands it a copy without allow rules,
+  hooks and plugins in a file of the session's own, and the variables in the environment of the
+  process, so that no token is written down. The backend counts as before, and the project's hooks
+  run again (not for a reviewer or a judge, whose folder another agent wrote to). If only the project
+  has such a hook, a worker runs it and the allow rules stay. Council seats and light threads keep
+  all hooks instead, and the plugin that brings one. Without such a hook nothing changes.
+
+  Tried with Claude Code 2.1.358 and a rule in each settings file: an allowed `git tag` asks in a
+  worker and is refused in a reviewer, and deny rules hold. A `PermissionRequest` hook is never asked
+  about an allowed tool, so it does not count here. Two gaps are left. Claude Code passes over the
+  policy where an organisation manages it, and then the project's allow rules count. A hook that is
+  written only into the list of a marketplace is not seen.
+
+  Codex cannot leave the owner's rules (`~/.codex/rules`) out, and one that allows a command runs it
+  outside the sandbox, also in Plan mode. So every lean or light Codex session keeps the hooks when
+  the owner's or the project's `hooks.json` or `config.toml` names a `PreToolUse` hook, and the
+  plugins too when one of them brings it. For a worktree Codex takes the project's hooks from the
+  main repository, and Uriel looks there as well. In a reviewer or a judge only the owner's own
+  hooks of that kind run: Uriel asks Codex for the list (`hooks/list`) and turns the others off by
+  name for the thread. Tried with Codex 0.180.0. Open: rules that only a hook of the project limits
+  still count for a reviewer, because that hook may run a script the worker changed.
+
+  Measured with Claude Code 2.1.358 in an empty home against two loopback stand-ins for the API,
+  with a denied file, a file to ask for, one plugin, two MCP servers and a hook in each settings
+  file. "First request" is its size in characters:
+
+  | Session     | Denied file | Requests to the owner's backend | Started besides the CLI | Memory | First request | With 150 own skills |
+  | ----------- | ----------- | ------------------------------- | ----------------------- | ------ | ------------- | ------------------- |
+  | Full        | refused     | 4 of 4                          | 3 MCP servers, 3 hooks  | 212 MB | 61,367        | 85,111              |
+  | Lean before | read        | 0 of 4                          | the project's hook      | 143 MB | 61,255        | 61,255              |
+  | Lean now    | refused     | 4 of 4                          | nothing                 | 140 MB | 61,255        | 61,255              |
+
+  Without `skillOverrides` the 150 skills added 23,817 characters to a lean session. The owner's own
+  agents (`~/.claude/agents`) are still listed, about 270 characters each.
+
+  The owner's own `~/.claude/CLAUDE.md` is part of the first request too. How much it adds was not
+  measured, and the table does not contain it: the home was empty, and Claude Code loads no
+  `CLAUDE.md` from the folder the probes had to run in. By its debug log a worker looked for that
+  file before this change as well: worktrees lie below the owner's home, and Claude Code reads
+  `.claude/CLAUDE.md` in every folder above the one it works in.
+
 - **The usage summary is reused until an input changes or 10 minutes pass.** `usage.summary`
   reloads every stored row (110,995 rows in the before measurement) when its inputs change: the
   local day, a store version raised by the writers of `external_usage`, `usage_records` and
@@ -71,6 +141,17 @@ source is named each time.
   vendors' own pages (OpenAI's Standard short-context rates and Google's Paid Standard rates,
   fetched 2026-12-11; see `modelPricing.ts`). A version no entry matches is unpriced, never
   priced as a neighbour.
+- **One-hour cache writes cost twice the input price (2026-12-26).** Anthropic keeps a cache write
+  for five minutes or for one hour and charges 1.25 or 2 times the input price. Claude Code writes
+  the split into its transcripts (`usage.cache_creation.ephemeral_1h_input_tokens`; checked with
+  Claude Code 2.1.358 in an empty home against a loopback stand-in for the API). The one-hour part
+  is stored beside the total, and the rest keeps the five-minute rate. Two recorded sessions, priced
+  this way, give the cost Claude Code itself reported ($0.0077917 and $0.0022831); at the
+  five-minute rate they came out 37% and 23% low. A cache-write price the owner typed in is used for
+  every write. The one-hour column is added when the database opens, without a new schema version,
+  so the previous release can still open it (`addedColumns.ts`). Transcripts still on disk are read
+  again once; rows of deleted transcripts, and Claude Code's own totals for earlier days, have no
+  split and keep the five-minute rate.
 
 ## Left as it is
 
@@ -81,7 +162,7 @@ One entry per remaining item, with its reason.
   it (research and docs tasks only) saves nothing on a run of implement tasks.
 - **Lean per session for Codex: not built.** Codex at rest measured 24 MB in 1 process
   (`docs/research/agent-memory-2026-12-11.md`, opening table), and its lean setting is wired per
-  tool, not per session.
+  tool, not per session. Built since: see [ADR 043](043-light-threads.md).
 - **The Conductor stays full.** It is one process per run, and its plan decides the run's
   quality.
 - **More than 40 source files over the roughly 400-line guide: not split.** Splitting working

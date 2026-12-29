@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  NotFoundError,
   ProviderError,
   UnsupportedError,
   type AdapterEvent,
@@ -17,6 +18,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CouncilTurnRequest } from "@/domain/council/councilPorts.js";
+import type { TurnIdleLimits } from "@/domain/providers/turnIdleGuard.js";
 import { replayCapabilities } from "@/infrastructure/providers/replay/replayCapabilities.js";
 import { createReplayAdapter } from "@/infrastructure/providers/replay/replayAdapter.js";
 import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
@@ -24,6 +26,7 @@ import { AsyncQueue } from "@/lib/asyncQueue.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { depsStub } from "@tests/support/adapterDepsStub.js";
+import { recordingLogger } from "@tests/support/loggers.js";
 
 import { ProviderCouncilTurnRunner, type CouncilSessionInfo } from "./providerCouncilTurnRunner.js";
 
@@ -100,7 +103,12 @@ function spyOn(adapter: ProviderAdapter): { adapter: ProviderAdapter; spy: Spy }
 
 function runnerFor(
   adapter: ProviderAdapter,
-  options: { onProviderSession?: (info: CouncilSessionInfo) => void } = {},
+  options: {
+    onProviderSession?: (info: CouncilSessionInfo) => void;
+    idleLimits?: () => TurnIdleLimits;
+    logger?: Logger;
+    startsLean?: () => boolean;
+  } = {},
 ): ProviderCouncilTurnRunner {
   return new ProviderCouncilTurnRunner({
     providers: { getAdapter: () => adapter },
@@ -143,8 +151,38 @@ describe("ProviderCouncilTurnRunner with the replay adapter", () => {
       cwd: workspace,
       mode: "plan",
       model: { model: "replay-fast", effort: "high" },
+      disableMemory: true,
     });
     expect(spy.opened[0]?.resume).toBeUndefined();
+  });
+
+  it("starts lean while the switch is on, resumed sessions included, but for a device without write access", async () => {
+    const { adapter, spy } = spyOn(
+      createReplayAdapter(PROFILE, depsStub(), { stepDelayMs: 0, scenarios: [ANSWER_SCENARIO] }),
+    );
+    let lean = true;
+    const runner = runnerFor(adapter, { startsLean: () => lean });
+
+    await runner.runTurn(aRequest());
+    await runner.runTurn(aRequest({ threadId: "native-seat-session" }));
+    await runner.runTurn(aRequest({ withoutWriteAccess: true }));
+    lean = false;
+    await runner.runTurn(aRequest());
+
+    const asked = (options: OpenSessionOptions) => [
+      options.lean,
+      options.keepUserSettings,
+      options.keepGuardHooks,
+      options.disableHooks,
+    ];
+    // The owner's settings stay: they hold the permission rules and the backend a seat must follow,
+    // and with those rules come the hooks that limit them.
+    expect(spy.opened.map(asked)).toEqual([
+      [true, true, true, undefined],
+      [true, true, true, undefined],
+      [undefined, undefined, undefined, undefined],
+      [undefined, undefined, undefined, undefined],
+    ]);
   });
 
   it("asks for the directory of the request's project", async () => {
@@ -283,6 +321,34 @@ describe("ProviderCouncilTurnRunner with the replay adapter", () => {
 
     await expect(runnerFor(adapter).runTurn(aRequest())).rejects.toBeInstanceOf(UnsupportedError);
     expect(spy.opened).toEqual([]);
+  });
+});
+
+describe("ProviderCouncilTurnRunner.canResume", () => {
+  const model: ModelRef = { profileId: PROFILE.id, model: "replay-fast" };
+
+  it.each([true, false])("is %s when the provider says so", (supportsResume) => {
+    const replay = createReplayAdapter(PROFILE, depsStub(), { stepDelayMs: 0 });
+    const adapter = {
+      ...replay,
+      capabilities: () => ({ ...replayCapabilities(), supportsResume }),
+    };
+
+    expect(runnerFor(adapter).canResume(model)).toBe(supportsResume);
+  });
+
+  it("is false for a profile that is no longer there", () => {
+    const runner = new ProviderCouncilTurnRunner({
+      providers: {
+        getAdapter: () => {
+          throw new NotFoundError("Provider profile", "gone");
+        },
+      },
+      resolveCwd: () => workspace,
+      logger: SILENT_LOGGER,
+    });
+
+    expect(runner.canResume(model)).toBe(false);
   });
 });
 
@@ -430,6 +496,71 @@ describe("ProviderCouncilTurnRunner with a fake session", () => {
     expect(error).toBeInstanceOf(ProviderError);
     expect((error as ProviderError).failure.retryable).toBe(true);
     expect(session.closeCalls).toBeGreaterThan(0);
+  });
+
+  it.each<[string, AdapterEvent[]]>([
+    ["says nothing", []],
+    [
+      "goes quiet after an approval it was refused",
+      [
+        {
+          type: "request.opened",
+          request: {
+            kind: "question",
+            id: "question-1",
+            title: "Which?",
+            questions: [],
+            openedAt: "2026-12-09T10:00:00.000Z",
+          },
+        },
+      ],
+    ],
+  ])("fails a member that %s, and closes its session", async (_what, events) => {
+    const session = new FakeSession("native-1", (queue) => {
+      for (const event of events) queue.push(event);
+    });
+    const idleLimits = () => ({ idleMs: 20, commandMs: 40 });
+
+    const error: unknown = await runnerFor(fakeAdapter(session), { idleLimits })
+      .runTurn(aRequest())
+      .catch((caught: unknown) => caught);
+
+    expect((error as ProviderError).failure.code).toBe("turn_idle_timeout");
+    expect(session.closeCalls).toBeGreaterThan(0);
+  });
+
+  it("waits for a member whose CLI is still trying, and logs how long it was silent", async () => {
+    vi.useFakeTimers();
+    try {
+      const { logger, entries } = recordingLogger();
+      const minute = 60_000;
+      const session = new FakeSession("native-1", (queue) => {
+        setTimeout(() => queue.push({ type: "alive" }), 20 * minute);
+        setTimeout(() => {
+          queue.push(assistant("m1", "Late, but here."));
+          queue.push(COMPLETED);
+        }, 40 * minute);
+      });
+      const idleLimits = () => ({ idleMs: 30 * minute, commandMs: 120 * minute });
+
+      const turn = runnerFor(fakeAdapter(session), { idleLimits, logger }).runTurn(aRequest());
+      await vi.advanceTimersByTimeAsync(40 * minute);
+
+      expect((await turn).rawText).toBe("Late, but here.");
+      expect(entries).toContainEqual({
+        level: "info",
+        message: "council turn ended",
+        fields: {
+          councilId: "council-1",
+          seatId: "seat-voice-a",
+          profileId: PROFILE.id,
+          longestSilenceMs: 40 * minute,
+          stoppedForSilence: false,
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("fails when the turn was interrupted without a cancel", async () => {

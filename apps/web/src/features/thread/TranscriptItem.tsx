@@ -1,18 +1,23 @@
 ﻿import type { Attachment, RequestState, ThreadItem, ToolDisplayMode, TurnItem } from "@chorus/core";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 
+import { RememberButton } from "@/features/facts/RememberButton";
 import type { PanelTab } from "@/features/panel/Panel";
 import { readSessionToken } from "@/lib/rpc/sessionToken";
 import { Spinner } from "@/ui/display/Spinner";
 import { Icon } from "@/ui/icons/Icon";
 
 import { CommandCard } from "./CommandCard";
+import { CutNote } from "./CutNote";
 import { DiffStat, EditedFiles } from "./EditedFiles";
 import { formatBytes } from "./composerMenus";
 import { renderMarkdown } from "./markdown";
+import { MessageRow } from "./MessageRow";
+import { ReasoningRow } from "./ReasoningRow";
 import { RequestCard } from "./RequestCard";
 import { childrenOf } from "./transcript";
 import { visibleAgentItems } from "./toolDisplay";
+import { useRowBody } from "./useRowBody";
 import "./TurnItems.css";
 
 /**
@@ -39,12 +44,13 @@ export function ToolRow({
 }) {
   const failed = item.status === "failed" || item.status === "declined";
   const running = item.status === "running";
+  const { hasBody, onToggle } = useRowBody(failed || running);
   const className = standalone ? "tool tool--standalone" : "tool";
   const status = failed ? "error" : running ? "running" : undefined;
   const row = (
     <>
       <span className="tool__verb">{verb}</span>
-      <code className="tool__target truncate">{target}</code>
+      {target !== "" && <code className="tool__target truncate">{target}</code>}
       {after}
       {failed && (
         <span className="thread-chip thread-chip--warn">
@@ -63,9 +69,14 @@ export function ToolRow({
     );
   }
   return (
-    <details className={className} data-status={status} open={failed || running}>
+    <details
+      className={className}
+      data-status={status}
+      open={failed || running}
+      onToggle={onToggle}
+    >
       <summary className="tool__row">{row}</summary>
-      <div className="tool__body">{children}</div>
+      {hasBody && <div className="tool__body">{children}</div>}
     </details>
   );
 }
@@ -78,8 +89,22 @@ function attachmentImageUrl(attachment: Attachment): string | null {
   return token ? `${base}?token=${encodeURIComponent(token)}` : base;
 }
 
-/** Renders one transcript turn item. */
-export function TranscriptItem({
+/** What a tool was asked, above what it answered. */
+function ToolTexts({ input, result, cut }: { input?: string; result?: string; cut?: boolean }) {
+  const labelled = Boolean(input) && Boolean(result);
+  return (
+    <>
+      {labelled && <span className="tool__label">Input</span>}
+      {input && <pre className="snippet">{input}</pre>}
+      {labelled && <span className="tool__label">Result</span>}
+      {result && <pre className="snippet">{result}</pre>}
+      {cut && <CutNote />}
+    </>
+  );
+}
+
+/** Renders one transcript turn item, again only when a prop changes. */
+export const TranscriptItem = memo(function TranscriptItem({
   item,
   allItems,
   threadId,
@@ -88,9 +113,11 @@ export function TranscriptItem({
   toolDisplay = "all",
   requestsById,
   onOpenPanel,
+  turnOver,
   onStop,
 }: {
   item: TurnItem;
+  /** The run's items. Only a subagent needs them, for the steps nested in it. */
   allItems?: readonly ThreadItem[];
   threadId?: string;
   standaloneTool?: boolean;
@@ -99,6 +126,7 @@ export function TranscriptItem({
   toolDisplay?: ToolDisplayMode;
   requestsById?: ReadonlyMap<string, RequestState>;
   onOpenPanel?(tab?: PanelTab): void;
+  turnOver?: boolean;
   onStop?(): void;
 }) {
   switch (item.type) {
@@ -106,7 +134,12 @@ export function TranscriptItem({
       return (
         <section className="turn turn--user" aria-label="You">
           <div className="turn__body">
-            {item.text !== "" && <div className="user-msg">{item.text}</div>}
+            {item.text !== "" && (
+              <div className="user-msg-row">
+                {item.fromOwner === true && <RememberButton message={item.text} />}
+                <div className="user-msg">{item.text}</div>
+              </div>
+            )}
             {item.attachments.length > 0 && (
               <div className="user-attachments" aria-label="Attachments">
                 {item.attachments.map((attachment) => {
@@ -138,29 +171,10 @@ export function TranscriptItem({
       );
 
     case "assistant_message":
-      return (
-        <section className="turn turn--agent" aria-label="Assistant">
-          <div className="turn__body">
-            <div className="prose">
-              {renderProse(item.text)}
-              {item.streaming && <span className="caret" aria-label="Writing" />}
-            </div>
-          </div>
-        </section>
-      );
+      return <MessageRow item={item} threadId={threadId} />;
 
     case "reasoning":
-      return (
-        <details className="tool tool--standalone tool--reasoning" open={item.streaming}>
-          <summary className="tool__row">
-            <span className="tool__verb">Thinking</span>
-            <span className="tool__target truncate">{firstLine(item.text)}</span>
-          </summary>
-          <div className="tool__body">
-            <pre className="snippet snippet--reasoning">{item.text}</pre>
-          </div>
-        </details>
-      );
+      return <ReasoningRow item={item} threadId={threadId} />;
 
     case "todo_list":
       return (
@@ -197,10 +211,18 @@ export function TranscriptItem({
       );
 
     case "command":
-      return <CommandCard item={item} threadId={threadId} onStop={onStop} />;
+      return <CommandCard item={item} threadId={threadId} turnOver={turnOver} onStop={onStop} />;
 
     case "file_change": {
-      if (!step) return <EditedFiles item={item} onOpenPanel={onOpenPanel} />;
+      const failure = item.failure ? <pre className="snippet">{item.failure}</pre> : null;
+      if (!step) {
+        return (
+          <>
+            <EditedFiles item={item} onOpenPanel={onOpenPanel} />
+            {failure}
+          </>
+        );
+      }
       const added = item.changes.filter((change) => change.kind === "add").length;
       const only = item.changes.length === 1 ? item.changes[0] : undefined;
       const verb =
@@ -223,15 +245,24 @@ export function TranscriptItem({
           verb={verb}
           target={target}
           after={only?.diff ? <DiffStat diff={only.diff} /> : undefined}
-        />
+        >
+          {failure}
+        </ToolRow>
       );
     }
 
     case "tool_call": {
-      const preview = item.resultPreview ?? item.inputPreview ?? "";
+      const { inputPreview, resultPreview, resultTruncated, title, toolName } = item;
       return (
-        <ToolRow item={item} verb={item.toolName} target={item.title} standalone={standaloneTool}>
-          {preview !== "" && <pre className="snippet">{preview}</pre>}
+        <ToolRow
+          item={item}
+          verb={toolName}
+          target={title === toolName ? "" : title}
+          standalone={standaloneTool}
+        >
+          {inputPreview || resultPreview ? (
+            <ToolTexts input={inputPreview} result={resultPreview} cut={resultTruncated} />
+          ) : null}
         </ToolRow>
       );
     }
@@ -259,12 +290,13 @@ export function TranscriptItem({
               <TranscriptItem
                 key={child.item.id}
                 item={child.item}
-                allItems={allItems}
+                allItems={child.item.type === "subagent" ? allItems : undefined}
                 threadId={threadId}
                 standaloneTool
                 toolDisplay={toolDisplay}
                 requestsById={requestsById}
                 onOpenPanel={onOpenPanel}
+                turnOver={turnOver}
                 onStop={onStop}
               />
             ))}
@@ -314,12 +346,7 @@ export function TranscriptItem({
       return <RequestCard request={resolved} busy={false} onDecide={() => undefined} />;
     }
   }
-}
-
-function firstLine(text: string): string {
-  const line = text.split("\n").find((candidate) => candidate.trim() !== "");
-  return line?.slice(0, 160) ?? "";
-}
+});
 
 /** Agent prose arrives as markdown; empty text renders nothing rather than an empty block. */
 export function renderProse(text: string): ReactNode[] {

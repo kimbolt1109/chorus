@@ -280,6 +280,22 @@ describe("SettingsView", () => {
     }
   });
 
+  it("says on each account what a lean profile does with a hook that can stop a tool", async () => {
+    const { client } = await mountSettings({ providers: makeProviders() });
+    try {
+      const claude = within(screen.getByRole("article", { name: "Claude" }));
+      const codex = within(screen.getByRole("article", { name: "Codex" }));
+
+      expect(
+        claude.getByText(/no saved allow rule counts, so an approval lasts one session/),
+      ).toBeTruthy();
+      expect(codex.getByText(/If a hook can stop a tool, all hooks stay/)).toBeTruthy();
+      expect(codex.queryByText(/allow rule/)).toBeNull();
+    } finally {
+      client.close();
+    }
+  });
+
   it("shows how many OpenCode vendors are connected and starts sign-in for another", async () => {
     const [claude, codex] = makeProviders();
     const opencode: ProviderEntry = {
@@ -612,6 +628,9 @@ describe("SettingsView", () => {
     const { user, frames, client } = await mountSettings({});
     try {
       const control = await screen.findByRole("switch", { name: /Lean team agents/ });
+      expect(
+        screen.getByText(/council voices on Claude Code and Codex start without your hooks/),
+      ).toBeDefined();
       expect(control.getAttribute("aria-checked")).toBe("true");
       await user.click(control);
       const req = frames.findLast(

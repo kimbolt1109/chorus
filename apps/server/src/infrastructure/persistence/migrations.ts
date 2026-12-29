@@ -2,6 +2,11 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { AppError } from "@chorus/core";
 
+import { UNFINISHED_RUN_STATUSES } from "@/domain/persistence/storeQueries.js";
+import { getLogger, type Logger } from "@/lib/logger.js";
+
+import { refusalReason } from "./refusedWrites.js";
+
 /**
  * Forward-only. Entry `i` upgrades a database from `user_version` i to i + 1. Never edit a
  * shipped entry; append a new one. Plain CREATE TABLE (no IF NOT EXISTS) makes a rerun fail loudly.
@@ -259,6 +264,39 @@ export const MIGRATIONS: readonly string[] = [
   );
   `,
 ];
+
+/**
+ * True for a run that has not ended. A query must repeat this text exactly to use the index below.
+ * The JSON is checked first, so one damaged row cannot fail the index and with it the start.
+ */
+export const RUN_IS_UNFINISHED = `CASE WHEN json_valid(payload_json)
+  THEN json_extract(payload_json, '$.status') END
+  IN (${UNFINISHED_RUN_STATUSES.map((status) => `'${status}'`).join(", ")})`;
+
+/** The same for an entry of a turn, such as a command that was still running. */
+export const ITEM_IS_UNFINISHED = `CASE WHEN json_valid(payload_json)
+  THEN json_extract(payload_json, '$.status') END IN ('running', 'pending')`;
+
+/**
+ * Made at every start when missing, not by a migration: a build refuses a database with a higher
+ * version than it knows, and going back to an older build must stay possible. SQLite keeps the
+ * index up to date for such a build too. A changed condition needs a new index name.
+ */
+const INDEXES = `
+  CREATE INDEX IF NOT EXISTS runs_unfinished ON runs (thread_id, ordinal) WHERE ${RUN_IS_UNFINISHED};
+  CREATE INDEX IF NOT EXISTS items_unfinished ON items (thread_id, run_id)
+    WHERE ${ITEM_IS_UNFINISHED};
+`;
+
+/** The indexes only make a start faster, so a full disk leaves them for a later one. */
+export function ensureIndexes(db: DatabaseSync, logger: Logger = getLogger("store")): void {
+  try {
+    db.exec(INDEXES);
+  } catch (error) {
+    if (refusalReason(error) !== "full") throw error;
+    logger.warn("the disk is full; starting is slower until the database's indexes fit", { error });
+  }
+}
 
 export function readSchemaVersion(db: DatabaseSync): number {
   const row = db.prepare("PRAGMA user_version").get();

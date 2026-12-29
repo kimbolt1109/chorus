@@ -1,3 +1,8 @@
+import {
+  TEAM_BRIDGE_SERVER,
+  TEAM_BRIDGE_TOOLS,
+} from "@/infrastructure/providers/teamBridgeTools.js";
+
 /**
  * The permission rules that keep an OpenCode session read-only (checked live on opencode 2.4.6).
  * OpenCode's own `plan` agent denies only `edit`: it still runs `shell`. So Chorus launches
@@ -12,15 +17,6 @@
  * so those five actions, and only those, are allowed back in after the blanket deny. Every other
  * MCP server and tool, including the Code Mode `execute` tool, stays denied.
  */
-export const TEAM_BRIDGE_SERVER = "chorus-team";
-export const TEAM_BRIDGE_TOOLS: readonly string[] = [
-  "team_post",
-  "team_inbox",
-  "ask_agent",
-  "report_status",
-  "submit_result",
-];
-
 interface PermissionRule {
   action: string;
   resource: string;

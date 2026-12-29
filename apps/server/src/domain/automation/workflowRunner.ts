@@ -9,17 +9,28 @@
 import type { Store } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { CheckCommandRunner } from "@/domain/teams/teamPorts.js";
+import { sleepUnlessAborted } from "@/domain/teams/transientRetry.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import { runGuarded } from "@/lib/guarded.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { emitRun } from "./automationEvents.js";
 import { HumanQueue } from "./humanQueue.js";
-import { executeStep, failureNote } from "./workflowSteps.js";
-import { compareText, isTerminalRun, isTerminalStep, retryRemainingMs } from "./workflowRuns.js";
+import { describeError, executeStep, failureNote, type StepResult } from "./workflowSteps.js";
+import { compareText, isTerminalRun, retryRemainingMs } from "./workflowRuns.js";
+import {
+  withRunFailed,
+  withRunPaused,
+  withRunResumed,
+  withStepCompleted,
+} from "./workflowTransitions.js";
 
 /** The note a restart leaves on an agent step it interrupted; the user resumes when ready. */
 export const PAUSED_AFTER_RESTART =
   "Paused because the server restarted while the agent step was running. Resume when ready.";
+
+/** How long a retry or a step's result waits when the database refused it. */
+const RETRY_AGAIN_MS = 15_000;
 
 export interface WorkflowRunnerDeps {
   store: Store;
@@ -86,50 +97,45 @@ export class WorkflowRunner {
   }
 
   /** Aborts a run and interrupts its agent thread; persisted state is left as it is. */
-  forget(runId: string): void {
-    this.clearTimer(runId);
-    this.controllers.get(runId)?.abort();
-    this.controllers.delete(runId);
-    const run = this.store.getWorkflowRun(runId);
-    const state = run === null ? undefined : run.stepStates[run.stepIndex];
+  forget(run: WorkflowRun): void {
+    this.clearTimer(run.id);
+    this.controllers.get(run.id)?.abort();
+    this.controllers.delete(run.id);
+    const state = run.stepStates[run.stepIndex];
     if (state?.status !== "running" || state.threadId === null) return;
     void this.threads.interrupt({ threadId: state.threadId }).catch(() => ({ ok: true as const }));
   }
 
-  fail(runId: string, failure: Failure): void {
+  fail(runId: string, failure: Failure, output: string | null = null): void {
     const run = this.store.getWorkflowRun(runId);
     if (run === null) return;
     this.clearTimer(runId);
-    this.patchRun(runId, (current) => ({
-      ...current,
-      status: "failed",
-      failure,
-      stepStates: current.stepStates.map((state, index) =>
-        index === current.stepIndex && !isTerminalStep(state.status)
-          ? { ...state, status: "failed", failure, endedAt: this.clock() }
-          : state,
-      ),
-    }));
+    this.patchRun(runId, (current) => withRunFailed(current, failure, output, this.clock()));
     this.pumpQueued(run.workflowId);
   }
 
   pause(runId: string, failure: Failure, threadId: string | null): void {
-    const run = this.store.getWorkflowRun(runId);
-    if (run === null) return;
-    this.patchRun(runId, (current) => ({
-      ...current,
-      status: "paused",
-      failure,
-      stepStates: current.stepStates.map((state, index) =>
-        index === current.stepIndex && !isTerminalStep(state.status)
-          ? { ...state, status: "paused", failure, threadId: threadId ?? state.threadId }
-          : state,
-      ),
-    }));
+    this.patchRun(runId, (current) => withRunPaused(current, failure, threadId));
   }
 
-  /** Settles one run a restart interrupted: agent steps pause, everything else re-runs. */
-  recoverRun(run: WorkflowRun): void {
+  /**
+   * Moves on every stored run that this process does not drive yet: after a restart all of them,
+   * later the ones a refused write left behind.
+   */
+  recoverRuns(): void {
+    const runs = this.store
+      .listWorkflowRuns({ activeOnly: true })
+      .sort((left, right) => compareText(left.createdAt, right.createdAt));
+    for (const run of runs) {
+      if (this.drivers.has(run.id) || this.timers.has(run.id)) continue;
+      runGuarded(this.logger, "workflow run could not be recovered", { runId: run.id }, () =>
+        this.recoverRun(run),
+      );
+    }
+  }
+
+  /** Settles one run nothing drives: agent steps pause, everything else re-runs. */
+  private recoverRun(run: WorkflowRun): void {
     if (this.stopping || run.status !== "running") {
       if (run.status === "queued") this.pumpQueued(run.workflowId);
       return;
@@ -180,15 +186,7 @@ export class WorkflowRunner {
     const run = this.store.getWorkflowRun(runId);
     if (run === null) return;
     this.clearTimer(runId);
-    this.patchRun(runId, (current) => {
-      const state = current.stepStates[current.stepIndex];
-      const stepStates: WorkflowStepState[] = current.stepStates.map((entry, index) =>
-        index === current.stepIndex && state !== undefined && entry.status !== "completed"
-          ? { ...entry, status: "pending", nextRetryAt: null, failure: null, endedAt: null }
-          : entry,
-      );
-      return { ...current, status: "running", failure: null, stepStates };
-    });
+    this.patchRun(runId, withRunResumed);
     this.start(runId);
   }
 
@@ -214,8 +212,9 @@ export class WorkflowRunner {
     this.stopping = true;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
-    const threads = this.store.listWorkflowRuns({ activeOnly: true }).flatMap((run) => {
-      const state = run.stepStates[run.stepIndex];
+    const threads = [...this.drivers.keys()].flatMap((runId) => {
+      const run = this.store.getWorkflowRun(runId);
+      const state = run?.stepStates[run.stepIndex];
       return state?.status === "running" && state.threadId !== null ? [state.threadId] : [];
     });
     for (const controller of this.controllers.values()) controller.abort();
@@ -274,6 +273,7 @@ export class WorkflowRunner {
       attempts,
       startedAt: state.startedAt ?? this.clock(),
       failure: null,
+      output: null,
       nextRetryAt: null,
     });
     const result = await executeStep(
@@ -302,42 +302,49 @@ export class WorkflowRunner {
         },
       },
       run.stepIndex,
-    );
+    ).catch((error: unknown): StepResult => ({
+      kind: "failed",
+      failure: failureNote(describeError(error)),
+      output: null,
+    }));
+    return this.storeResult(run, result, signal);
+  }
+
+  /**
+   * Writes what a step left behind, again and again while the database refuses it: running the step
+   * a second time instead could do its work twice. An abort allows one last try.
+   */
+  private async storeResult(
+    run: WorkflowRun,
+    result: StepResult,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    let stop = true;
+    const store = (): void => {
+      stop = this.recordResult(run, result, signal);
+    };
+    for (;;) {
+      const isLastTry = signal.aborted;
+      const fields = { runId: run.id };
+      const isStored = runGuarded(this.logger, "step result could not be stored", fields, store);
+      if (isStored || isLastTry) return stop;
+      await sleepUnlessAborted(RETRY_AGAIN_MS, signal);
+    }
+  }
+
+  /** Returns whether the run's loop ends with this step. */
+  private recordResult(run: WorkflowRun, result: StepResult, signal: AbortSignal): boolean {
     // A step that genuinely finished is still recorded during shutdown, otherwise a restart would
     // run a non-idempotent command again; nothing else is written and no next step starts.
     const halted = signal.aborted || this.stopping;
     if (halted && result.kind !== "completed") return true;
     switch (result.kind) {
       case "completed": {
-        const now = this.clock();
         let finishedRun = false;
         this.patchRun(run.id, (current) => {
-          if (isTerminalRun(current.status)) {
-            finishedRun = true;
-            return current;
-          }
-          const nextIndex = current.stepIndex + 1;
-          const done = nextIndex >= current.stepStates.length;
-          finishedRun = done;
-          return {
-            ...current,
-            status: done ? "completed" : current.status,
-            failure: done ? null : current.failure,
-            stepIndex: nextIndex,
-            stepStates: current.stepStates.map((entry, position) =>
-              position === current.stepIndex
-                ? {
-                    ...entry,
-                    status: "completed",
-                    output: result.output,
-                    threadId: result.threadId ?? entry.threadId,
-                    endedAt: now,
-                    failure: null,
-                    nextRetryAt: null,
-                  }
-                : entry,
-            ),
-          };
+          const next = withStepCompleted(current, result, this.clock());
+          finishedRun = isTerminalRun(next.status);
+          return next;
         });
         if (finishedRun) {
           this.pumpQueued(run.workflowId);
@@ -352,12 +359,13 @@ export class WorkflowRunner {
           status: "retrying",
           nextRetryAt,
           failure: result.failure,
+          output: result.output,
         });
         this.armRetry(run.id, result.delayMinutes * 60_000);
         return true;
       }
       case "failed":
-        this.fail(run.id, result.failure);
+        this.fail(run.id, result.failure, result.output);
         return true;
       case "awaiting_human":
         this.human.open(run, result.question);
@@ -394,7 +402,10 @@ export class WorkflowRunner {
     const timer = setTimeout(
       () => {
         this.timers.delete(runId);
-        this.retryNow(runId);
+        const started = runGuarded(this.logger, "workflow retry failed", { runId }, () =>
+          this.retryNow(runId),
+        );
+        if (!started && !this.stopping) this.armRetry(runId, RETRY_AGAIN_MS);
       },
       Math.max(0, delayMs),
     );

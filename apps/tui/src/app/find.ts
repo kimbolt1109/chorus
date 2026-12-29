@@ -1,4 +1,6 @@
-import type { ThreadSnapshot } from "@chorus/core";
+import { newestText, type ThreadSnapshot, type TurnItem } from "@chorus/core";
+
+import { transcriptItems } from "@/views/ownMessage.js";
 
 /** One matching line of a thread, with the item it came from. */
 export interface FindHit {
@@ -36,17 +38,24 @@ function textOf(item: { type: string } & Record<string, unknown>): string[] {
   }
 }
 
+/** A reply that is still being written, with the text that has only been streamed so far. */
+function asWritten(item: TurnItem, liveOutput: Readonly<Record<string, string>>): TurnItem {
+  if (item.type !== "assistant_message" || !item.streaming) return item;
+  return { ...item, text: newestText(item.text, liveOutput[item.id]) };
+}
+
 /** Lines in the thread's transcript that contain the query, newest first. */
 export function findInTranscript(
   snapshot: ThreadSnapshot | null,
   query: string,
+  liveOutput: Readonly<Record<string, string>> = {},
   limit = 40,
 ): FindHit[] {
   const term = query.trim().toLowerCase();
   if (snapshot === null || term === "") return [];
   const hits: FindHit[] = [];
-  for (const entry of [...snapshot.items].reverse()) {
-    for (const block of textOf(entry.item as never)) {
+  for (const entry of transcriptItems(snapshot).reverse()) {
+    for (const block of textOf(asWritten(entry.item, liveOutput) as never)) {
       for (const line of block.split("\n")) {
         if (line.toLowerCase().includes(term)) {
           hits.push({

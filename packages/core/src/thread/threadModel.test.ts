@@ -40,6 +40,11 @@ describe("ThreadSchema", () => {
     expect(decoded.linkedPr).toBeNull();
   });
 
+  it("says how many agents are at work only when the server did", () => {
+    expect(ThreadSchema.parse(legacy())).not.toHaveProperty("agentsAtWork");
+    expect(ThreadSchema.parse({ ...legacy(), agentsAtWork: 2 }).agentsAtWork).toBe(2);
+  });
+
   it("accepts a scratch thread with no project", () => {
     const decoded = ThreadSchema.parse({
       ...legacy(),
@@ -70,5 +75,10 @@ describe("ThreadSchema", () => {
     expect(decoded.autoSettle).toBe("never");
     expect(decoded.sortOrder).toBe(3);
     expect(decoded.linkedPr?.number).toBe(42);
+  });
+
+  it("keeps whether a thread is light, and reads one saved before that existed", () => {
+    expect(ThreadSchema.parse({ ...legacy(), light: true }).light).toBe(true);
+    expect(ThreadSchema.parse(legacy()).light).toBeUndefined();
   });
 });

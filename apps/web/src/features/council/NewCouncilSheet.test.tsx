@@ -79,6 +79,7 @@ describe("New council", () => {
 
   it("starts from the last council's seats", async () => {
     const { room, sheet } = await openSheet();
+    expect(room.requests("councils.list")[0]?.params).toEqual({ limit: 1 });
     await room.respond("councils.list", {
       councils: [
         {

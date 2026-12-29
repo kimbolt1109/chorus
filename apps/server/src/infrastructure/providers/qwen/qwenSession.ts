@@ -12,7 +12,8 @@ import {
   type TurnInput,
 } from "@chorus/core";
 
-import type { CliProcess } from "@/infrastructure/process/cliProcess.js";
+import { LOST_SESSION_CODE, lostSessionFailure } from "@/domain/providers/lostSession.js";
+import type { CliExit, CliProcess } from "@/infrastructure/process/cliProcess.js";
 import { failureText, redactedTail } from "@/infrastructure/providers/acp/redact.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import {
@@ -37,6 +38,7 @@ export const QWEN_CAPABILITIES: ProviderCapabilities = {
   supportsSystemPromptAppend: false,
   supportsMcpInjection: false,
   supportsImages: false,
+  readsProjectEnvFile: true,
   streamsCommandOutput: false,
   hasBackgroundWork: false,
   reportsQuota: false,
@@ -49,6 +51,10 @@ export interface QwenTimeouts {
 
 const DEFAULT_INTERRUPT_MS = 5_000;
 const STDERR_TAIL_MAX = 1_500;
+const LEAVE_MS = 1_000;
+const RESUME_REFUSED = /Error resuming session/i;
+/** Qwen's code for input it cannot use, which a session ID it does not know is. */
+const BAD_INPUT_EXIT = 42;
 
 export class QwenSession implements ProviderSession {
   readonly capabilities = QWEN_CAPABILITIES;
@@ -64,6 +70,10 @@ export class QwenSession implements ProviderSession {
   private interrupting = false;
   private interruptTimer: NodeJS.Timeout | undefined;
   private closeTask: Promise<void> | undefined;
+  private reading: Promise<void> = Promise.resolve();
+  /** Why no turn can start here: Qwen left without ever having had the session to resume. */
+  private lost: Failure | undefined;
+  private finishedTurns = 0;
 
   constructor(
     private readonly profileId: string,
@@ -77,6 +87,7 @@ export class QwenSession implements ProviderSession {
     this.tracker = new QwenStreamTracker(
       (event) => this.queue.push(event),
       () => this.deps.newId(),
+      options.cwd,
     );
   }
 
@@ -98,7 +109,7 @@ export class QwenSession implements ProviderSession {
       throw transportError("Could not start Qwen Code CLI.");
     }
     this.publish("ready");
-    void this.readLoop();
+    this.reading = this.readLoop();
   }
 
   async abort(): Promise<void> {
@@ -128,6 +139,12 @@ export class QwenSession implements ProviderSession {
         }),
       );
     } catch (error) {
+      if (this.options.resume !== undefined) {
+        // The program has left; what it said on the way out is read before this is reported.
+        await this.proc.terminate(LEAVE_MS).catch(() => undefined);
+        await this.reading;
+        if (this.lost !== undefined) throw new ProviderError(this.lost, { cause: error });
+      }
       throw new ProviderError(
         {
           class: "transport_error",
@@ -203,6 +220,7 @@ export class QwenSession implements ProviderSession {
   }
 
   private ensureUsable(): void {
+    if (this.lost !== undefined) throw new ProviderError(this.lost);
     if (this.status === "stopped" || this.status === "error" || this.queue.ended) {
       throw new ConflictError("The Qwen session is closed");
     }
@@ -227,8 +245,9 @@ export class QwenSession implements ProviderSession {
 
     if (this.queue.ended) return;
 
+    let exit: CliExit | undefined;
     try {
-      const exit = await this.proc.exited;
+      exit = await this.proc.exited;
       if (exit.code !== null) reason += ` (code ${exit.code})`;
       else if (exit.signal !== null) reason += ` (${exit.signal})`;
     } catch {
@@ -237,13 +256,25 @@ export class QwenSession implements ProviderSession {
 
     const tail = redactedTail(this.proc.stderrTail(), STDERR_TAIL_MAX);
     const message = failureText(tail === "" ? reason : `${reason}: ${tail}`);
-    const failure: Failure = { class: "transport_error", message, retryable: true };
+    const failure: Failure = this.neverHadSession(exit, tail)
+      ? lostSessionFailure(message)
+      : { class: "transport_error", message, retryable: true };
     this.clearInterruptTimer();
+    if (failure.code === LOST_SESSION_CODE && !this.turnRunning) {
+      // The next message is told why, so that it can start over; the stream stays open until then.
+      this.lost = failure;
+      return;
+    }
     this.publish("error", failure.message);
     if (this.turnRunning) {
       this.settleTurn("failed", false, failure);
     }
     this.queue.end();
+  }
+
+  private neverHadSession(exit: CliExit | undefined, stderr: string): boolean {
+    if (this.options.resume === undefined || this.finishedTurns > 0) return false;
+    return RESUME_REFUSED.test(stderr) || (exit?.code === BAD_INPUT_EXIT && stderr === "");
   }
 
   private handleFrame(frame: WireObject): void {
@@ -302,6 +333,7 @@ export class QwenSession implements ProviderSession {
     if (tokens !== undefined) {
       this.queue.push({ type: "tokens.updated", tokens });
     }
+    this.finishedTurns += 1;
     const failure = qwenResultFailure(frame);
     const terminalStatus = this.interrupting
       ? "interrupted"

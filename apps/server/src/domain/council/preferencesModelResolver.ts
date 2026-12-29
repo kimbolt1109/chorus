@@ -30,10 +30,9 @@ export class PreferencesCouncilModelResolver implements CouncilModelResolver {
   }
 
   listAvailableModels(): ModelRef[] {
-    const perProfile = this.deps
-      .providerEntries()
-      .filter(canRunCouncilTurns)
-      .map((entry) => (entry.status?.models ?? []).map((info) => toModelRef(entry, info)));
+    const perProfile = withoutReplay(this.deps.providerEntries().filter(canRunCouncilTurns)).map(
+      (entry) => (entry.status?.models ?? []).map((info) => toModelRef(entry, info)),
+    );
     const alternated: ModelRef[] = [];
     const longest = Math.max(0, ...perProfile.map((models) => models.length));
     for (let index = 0; index < longest; index += 1) {
@@ -55,6 +54,14 @@ function canRunCouncilTurns(entry: ProviderEntry): boolean {
     entry.status.signedIn !== "no" &&
     entry.capabilities.permissionModes.includes("plan")
   );
+}
+
+/** Leaves out the Replay test tool, which has no answer to give, unless no real tool can answer. */
+function withoutReplay(entries: readonly ProviderEntry[]): readonly ProviderEntry[] {
+  const real = entries.filter(
+    (entry) => entry.profile.kind !== "replay" && (entry.status?.models.length ?? 0) > 0,
+  );
+  return real.length > 0 ? real : entries;
 }
 
 function toModelRef(

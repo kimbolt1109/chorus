@@ -22,6 +22,7 @@ export class ClaudeItems {
   constructor(
     private readonly emit: (event: AdapterEvent) => void,
     private readonly newId: () => string,
+    private readonly cwd: string | undefined,
   ) {}
 
   stream(frame: WireObject): boolean {
@@ -135,7 +136,7 @@ export class ClaudeItems {
           (message.blocks.size === 0 ? 0 : Math.max(...message.blocks.keys()) + 1);
         this.text(id, message, blockIndex, parent, block.type, value, false);
       } else if (block.type === "tool_use") {
-        const item = openTool(block, parent);
+        const item = openTool(block, parent, this.cwd);
         if (item !== undefined && !this.items.has(item.id)) this.upsert(item);
       }
     }
@@ -192,6 +193,9 @@ export class ClaudeItems {
       summary: typeof frame.summary === "string" ? frame.summary : base.summary,
     });
     if (frame.subtype === "task_notification") {
+      for (const item of this.items.values()) {
+        if (isToolAtWork(item) && this.worksFor(item, id)) this.upsert({ ...item, status });
+      }
       this.background.delete(id);
       this.taskItems.delete(taskId);
     }
@@ -202,6 +206,8 @@ export class ClaudeItems {
     const outstandingTasks = new Set(keepBackground ? this.taskItems.values() : []);
     for (const item of this.items.values()) {
       if (keepBackground && this.background.has(item.id)) continue;
+      // What a background agent is doing goes on after the turn, or waits for the owner's yes.
+      if (keepBackground && isToolAtWork(item) && this.worksInBackground(item)) continue;
       if (item.status === "running" || item.status === "pending") {
         this.upsert(
           item.type === "assistant_message" || item.type === "reasoning"
@@ -218,6 +224,28 @@ export class ClaudeItems {
     this.messages.clear();
     this.activeMessages.clear();
     this.seenAssistantFrames.clear();
+  }
+
+  /** The agent an item belongs to, then the agent that started that one, and so on. */
+  private agentsAbove(item: TurnItem): string[] {
+    const agents: string[] = [];
+    let above = item.parentItemId;
+    while (above !== undefined && !agents.includes(above)) {
+      agents.push(above);
+      above = this.items.get(above)?.parentItemId;
+    }
+    return agents;
+  }
+
+  private worksInBackground(item: TurnItem): boolean {
+    return this.agentsAbove(item).some((agent) => this.background.has(agent));
+  }
+
+  /** Whether the end of `agent` ends this item. One that goes on by itself outlives its starter. */
+  private worksFor(item: TurnItem, agent: string): boolean {
+    const chain = [item.id, ...this.agentsAbove(item)];
+    const end = chain.indexOf(agent);
+    return end > 0 && !chain.slice(0, end).some((id) => this.background.has(id));
   }
 
   private message(id: string): MessageBlocks {
@@ -262,4 +290,10 @@ export class ClaudeItems {
     if (status === "stopped" || status === "killed" || status === "cancelled") return "interrupted";
     return previous ?? "running";
   }
+}
+
+function isToolAtWork(item: TurnItem): boolean {
+  return (
+    item.status === "running" && item.type !== "assistant_message" && item.type !== "reasoning"
+  );
 }

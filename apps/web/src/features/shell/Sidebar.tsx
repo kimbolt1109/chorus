@@ -297,10 +297,14 @@ export function Sidebar({
                 )}
               </div>
               <div className="nav-children" id={threadListId} hidden={!open}>
-                {threadList(threads, "active", {
-                  empty: runs.length === 0 ? "No active threads" : undefined,
-                })}
-                {runLinks(runs)}
+                {open && (
+                  <>
+                    {threadList(threads, "active", {
+                      empty: runs.length === 0 ? "No active threads" : undefined,
+                    })}
+                    {runLinks(runs)}
+                  </>
+                )}
               </div>
             </div>
           );
@@ -324,10 +328,7 @@ export function Sidebar({
             onToggle={() => toggleSection("snoozed", snoozedOpen)}
           >
             {threadList(sections.snoozed, "snoozed", {
-              quickAction: (thread) => ({
-                label: "Wake",
-                onSelect: () => void updateLifecycle(thread),
-              }),
+              quickAction: { label: "Wake", onSelect: (thread) => void updateLifecycle(thread) },
             })}
           </SidebarSection>
         )}
@@ -341,10 +342,7 @@ export function Sidebar({
             onToggle={() => toggleSection("settled", settledOpen)}
           >
             {threadList(sections.settled, "settled", {
-              quickAction: (thread) => ({
-                label: "Reopen",
-                onSelect: () => void updateLifecycle(thread),
-              }),
+              quickAction: { label: "Reopen", onSelect: (thread) => void updateLifecycle(thread) },
             })}
           </SidebarSection>
         )}
@@ -394,6 +392,12 @@ export function Sidebar({
         {preferences.grokBotEnabled && (
           <RailLink href="/layers" icon="layers" label="Layers" current={route.name === "layers"} />
         )}
+        <RailLink
+          href="/playbook"
+          icon="playbook"
+          label="Playbook"
+          current={route.name === "playbook"}
+        />
         <RailLink href="/timers" icon="clock" label="Timers" current={route.name === "timers"} />
         <RailLink
           href="/usage"

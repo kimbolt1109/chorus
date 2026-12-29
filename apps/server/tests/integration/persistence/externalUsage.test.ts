@@ -109,6 +109,19 @@ describe.each(BACKENDS)("sqlite external usage (%s)", (_name, createBackend) => 
     expect(rows.map((row) => row.messageKey)).toEqual(["on", "after"]);
   });
 
+  it("yields the listed rows one at a time, from the given time", () => {
+    store.upsertExternalUsage([
+      aRow({ messageKey: "before", at: "2026-12-06T23:59:59.999Z" }),
+      aRow({ messageKey: "on", at: "2026-12-07T00:00:00.000Z" }),
+      aRow({ messageKey: "after", at: "2026-12-07T00:00:01.000Z" }),
+    ]);
+
+    expect([...store.iterateExternalUsage(null)]).toEqual(store.listExternalUsage(null));
+    const since = [...store.iterateExternalUsage("2026-12-07T00:00:00.000Z")];
+    expect(since.map((row) => row.messageKey)).toEqual(["on", "after"]);
+    expect(store.usageDataVersion()).toBe(1);
+  });
+
   it("stores nothing and fails nothing for an empty list of rows", () => {
     store.upsertExternalUsage([]);
     expect(store.listExternalUsage(null)).toEqual([]);
@@ -219,6 +232,45 @@ describe("file database external usage", () => {
       const second = backend.open();
       expect(second.listExternalUsage(null)).toEqual([aRow()]);
       expect(second.getUsageFileCursor("claude_code", aCursor().path)).toEqual(aCursor());
+    } finally {
+      backend.dispose();
+    }
+  });
+
+  it("adds its later columns to a database without them and lets the previous build work on", () => {
+    const backend = fileBackend();
+    const withRaw = <T>(use: (raw: DatabaseSync) => T): T => {
+      const raw = new DatabaseSync(backend.path);
+      try {
+        return use(raw);
+      } finally {
+        raw.close();
+      }
+    };
+    const writeAsBefore = (key: string): void =>
+      withRaw((raw) => {
+        raw.exec(
+          `INSERT INTO external_usage (source, message_key, session_id, at, model, project_path,
+             input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
+             reported_cost_usd, started_by_chorus)
+           VALUES ('claude_code', '${key}', 'session-1', '2026-12-06T12:00:00.000Z',
+             'claude-sonnet-5-5', 'C:/work/example', 100, 5, 40, 10, 0, NULL, 0)`,
+        );
+      });
+    try {
+      withRaw((raw) => applyMigrations(raw));
+      writeAsBefore("before");
+
+      const store = backend.open();
+      const split = aRow({ messageKey: "split", cacheWrite1hTokens: 7, inheritedTokens: 9 });
+      store.upsertExternalUsage([split]);
+      expect(store.listExternalUsage(null)).toEqual([aRow({ messageKey: "before" }), split]);
+      backend.close(store);
+
+      expect(withRaw(readSchemaVersion)).toBe(MIGRATIONS.length);
+      writeAsBefore("older build");
+      const again = backend.open();
+      expect(again.listExternalUsage(null)).toHaveLength(3);
     } finally {
       backend.dispose();
     }

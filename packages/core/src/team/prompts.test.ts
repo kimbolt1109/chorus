@@ -52,6 +52,12 @@ describe("buildConductorPrompt", () => {
     expect(parseTeamBlock(prompt, "chorus-plan", TEAM_BLOCK_SCHEMAS["chorus-plan"]).ok).toBe(true);
   });
 
+  it("says that Uriel picks the models", () => {
+    const prompt = buildConductorPrompt(input);
+    expect(prompt).toContain("Uriel picks a model for each task");
+    expect(prompt).not.toContain("Chorus");
+  });
+
   it("says no check command is configured when there is none", () => {
     const prompt = buildConductorPrompt({ ...input, checkCommand: null });
     expect(prompt).toContain("No check command is configured");
@@ -133,6 +139,43 @@ describe("buildWorkerPrompt", () => {
     expect(prompt).toContain("- task-1 (Task number 1): Added the queue");
   });
 
+  it("names the files a dependency changed, and one line for each other merged task", () => {
+    const paths = Array.from({ length: 20 }, (_, at) => `src/f${at}.ts`);
+    const [first] = input.dependencies;
+    const other = { id: "task-0", title: "Rename", files: { paths: ["src/names.ts"], total: 1 } };
+    const prompt = buildWorkerPrompt({
+      ...input,
+      dependencies: [{ ...first!, files: { paths, total: 60 } }],
+      alsoMerged: [other],
+    });
+    expect(prompt).toMatch(/Added the queue\n {2}Files changed: src\/f0\.ts,.* and 45 more\n/);
+    expect(prompt).toContain(
+      "The work of these other tasks is in your working directory too:\n- task-0 (Rename): src/names.ts",
+    );
+    expect(buildWorkerPrompt(input)).not.toContain("other tasks is in");
+  });
+
+  it("keeps the other merged tasks under 4,000 characters", () => {
+    const alsoMerged = Array.from({ length: 24 }, (_, at) => ({
+      id: `merged-task-number-${at}`,
+      title: "A title of the usual length for a task",
+      files: { paths: [0, 1, 2, 3].map((n) => `apps/server/src/domain/m${at}/f${n}.ts`), total: 4 },
+    }));
+    const added =
+      buildWorkerPrompt({ ...input, alsoMerged }).length - buildWorkerPrompt(input).length;
+    expect(added).toBeLessThan(4_000);
+    expect(added).toBeGreaterThan(3_000);
+  });
+
+  it("names skipped dependencies apart, without calling them merged", () => {
+    const skipped = { id: "task-3", title: "Task number 3", summary: "Half done", skipped: true };
+    const prompt = buildWorkerPrompt({ ...input, dependencies: [...input.dependencies, skipped] });
+    expect(prompt).toMatch(/merged into your working directory:\n[^\n]*task-1/);
+    expect(prompt).toMatch(/were skipped[^\n]*:\n- task-3 \(Task number 3\)/);
+    expect(prompt).not.toContain("Half done");
+    expect(buildWorkerPrompt({ ...input, dependencies: [skipped] })).not.toContain("merged into");
+  });
+
   it("says there are no dependencies when the list is empty", () => {
     expect(buildWorkerPrompt({ ...input, dependencies: [] })).toContain("no dependencies");
   });
@@ -212,6 +255,23 @@ describe("buildWorkerPrompt", () => {
     expect(parseTeamBlock(prompt, "chorus-result", TEAM_BLOCK_SCHEMAS["chorus-result"]).ok).toBe(
       true,
     );
+  });
+
+  it("says that Uriel commits the work, alone and as a stage", () => {
+    const stage = { id: "one", title: "One", brief: "Do it", acceptance: ["Done"] };
+    const pipelineStage = {
+      index: 0,
+      total: 1,
+      stage: { ...stage, kind: "implement" as const, difficulty: "easy" as const },
+      previousStages: [],
+    };
+    for (const prompt of [
+      buildWorkerPrompt(input),
+      buildWorkerPrompt({ ...input, pipelineStage }),
+    ]) {
+      expect(prompt).toContain("Uriel commits");
+      expect(prompt).not.toContain("Chorus");
+    }
   });
 
   it("fences untrusted text from a previous stage defensively", () => {

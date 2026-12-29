@@ -1,6 +1,9 @@
+import { emitKeypressEvents } from "node:readline";
+import { PassThrough } from "node:stream";
+
 import { describe, expect, it } from "vitest";
 
-import { nextFocus, resolveKey, type KeyContext } from "./keymap.js";
+import { nextFocus, resolveKey, type KeyContext, type KeyStroke } from "./keymap.js";
 
 function context(overrides: Partial<KeyContext> = {}): KeyContext {
   return {
@@ -13,6 +16,48 @@ function context(overrides: Partial<KeyContext> = {}): KeyContext {
     ...overrides,
   };
 }
+
+/** The key press Node reports when the terminal sends these bytes. */
+function pressOf(bytes: string): Promise<KeyStroke> {
+  const input = new PassThrough();
+  emitKeypressEvents(input);
+  const press = new Promise<KeyStroke>((resolve) => {
+    input.once("keypress", (_text: string | undefined, key: KeyStroke) => resolve(key));
+  });
+  input.write(bytes);
+  return press;
+}
+
+describe("the Esc key as a terminal sends it", () => {
+  it("does what the screen says it does", async () => {
+    const escape = await pressOf("\x1b");
+    const command = (overrides: Partial<KeyContext>) => resolveKey(escape, context(overrides));
+
+    expect(command({ dockKind: "approval" })).toEqual({ kind: "dock", action: "decline" });
+    expect(command({ dockKind: "question" })).toEqual({ kind: "dock", action: "skip" });
+    expect(command({ screen: true })).toEqual({ kind: "closeScreen" });
+    expect(command({ focus: "transcript" })).toEqual({ kind: "focus", delta: 1 });
+    expect(command({ busy: true })).toEqual({ kind: "interrupt" });
+    expect(command({})).toEqual({ kind: "edit", op: "clear" });
+    expect(command({ modal: { kind: "help", offset: 0 } })).toEqual({
+      kind: "modal",
+      action: "cancel",
+    });
+  });
+
+  it("denies a waiting approval, and does not stop the turn, while a message is being written", async () => {
+    const writing = context({ dockKind: "approval", typing: true, busy: true });
+    expect(resolveKey(await pressOf("\x1b"), writing)).toEqual({
+      kind: "dock",
+      action: "decline",
+    });
+  });
+
+  it("is not a letter pressed with Alt", async () => {
+    const dock = context({ dockKind: "approval" });
+    expect(resolveKey(await pressOf("\x1by"), dock)).toEqual({ kind: "ignore" });
+  });
+});
 
 describe("keymap", () => {
   it("opens help on ? when the composer is empty, but types it into a draft", () => {
@@ -164,6 +209,35 @@ describe("keymap", () => {
       text: "3",
     });
     expect(resolveKey({ name: "return" }, writing)).toEqual({ kind: "dock", action: "submit" });
+  });
+
+  it("chooses with a digit after words where a question takes only its choices", () => {
+    const writing = { dockKind: "question", typing: true, takesOnlyChoices: true } as const;
+    expect(resolveKey({ name: "3", sequence: "3" }, context(writing))).toEqual({
+      kind: "dock",
+      action: { kind: "digit", value: 3 },
+    });
+    const message = context({ ...writing, isDraftMessage: true });
+    expect(resolveKey({ name: "3", sequence: "3" }, message)).toEqual({
+      kind: "insert",
+      text: "3",
+    });
+  });
+
+  it("sends a message that was there before the question, or puts it aside with Tab", () => {
+    const writing = context({ dockKind: "question", typing: true, isDraftMessage: true });
+    expect(resolveKey({ name: "return" }, writing)).toEqual({ kind: "send", delivery: "queue" });
+    expect(resolveKey({ name: "tab" }, writing)).toEqual({ kind: "dock", action: "aside" });
+  });
+
+  it("goes between the parts of a question with Tab, and to the conversation when there is one", () => {
+    const parts = (questionParts: number) => context({ dockKind: "question", questionParts });
+    expect(resolveKey({ name: "tab" }, parts(2))).toEqual({ kind: "dock", action: "next" });
+    expect(resolveKey({ name: "tab", shift: true }, parts(2))).toEqual({
+      kind: "dock",
+      action: "prev",
+    });
+    expect(resolveKey({ name: "tab" }, parts(1))).toEqual({ kind: "focus", delta: 1 });
   });
 
   it("chooses an approval option with the arrows and confirms with Enter", () => {

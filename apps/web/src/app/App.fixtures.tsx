@@ -27,7 +27,11 @@ export function mountWithShell() {
   mount(fixture.client);
   act(() => {
     fixture.socket().open();
-    const sub = fixture.frame("sub").id;
+    const followed = fixture.frames.findLast(
+      (frame) => frame.t === "sub" && frame.topic.kind === "shell",
+    );
+    if (followed?.t !== "sub") throw new Error("Nothing has subscribed to the shell");
+    const sub = followed.id;
     fixture.socket().receive({ t: "snap", sub, seq: 1, data: shell });
     fixture.socket().receive({ t: "sync", sub, seq: 1 });
   });

@@ -11,6 +11,7 @@ import {
 } from "@chorus/core";
 import type { z } from "zod";
 
+import type { AttachmentUsesPort } from "@/domain/attachments/attachmentUses.js";
 import type { AuthServicePort, RpcCallerContext } from "@/domain/auth/authPort.js";
 import { HOST_CALLER } from "@/domain/auth/authPort.js";
 import type {
@@ -21,16 +22,32 @@ import type { BackendServicePort } from "@/domain/backends/backendServicePort.js
 import type { CouncilServicePort, CreateCouncilInput } from "@/domain/council/councilPorts.js";
 import type { FolderServicePort } from "@/domain/folders/folderPorts.js";
 import type { MaintenanceServicePort } from "@/domain/maintenance/maintenancePort.js";
+import type { McpServerListPort } from "@/domain/mcpHub/mcpHubPorts.js";
 import type { OrchestrationService } from "@/domain/orchestration/orchestrationService.js";
 import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
+import type { ProjectFactsPort } from "@/domain/projectFacts/projectFactsPorts.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamServicePort } from "@/domain/teams/teamPorts.js";
+import type { PlaybookServicePort } from "@/domain/playbook/playbookPorts.js";
 import type { TimerServicePort } from "@/domain/timers/timerServicePort.js";
 import type { TerminalServicePort } from "@/domain/terminals/terminalPort.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import type { UsageHistoryPort } from "@/domain/usage/usagePort.js";
 import type { UsageSummaryServicePort } from "@/domain/usage/usageSummaryPort.js";
+
+import { hideScheduleSecrets, hideWorkflowSecrets } from "./automationSecrets.js";
+import {
+  assertMayCall,
+  assertMayChange,
+  councilOptions,
+  limitConverse,
+  mayWrite,
+  sendOptions,
+  type ThreadLookup,
+  type UploadCheck,
+  withoutTerminals,
+} from "./rpcAccess.js";
 
 /** Re-exported so api callers get the caller type from the router they dispatch through. */
 export type { RpcCallerContext };
@@ -54,8 +71,17 @@ export interface RpcRouterDeps {
     TimerServicePort,
     "list" | "create" | "sendNow" | "retry" | "cancel" | "cancelAll" | "targets" | "focusTarget"
   >;
-  councils: Pick<CouncilServicePort, "start" | "list" | "get" | "followUp" | "cancel">;
+  councils: Pick<CouncilServicePort, "start" | "list" | "get" | "startFollowUp" | "cancel">;
+  playbook: Pick<PlaybookServicePort, "snapshot" | "save" | "decide" | "reflect">;
+  projectFacts: ProjectFactsPort;
+  mcpServers: McpServerListPort;
   folders: FolderServicePort;
+  /** Read to decide whether a device without write access may drive a thread. */
+  threadLookup: ThreadLookup;
+  /** Asked about the attachments such a device sends. */
+  uploads: UploadCheck;
+  /** Told which attachments are being sent, so none is deleted on the way. */
+  attachmentUses: Pick<AttachmentUsesPort, "during" | "sendTo">;
 }
 
 export interface RpcRouter {
@@ -76,18 +102,18 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "projects.update": (params) => deps.projects.updateProject(params),
     "projects.remove": (params) => deps.projects.removeProject(params),
 
-    "folders.browse": (params, caller) => {
-      requireHostSession(caller);
-      return deps.folders.browse(params);
-    },
-    "folders.search": (params, caller) => {
-      requireHostSession(caller);
-      // Only the host gets here, so every search shares one key: a newer one replaces an older one.
-      return deps.folders.search(params, "host");
-    },
+    "folders.browse": (params) => deps.folders.browse(params),
+    // Only the host gets here, so every search shares one key: a newer one replaces an older one.
+    "folders.search": (params) => deps.folders.search(params, "host"),
 
-    "threads.create": (params) => deps.threads.create(params),
-    "threads.send": (params) => deps.threads.send(params),
+    "threads.create": (params, caller) =>
+      deps.attachmentUses.during(params.message?.attachments ?? [], () =>
+        deps.threads.create(params, sendOptions(caller, deps)),
+      ),
+    "threads.send": (params, caller) =>
+      deps.attachmentUses.sendTo(params.threadId, params.attachments, () =>
+        deps.threads.send(params, sendOptions(caller, deps, params.composed)),
+      ),
     "threads.interrupt": (params) => deps.threads.interrupt(params),
     "threads.respond": (params) => deps.threads.respond(params),
     "threads.update": (params) => deps.threads.update(params),
@@ -118,11 +144,7 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "files.search": (params) => deps.projects.searchFiles(params),
     "files.read": (params) => deps.projects.readFile(params),
     "files.write": (params, caller) => {
-      // Read on every call: toggling the permission applies immediately without a reconnect.
       const permissions = deps.auth.getDevicePermissions(caller.deviceId);
-      if (!permissions.filesystemWrite) {
-        throw new ConflictError("This paired device does not have filesystem:write permission");
-      }
       return deps.projects.writeFile(params, { deviceId: caller.deviceId, permissions });
     },
 
@@ -136,7 +158,10 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "providers.removeProfile": (params) => deps.providers.removeProfile(params.profileId),
 
     "preferences.get": () => deps.projects.getPreferences(),
-    "preferences.update": (params) => deps.projects.updatePreferences(params),
+    "preferences.update": (params, caller) => {
+      assertMayChange(params.patch, caller);
+      return deps.projects.updatePreferences(params);
+    },
 
     "teams.create": (params) => deps.teams.create(params),
     "teams.approvePlan": (params) => deps.teams.approvePlan(params),
@@ -148,33 +173,29 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "teams.finish": (params) => deps.teams.finish(params),
     "teams.feedback": (params) => deps.teams.feedback(params),
     "teams.cancel": (params) => deps.teams.cancel(params),
+    "teams.resume": (params) => deps.teams.resume(params),
 
     "terminals.open": (params) => deps.terminals.open(params),
     "terminals.input": (params) => deps.terminals.input(params),
     "terminals.resize": (params) => deps.terminals.resize(params),
     "terminals.close": (params) => deps.terminals.close(params),
 
-    "devices.createPairingCode": (_params, caller) => {
-      if (caller.deviceId !== null) {
-        throw new ConflictError("Only the host session can create pairing codes");
-      }
-      return deps.auth.createPairingCode();
-    },
+    "devices.createPairingCode": (params) => deps.auth.createPairingCode(params.permissions),
     "devices.list": () => deps.auth.listDevices(),
+    "devices.access": (_params, caller) => ({ filesystemWrite: mayWrite(caller, deps) }),
     "devices.revoke": (params, caller) => {
       if (caller.deviceId !== null && caller.deviceId !== params.deviceId) {
         throw new ConflictError("A paired device can only revoke itself");
       }
       return deps.auth.revokeDevice(params.deviceId);
     },
-    "devices.updatePermissions": (params, caller) => {
-      if (caller.deviceId !== null) {
-        throw new ConflictError("Only the host session can update device permissions");
-      }
-      return deps.auth.updateDevicePermissions(params.deviceId, params.permissions);
-    },
+    "devices.updatePermissions": (params) =>
+      deps.auth.updateDevicePermissions(params.deviceId, params.permissions),
 
-    "workflows.list": () => deps.workflows.list({}),
+    "workflows.list": (_params, caller) => {
+      const workflows = deps.workflows.list({});
+      return mayWrite(caller, deps) ? workflows : workflows.map(hideWorkflowSecrets);
+    },
     "workflows.save": (params) => deps.workflows.save(params),
     "workflows.delete": (params) => deps.workflows.remove(params),
     "workflows.start": (params) => deps.workflows.start(params),
@@ -182,7 +203,10 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "workflows.cancel": (params) => deps.workflows.cancel(params),
     "humanQueue.answer": (params) => deps.workflows.answerQuestion(params),
 
-    "schedules.list": () => deps.schedules.list({}),
+    "schedules.list": (_params, caller) => {
+      const schedules = deps.schedules.list({});
+      return mayWrite(caller, deps) ? schedules : schedules.map(hideScheduleSecrets);
+    },
     "schedules.save": (params) => deps.schedules.save(params),
     "schedules.delete": (params) => deps.schedules.remove(params),
     "schedules.runNow": (params) => deps.schedules.runNow(params),
@@ -193,37 +217,14 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "usage.rescan": () => deps.usageSummary.rescan(),
 
     "backends.list": (params) => deps.backends.list(params),
-    "backends.save": (params, caller) => {
-      requireThisComputer(caller);
-      return deps.backends.save(params);
-    },
-    "backends.remove": (params, caller) => {
-      requireThisComputer(caller);
-      return deps.backends.remove(params);
-    },
-    "backends.clone": (params, caller) => {
-      requireThisComputer(caller);
-      return deps.backends.clone(params);
-    },
+    "backends.save": (params) => deps.backends.save(params),
+    "backends.remove": (params) => deps.backends.remove(params),
+    "backends.clone": (params) => deps.backends.clone(params),
     "backends.test": (params) => deps.backends.test(params),
-    "backends.reveal": (params, caller) => {
-      if (caller.deviceId !== null) {
-        throw new ConflictError("Only this computer can reveal a backend token");
-      }
-      return deps.backends.reveal(params);
-    },
-    "backends.useEverywhere": (params, caller) => {
-      requireThisComputer(caller);
-      return deps.backends.useEverywhere(params);
-    },
-    "backends.signIn": (params, caller) => {
-      requireThisComputer(caller);
-      return deps.backends.signIn(params);
-    },
-    "backends.importSwitchboard": (params, caller) => {
-      requireThisComputer(caller);
-      return deps.backends.importSwitchboard(params);
-    },
+    "backends.reveal": (params) => deps.backends.reveal(params),
+    "backends.useEverywhere": (params) => deps.backends.useEverywhere(params),
+    "backends.signIn": (params) => deps.backends.signIn(params),
+    "backends.importSwitchboard": (params) => deps.backends.importSwitchboard(params),
 
     "timers.list": (params) => deps.timers.list(params),
     "timers.create": (params) => deps.timers.create(params),
@@ -234,22 +235,43 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "timers.targets": (params) => deps.timers.targets(params),
     "timers.focusTarget": (params) => deps.timers.focusTarget(params),
 
-    "councils.start": (params) => deps.councils.start(toCreateCouncilInput(params)),
-    "councils.list": (params) => ({ councils: deps.councils.list(params.projectId) }),
+    "councils.start": (params, caller) =>
+      deps.councils.start(toCreateCouncilInput(params), ...councilOptions(caller, deps)),
+    "councils.list": (params) => deps.councils.list(params),
     "councils.get": (params) => {
       const council = deps.councils.get(params.councilId);
       if (council === null) throw new NotFoundError("Council", params.councilId);
       return { council };
     },
-    "councils.followUp": (params) => deps.councils.followUp(params.councilId, params.question),
+    // Returns once the round has started: a council outlasts a client's request timeout.
+    "councils.followUp": (params, caller) =>
+      deps.councils.startFollowUp(
+        params.councilId,
+        params.question,
+        ...councilOptions(caller, deps),
+      ),
     "councils.cancel": (params) => deps.councils.cancel(params.councilId),
+
+    "playbook.get": () => deps.playbook.snapshot(),
+    "playbook.save": (params) => deps.playbook.save(params),
+    "playbook.decide": (params) => deps.playbook.decide(params),
+    "playbook.reflect": (params) => deps.playbook.reflect(params.runId),
+
+    "projectFacts.list": (params) => deps.projectFacts.list(params),
+    "projectFacts.propose": (params) => deps.projectFacts.propose(params),
+    "projectFacts.apply": (params) => deps.projectFacts.apply(params),
+
+    "mcpServers.list": async () => ({ servers: await deps.mcpServers.list() }),
 
     "orchestration.topology": () => deps.orchestration.getTopologySnapshot(),
     "orchestration.scorecard": (params) => ({
       entries: deps.orchestration.computeModelScorecard(params),
     }),
 
-    "maintenance.diagnostics": () => deps.maintenance.diagnostics(),
+    "maintenance.diagnostics": (_params, caller) => {
+      const diagnostics = deps.maintenance.diagnostics();
+      return mayWrite(caller, deps) ? diagnostics : withoutTerminals(diagnostics);
+    },
     "maintenance.reclaim": (params) => deps.maintenance.reclaim(params),
     "maintenance.stopChild": (params) => deps.maintenance.stopChild(params),
   };
@@ -263,15 +285,17 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
       if (!isRpcMethod(method)) {
         throw new NotFoundError("RPC method", method);
       }
+      assertMayCall(method, caller, deps);
       const parsed = RpcMethods[method].params.safeParse(params);
       if (!parsed.success) {
         throw new ValidationError(formatZodError(parsed.error), { cause: parsed.error });
       }
+      const allowed = limitConverse(method, parsed.data, caller, deps);
       const handler = handlers[method] as (
         input: unknown,
         context: RpcCallerContext,
       ) => Promise<unknown> | unknown;
-      return await handler(parsed.data, caller);
+      return await handler(allowed, caller);
     },
   };
 }
@@ -296,22 +320,6 @@ function toCreateCouncilInput(params: CouncilStartParams): CreateCouncilInput {
     thinker: params.thinker,
     verifier: params.verifier,
   };
-}
-
-/**
- * Backend changes handle the owner's tokens and rewrite other tools' settings files on this
- * computer, so a paired device may list and test backends but never change them.
- */
-function requireHostSession(caller: RpcCallerContext): void {
-  if (caller.deviceId !== null) {
-    throw new ConflictError("Only the host session can browse folders");
-  }
-}
-
-function requireThisComputer(caller: RpcCallerContext): void {
-  if (caller.deviceId !== null) {
-    throw new ConflictError("Only this computer can change backends");
-  }
 }
 
 function isRpcMethod(method: string): method is RpcMethod {

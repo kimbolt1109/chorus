@@ -1,7 +1,13 @@
 import { EventEmitter } from "node:events";
 import type { IncomingMessage } from "node:http";
 
-import { PROTOCOL_VERSION, ValidationError, type ServerFrame, type ShellEvent } from "@chorus/core";
+import {
+  DEFAULT_PREFERENCES,
+  PROTOCOL_VERSION,
+  ValidationError,
+  type ServerFrame,
+  type ShellEvent,
+} from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LiveOutputHub, outputKey, terminalKey } from "@/domain/streams/liveOutput.js";
@@ -108,6 +114,7 @@ describe("attachWsSession", () => {
       heartbeatIntervalMs?: number;
       maxPending?: number;
       maxBufferedBytes?: number;
+      mayWrite?: () => boolean;
     },
   ) {
     const { logger } = recordingLogger();
@@ -122,8 +129,25 @@ describe("attachWsSession", () => {
       heartbeatIntervalMs: overrides?.heartbeatIntervalMs ?? 60_000,
       maxPending: overrides?.maxPending,
       maxBufferedBytes: overrides?.maxBufferedBytes,
+      mayWrite: overrides?.mayWrite,
     });
   }
+
+  it("sends a client that comes back the settings again, as no event told it of a change", () => {
+    const socket = new FakeSocket();
+    const session = createSession(socket);
+    rig.store.transaction((tx) => {
+      tx.setValue("preferences", { ...DEFAULT_PREFERENCES, boringSidebar: true });
+    });
+
+    socket.receive({ t: "sub", id: 4, topic: { kind: "preferences" }, afterSeq: 0 });
+
+    expect(socket.sent).toMatchObject([
+      { t: "snap", sub: 4, data: { boringSidebar: true } },
+      { t: "sync", sub: 4 },
+    ]);
+    session.dispose();
+  });
 
   it("answers ping with pong and dispatches req frames", async () => {
     const socket = new FakeSocket();
@@ -248,6 +272,75 @@ describe("attachWsSession", () => {
     expect(socket.sent).toHaveLength(4);
 
     session.dispose();
+  });
+
+  describe("a terminal, for a device without write access", () => {
+    const terminal = terminalKey("term-1");
+    const command = outputKey("thread-1", "item-1");
+    const refusal = {
+      t: "subend",
+      reason: "closed",
+      message: "This device needs write access to watch terminals",
+    };
+
+    it("sends nothing of it and says why, whether or not the terminal exists", () => {
+      const socket = new FakeSocket();
+      liveOutput.append(terminal, "APP_KEY=secret");
+      createSession(socket, { mayWrite: () => false });
+
+      socket.receive({
+        t: "sub",
+        id: 1,
+        topic: { kind: "terminal", terminalId: "term-1" },
+        afterSeq: null,
+      });
+      socket.receive({
+        t: "sub",
+        id: 2,
+        topic: { kind: "terminal", terminalId: "no-such" },
+        afterSeq: null,
+      });
+      liveOutput.append(terminal, "more");
+
+      expect(socket.sent).toEqual([
+        { ...refusal, sub: 1 },
+        { ...refusal, sub: 2 },
+      ]);
+    });
+
+    it("ends the terminals it watches the moment its access is taken away, and nothing else", () => {
+      const socket = new FakeSocket();
+      let allowed = true;
+      liveOutput.append(terminal, "before");
+      liveOutput.append(command, "building");
+      const session = createSession(socket, { mayWrite: () => allowed });
+      socket.receive({
+        t: "sub",
+        id: 1,
+        topic: { kind: "terminal", terminalId: "term-1" },
+        afterSeq: null,
+      });
+      socket.receive({
+        t: "sub",
+        id: 2,
+        topic: { kind: "output", threadId: "thread-1", itemId: "item-1" },
+        afterSeq: null,
+      });
+      session.permissionsChanged();
+      expect(socket.sent.filter((frame) => frame.t === "subend")).toEqual([]);
+
+      allowed = false;
+      session.permissionsChanged();
+      liveOutput.append(terminal, "after");
+      liveOutput.append(command, " done");
+
+      expect(socket.sent).toEqual([
+        { t: "out", sub: 1, mode: "replace", text: "before" },
+        { t: "out", sub: 2, mode: "replace", text: "building" },
+        { ...refusal, sub: 1 },
+        { t: "out", sub: 2, mode: "append", text: " done" },
+      ]);
+    });
   });
 
   it("sends periodic pong heartbeats and stops cleanly on socket close", () => {

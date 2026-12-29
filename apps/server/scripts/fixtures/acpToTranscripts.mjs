@@ -188,7 +188,7 @@ derived(RESUME, `${RESUME}.ndjson`, rows(RESUME, span(1, 21)));
 
 derived("fork-session", `${LOAD}.ndjson`, rows(LOAD, span(1, 2), span(18, 19)));
 
-derived("resume-unknown-session", `${LOAD}.ndjson`, rows(LOAD, span(1, 2), span(24, 25)));
+derived("resume-unknown-session", `${LOAD}.ndjson`, rows(LOAD, span(1, 2), span(24, 27)));
 
 derived("concurrent-session-with-system-prompt", `${CONCURRENT}.ndjson`, [
   ...rows(CONCURRENT, span(1, 2)),

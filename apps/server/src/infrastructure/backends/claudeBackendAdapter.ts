@@ -4,20 +4,24 @@ import type {
   AuthStatus,
   Backend,
   OfficialAccountSnapshot,
+  WrittenBackend,
 } from "@/domain/backends/backendModel.js";
 import {
   applyClaudeCustomProvider,
   applyClaudeOfficialAccount,
   inspectClaudeConfig,
+  isClaudeOnBackend,
 } from "@/domain/backends/claudeBackendConfig.js";
 import type {
   AuthLaunchResult,
   CliAdapter,
   CliEnvironmentSnapshot,
   CommandRunner,
+  KeepOfficialSettings,
 } from "@/domain/backends/backendPorts.js";
 
 import { fileExists, readTextOrNull, writeTextAtomic } from "./atomicFile.js";
+import { switchSettingsFile } from "./settingsSwitch.js";
 
 interface ClaudeAuthJson {
   loggedIn?: boolean;
@@ -64,22 +68,39 @@ export class ClaudeAdapter implements CliAdapter {
     };
   }
 
-  async applyOfficialAccount(snapshots: OfficialAccountSnapshot): Promise<void> {
+  async applyOfficialAccount(
+    snapshots: OfficialAccountSnapshot,
+    written?: WrittenBackend | null,
+  ): Promise<boolean> {
     const raw = await readTextOrNull(this.configPath);
-    const updated = applyClaudeOfficialAccount(raw, snapshots.claudeModel);
+    const updated = applyClaudeOfficialAccount(raw, snapshots.claudeModel, {
+      env: snapshots.claudeEnv,
+      written,
+    });
     await writeTextAtomic(this.configPath, updated, { createInitialBackup: true });
+    return isClaudeOnBackend(raw, written);
   }
 
   async applyCustomProvider(
     profile: Backend,
     alreadyInCustomMode: boolean,
-  ): Promise<Partial<OfficialAccountSnapshot>> {
-    const raw = await readTextOrNull(this.configPath);
-    const result = applyClaudeCustomProvider(raw, profile, alreadyInCustomMode);
-    await writeTextAtomic(this.configPath, result.content, { createInitialBackup: true });
-    return result.capturedOfficialModel !== undefined
-      ? { claudeModel: result.capturedOfficialModel }
-      : {};
+    keep?: KeepOfficialSettings,
+  ): Promise<OfficialAccountSnapshot> {
+    return switchSettingsFile(
+      this.configPath,
+      (raw) => {
+        const result = applyClaudeCustomProvider(raw, profile, alreadyInCustomMode);
+        const { capturedOfficialModel: claudeModel, capturedOfficialEnv: claudeEnv } = result;
+        return {
+          content: result.content,
+          captured: {
+            ...(claudeModel === undefined ? {} : { claudeModel }),
+            ...(claudeEnv === undefined ? {} : { claudeEnv }),
+          },
+        };
+      },
+      keep,
+    );
   }
 
   async launchOfficialAuth(): Promise<AuthLaunchResult> {

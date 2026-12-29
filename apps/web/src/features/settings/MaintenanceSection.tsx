@@ -3,7 +3,6 @@ import type {
   MaintenanceDiagnostics,
   PerformanceProfile,
   Preferences,
-  ReclaimResult,
 } from "@chorus/core";
 import { useEffect, useState } from "react";
 
@@ -17,6 +16,10 @@ import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
 import { GrokBotSetting } from "./GrokBotSetting";
+import { McpServersSetting } from "./McpServersSetting";
+import { ReclaimButton } from "./ReclaimButton";
+import { RECLAIM_EVENTS_AFTER_DAYS, reclaimText } from "./reclaimText";
+import { TerminalJoinSetting } from "./TerminalJoinSetting";
 
 import "./Maintenance.css";
 
@@ -47,7 +50,7 @@ export function MaintenanceSection({
   const toast = useToast();
   const [diagnostics, setDiagnostics] = useState<MaintenanceDiagnostics | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [reclaiming, setReclaiming] = useState(false);
+  const [counting, setCounting] = useState(false);
   const [stopping, setStopping] = useState<string | null>(null);
   const [connectionState, setConnectionState] = useState(client.state);
 
@@ -74,30 +77,31 @@ export function MaintenanceSection({
     };
   }, [client, connectionState]);
 
-  async function reclaim(dryRun: boolean) {
-    setReclaiming(true);
+  function refresh() {
+    client
+      .call("maintenance.diagnostics", {})
+      .then(setDiagnostics)
+      .catch((error: unknown) =>
+        setLoadError(error instanceof Error ? error.message : "Could not read diagnostics."),
+      );
+  }
+
+  async function countReclaimable() {
+    setCounting(true);
     try {
       const result = await client.call("maintenance.reclaim", {
-        dryRun,
-        pruneEventsOlderThanDays: 30,
+        dryRun: true,
+        pruneEventsOlderThanDays: RECLAIM_EVENTS_AFTER_DAYS,
       });
-      toast({
-        kind: "success",
-        title: dryRun ? "Dry run complete" : "Space reclaimed",
-        message: reclaimMessage(result),
-      });
-      if (!dryRun) {
-        const refreshed = await client.call("maintenance.diagnostics", {});
-        setDiagnostics(refreshed);
-      }
+      toast({ kind: "success", title: "Dry run complete", message: reclaimText(result) });
     } catch (error) {
       toast({
         kind: "danger",
-        title: dryRun ? "Could not run the dry run" : "Could not reclaim space",
+        title: "Could not run the dry run",
         message: error instanceof Error ? error.message : "Try again.",
       });
     } finally {
-      setReclaiming(false);
+      setCounting(false);
     }
   }
 
@@ -153,7 +157,7 @@ export function MaintenanceSection({
       <div className="pref pref--single">
         <Switch
           label="Lean team agents"
-          description="Workers, reviewers and judges on Claude Code start without your hooks, plugins and MCP servers, about 500 MB less each. The lead and your own threads keep them."
+          description="Workers, reviewers, judges and council voices on Claude Code and Codex start without your hooks, plugins and MCP servers, up to 500 MB less each. The lead and your own threads keep them. If a hook can stop a tool, council voices and Codex workers keep all hooks, and no allow rules count where such a hook is left out."
           checked={preferences.leanTeamAgents}
           disabled={busy}
           onChange={(leanTeamAgents) =>
@@ -162,25 +166,16 @@ export function MaintenanceSection({
         />
       </div>
 
+      <McpServersSetting preferences={preferences} busy={busy} onSave={onSave} />
+
       <GrokBotSetting />
+
+      <TerminalJoinSetting preferences={preferences} busy={busy} onSave={onSave} />
 
       <div className="maint__card" role="group" aria-label="Diagnostics">
         <header className="maint__head">
           <h3>Diagnostics</h3>
-          <Button
-            variant="ghost"
-            icon="refresh"
-            onClick={() => {
-              client
-                .call("maintenance.diagnostics", {})
-                .then(setDiagnostics)
-                .catch((error: unknown) =>
-                  setLoadError(
-                    error instanceof Error ? error.message : "Could not read diagnostics.",
-                  ),
-                );
-            }}
-          >
+          <Button variant="ghost" icon="refresh" onClick={refresh}>
             Refresh
           </Button>
         </header>
@@ -218,21 +213,14 @@ export function MaintenanceSection({
             <div className="maint__actions">
               <Button
                 variant="secondary"
-                disabled={reclaiming}
-                loading={reclaiming}
-                loadingLabel="Reclaiming…"
-                onClick={() => void reclaim(true)}
+                disabled={counting}
+                loading={counting}
+                loadingLabel="Counting…"
+                onClick={() => void countReclaimable()}
               >
                 Dry run
               </Button>
-              <Button
-                variant="danger"
-                icon="trash"
-                disabled={reclaiming}
-                onClick={() => void reclaim(false)}
-              >
-                Reclaim space
-              </Button>
+              <ReclaimButton disabled={counting} onReclaimed={refresh} />
             </div>
           </>
         )}
@@ -288,11 +276,4 @@ export function MaintenanceSection({
       </details>
     </div>
   );
-}
-
-function reclaimMessage(result: ReclaimResult): string {
-  if (result.dryRun) {
-    return `${result.prunedEvents.toLocaleString()} events and ${result.prunedUsageRecords.toLocaleString()} usage rows can be pruned, about ${formatBytes(result.reclaimedBytes)}.`;
-  }
-  return `${formatBytes(result.reclaimedBytes)} freed; the database is now ${formatBytes(result.afterBytes)}.`;
 }

@@ -1,11 +1,15 @@
 import {
   dotSpriteForProfile,
+  needsDeliberateApproval,
   type DotSpriteId,
   type OrchestrationLayer,
   type ProviderEntry,
   type TeamRun,
 } from "@chorus/core";
 
+import { threadFolder } from "@/app/launch.js";
+
+import { approvalFacts, type ApprovalFacts } from "./approvalFacts.js";
 import { spriteForProfileId, type TuiState } from "./viewState.js";
 
 export type ApprovalItem =
@@ -17,6 +21,9 @@ export type ApprovalItem =
       readonly title: string;
       readonly detail: string;
       readonly sprite: DotSpriteId;
+      /** It leaves the project or the sandbox, so the one key of this screen does not allow it. */
+      readonly isDeliberate: boolean;
+      readonly facts: ApprovalFacts;
       readonly allowOptionId: string | null;
       readonly denyOptionId: string | null;
     }
@@ -111,6 +118,7 @@ export function deriveApprovalItems(state: TuiState): ApprovalItem[] {
           reqState.request.options.find(
             (opt) => opt.kind === "reject_once" || opt.kind === "reject_always",
           ) ?? null;
+        const folder = threadFolder(state.shell.projects, snapshot.thread);
         items.push({
           kind: "thread_request",
           id: `req:${snapshot.thread.id}:${reqState.request.id}`,
@@ -119,6 +127,8 @@ export function deriveApprovalItems(state: TuiState): ApprovalItem[] {
           title: reqState.request.title,
           detail: reqState.request.detail || snapshot.thread.title || snapshot.thread.id,
           sprite,
+          isDeliberate: needsDeliberateApproval(reqState.request, folder),
+          facts: approvalFacts(reqState.request, folder),
           allowOptionId: allowOpt?.id ?? null,
           denyOptionId: denyOpt?.id ?? null,
         });
@@ -131,6 +141,8 @@ export function deriveApprovalItems(state: TuiState): ApprovalItem[] {
           title: reqState.request.title,
           detail: snapshot.thread.title || snapshot.thread.id,
           sprite,
+          isDeliberate: false,
+          facts: { warnings: [], notes: [] },
           allowOptionId: null,
           denyOptionId: null,
         });

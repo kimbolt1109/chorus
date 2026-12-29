@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { ValidationError, type RequestOption } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
@@ -38,6 +39,25 @@ describe("offeredOptions", () => {
       { id: "deny", label: "Deny", kind: "reject_once" },
     ]);
   });
+
+  const always = { optionId: "always", name: "Always allow", kind: "allow_always" };
+
+  it("leaves out what outlasts a session whose folder is thrown away", () => {
+    const options = offeredOptions(params({}, [ALLOW, always, DENY]), { sessionGrantsOnly: true });
+    expect(options.map(({ id }) => id)).toEqual(["allow", "deny"]);
+  });
+
+  it("uses the flavor's words for a lasting grant, and the agent's own without them", () => {
+    const label = (nameLastingGrant?: (toolCall: { kind?: string }) => string) =>
+      offeredOptions(params({ kind: "edit" }, [ALLOW, always]), { nameLastingGrant }).map(
+        (option) => option.label,
+      );
+    expect(label(({ kind }) => `Always allow ${kind} here`)).toEqual([
+      "Allow",
+      "Always allow edit here",
+    ]);
+    expect(label()).toEqual(["Allow", "Always allow"]);
+  });
 });
 
 describe("isInteractionRequest", () => {
@@ -77,6 +97,19 @@ describe("buildApproval", () => {
     expect(approval.diff).toBeUndefined();
   });
 
+  it("says where a command runs when that is not the session's folder", () => {
+    const session = resolve("/work/ledger");
+    const cwdFor = (rawInput: object) => {
+      const p = params({ kind: "execute", rawInput: { command: "npm test", ...rawInput } });
+      const ids = { ...IDS, sessionCwd: session };
+      return buildApproval(p, offeredOptions(p), genericToolFacts(p.toolCall), ids).cwd;
+    };
+    expect(cwdFor({ cwd: resolve("/other") })).toBe(resolve("/other"));
+    expect(cwdFor({ workdir: resolve("/other") })).toBe(resolve("/other"));
+    expect(cwdFor({ cwd: session })).toBeUndefined();
+    expect(cwdFor({})).toBeUndefined();
+  });
+
   it("describes an edit with its files and a unified diff", () => {
     const approval = approvalFor(
       params({
@@ -89,6 +122,19 @@ describe("buildApproval", () => {
     expect(approval.subject).toBe("file_change");
     expect(approval.detail).toBe("C:\\lab\\agy\\strict.txt");
     expect(approval.diff).toContain("+x");
+  });
+
+  it("shows the line an edit changes within the first lines of its diff", () => {
+    const lines = Array.from({ length: 5000 }, (_, index) => `line ${index}`);
+    const oldText = lines.join("\n");
+    lines[4000] = "the new line";
+    const newText = lines.join("\n");
+    const approval = approvalFor(
+      params({ kind: "edit", content: [{ type: "diff", path: "big.ts", oldText, newText }] }),
+    );
+    const shown = approval.diff?.split("\n").slice(0, 12);
+    expect(shown).toContain("-line 4000");
+    expect(shown).toContain("+the new line");
   });
 
   it.each([
@@ -107,11 +153,11 @@ describe("buildApproval", () => {
     expect(approvalFor(params({ name: "tool_x" })).title).toBe("tool_x");
   });
 
-  it("cuts a very long command", () => {
+  it("shows a very long command in full", () => {
     const approval = approvalFor(
       params({ kind: "execute", rawInput: { command: "x".repeat(5000) } }),
     );
-    expect(approval.detail).toHaveLength(2000);
+    expect(approval.detail).toHaveLength(5000);
   });
 });
 

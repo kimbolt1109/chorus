@@ -1,5 +1,19 @@
+import type { Preferences } from "@chorus/core";
+
 export function platformModifier(): "Control" | "Meta" {
   return /Mac|iPhone|iPad|iPod/i.test(navigator.platform) ? "Meta" : "Control";
+}
+
+/** Whether a key press in a message box sends it, by the owner's choice of send key. */
+export function isSendKey(
+  event: Pick<KeyboardEvent, "key" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey">,
+  sendKey: Preferences["sendKey"],
+): boolean {
+  if (event.key !== "Enter") return false;
+  if (sendKey === "mod-enter") {
+    return platformModifier() === "Meta" ? event.metaKey : event.ctrlKey;
+  }
+  return !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
 }
 
 /**

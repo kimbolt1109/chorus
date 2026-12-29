@@ -197,7 +197,7 @@ describe("UniversalTerminalAdapter", () => {
 
   it("reports missing helper with rebuild guidance on ENOENT", async () => {
     const adapter = new UniversalTerminalAdapter({ helperPath });
-    await expect(adapter.listTerminals()).rejects.toThrow(/rebuild with `npm run build`/);
+    await expect(adapter.listTerminals()).rejects.toThrow(/`pnpm run build`.*csc\.exe/);
   });
 });
 

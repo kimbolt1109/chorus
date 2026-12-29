@@ -21,6 +21,14 @@ export const RuntimeRequestSchema = z.discriminatedUnion("kind", [
     title: z.string(),
     /** Command text, file path list, or tool input preview. */
     detail: z.string(),
+    /** Which shell reads the command, when the provider says so; they quote differently. */
+    shell: z.enum(["posix", "powershell"]).optional(),
+    /** The folder the command runs in, when that is not the session's own. */
+    cwd: z.string().optional(),
+    /** Why the agent asks, in its own words: plain text on one line, not to be trusted. */
+    reason: z.string().optional(),
+    /** The command asks to run without the sandbox that holds the agent's other commands. */
+    leavesSandbox: z.boolean().optional(),
     /** Unified diff when the provider supplies one. */
     diff: z.string().optional(),
     options: z.array(RequestOptionSchema).min(1),
@@ -70,7 +78,12 @@ export const AdapterEventSchema = z.discriminatedUnion("type", [
     cliVersion: z.string().optional(),
     detail: z.string().optional(),
   }),
-  z.object({ type: z.literal("turn.started"), nativeTurnId: z.string().optional() }),
+  z.object({
+    type: z.literal("turn.started"),
+    nativeTurnId: z.string().optional(),
+    /** True when the CLI started this turn by itself, with no input from us. */
+    unprompted: z.boolean().optional(),
+  }),
   z.object({ type: z.literal("item.updated"), item: TurnItemSchema }),
   /** Live command output chunk; NOT persisted (goes to the output channel only). */
   z.object({ type: z.literal("output.delta"), itemId: z.string().min(1), text: z.string() }),
@@ -82,7 +95,10 @@ export const AdapterEventSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("tokens.updated"), tokens: TokenUsageSchema }),
   z.object({ type: z.literal("quota.updated"), usage: UsageSnapshotSchema }),
-  /** Every terminal path settles open items and requests before emitting this. */
+  /**
+   * Every terminal path settles open items and requests before emitting this, except those of
+   * background agents and programs while the session goes on.
+   */
   z.object({
     type: z.literal("turn.terminal"),
     status: z.enum(["completed", "interrupted", "failed"]),
@@ -91,8 +107,18 @@ export const AdapterEventSchema = z.discriminatedUnion("type", [
     /** False when the native session is unusable afterwards and must be reopened. */
     sessionReusable: z.boolean(),
   }),
-  /** Work that outlives a turn (background subagents/tasks). count 0 means fully idle. */
-  z.object({ type: z.literal("background.updated"), pendingCount: z.number().int().nonnegative() }),
+  /** Work that outlives a turn (subagents, tasks, programs). count 0 means fully idle. */
+  z.object({
+    type: z.literal("background.updated"),
+    pendingCount: z.number().int().nonnegative(),
+    /** How many of those are agents, whose work belongs to their turn; all of them when absent. */
+    agentCount: z.number().int().nonnegative().optional(),
+  }),
+  /**
+   * The CLI is at work on something it cannot show yet. Only the wait for a silent turn reads it:
+   * it is not stored and not sent to clients. At most one every ten seconds.
+   */
+  z.object({ type: z.literal("alive") }),
 ]);
 export type AdapterEvent = z.infer<typeof AdapterEventSchema>;
 export type AdapterEventType = AdapterEvent["type"];

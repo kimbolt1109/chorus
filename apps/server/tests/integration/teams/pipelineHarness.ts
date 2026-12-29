@@ -26,6 +26,8 @@ import { createChorusApp, type ChorusApp } from "@/index.js";
 
 import { createRepo, createTempDir, hermeticEnv, type TempRepo } from "@tests/support/gitRepo.js";
 
+import { WAIT_TIMEOUT_MS } from "./teamHarness.js";
+
 const SILENT = (): void => undefined;
 
 interface Mirror {
@@ -94,7 +96,7 @@ class PipelineClient {
   waitForRun(
     runId: string,
     predicate: (run: TeamRun) => boolean,
-    timeoutMs = 30_000,
+    timeoutMs = WAIT_TIMEOUT_MS,
   ): Promise<TeamRun> {
     return this.waitFor(
       runId,
@@ -114,7 +116,7 @@ class PipelineClient {
     runId: string,
     taskId: string,
     predicate: (task: TeamTask) => boolean,
-    timeoutMs = 30_000,
+    timeoutMs = WAIT_TIMEOUT_MS,
   ): Promise<TeamTask> {
     return this.waitFor(
       runId,

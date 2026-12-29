@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 
 import { TokenVaultError, type TokenVault } from "@/domain/backends/tokenVault.js";
+import { windowsProgram } from "@/infrastructure/process/windowsPrograms.js";
 
 /** What a PowerShell run produced. `exitCode` is null when the process was killed. */
 export interface PowerShellResult {
@@ -98,10 +99,14 @@ function runPowerShell(
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<PowerShellResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
-      windowsHide: true,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const child = spawn(
+      windowsProgram("powershell"),
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      {
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
     const chunks: Buffer[] = [];
     const timer = setTimeout(() => {
       child.kill();

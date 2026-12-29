@@ -220,6 +220,12 @@ function Workspace() {
         ]
       : []),
     {
+      id: "playbook",
+      title: "Go to Playbook",
+      icon: "list",
+      run: () => navigate("/playbook"),
+    },
+    {
       id: "sidebar",
       title: "Toggle sidebar",
       icon: "menu",

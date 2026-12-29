@@ -52,3 +52,78 @@ deletes files created since. Review of the first implementation found three ways
 - The `infrastructure/git*` code is split by dependency direction: `git-core` (runner, errors,
   repository facts), `git-parsing`, `git-snapshots`, `github`, then `git` (the composition and the
   remaining operations).
+
+## 2026-12-27: one index kept per worktree
+
+Reading every file for each snapshot was the measured need. On a repository of 2,000 files, under
+the load of a busy machine, a snapshot took 2.3 s; with the index of the last one it takes 1.0 s.
+
+- A snapshot copies `chorus-index-<settings>-<attributes>` from the worktree's own git directory to
+  a temporary file, runs `read-tree -m -i HEAD`, stages, writes the tree and renames its index into
+  place. The owner's index is never read or written. Without a kept index, or with one that git
+  rejects, it reads every file as before.
+- The name holds a hash of the `core.*` and `filter.*` settings and of the repository's attribute
+  files, because the same bytes become another blob when these change. Attribute files that are
+  ignored, or that belong to the user or the system, are not covered.
+- The kept index is dated two seconds before its snapshot began. Git trusts a file's size and time
+  only when they are older than the index, so an edit during a snapshot is read again by the next.
+- An edit that keeps both the size and the modification time of a file is not seen, as with
+  `git status`.
+
+## 2026-12-27: when checkpoints are deleted
+
+- Deleting a thread deletes its checkpoints. A merged team run deletes its own and those of its
+  threads.
+- The checkpoints of a chat that is kept go only when the owner agrees to a reclaim that shows how
+  many are older than thirty days. No timer deletes them. Those runs lose `checkpointRef`, so no
+  client offers a revert that cannot work.
+- Only the refs are deleted. Git frees the space at its next garbage collection.
+
+## 2026-12-27: how the worktree of a deleted thread goes
+
+- Git deletes 40,000 small ignored files in 20 to 31 s, about as long as a client waits for an
+  answer. So the worktree is moved to `worktrees/.deleted` in one step, git forgets it, the client
+  gets its answer, and the files are deleted afterwards, one folder at a time. What a stop
+  interrupts goes at the next start.
+- The move leaves a worktree whole that a program still has open, where `git worktree remove` had
+  deleted part of it. After eight seconds of trying it is kept and named.
+- Only the record of that worktree is dropped. `git worktree prune` would also drop those of
+  worktrees on a disk that is not connected.
+
+## 2026-12-27: what git leaves of a worktree it removed
+
+- `git worktree remove` forgets a worktree also when it could not delete all of it: a junction, or
+  a file or folder that a program has open. When the folder is below Uriel's `worktrees`, what is left
+  is moved to `worktrees/.deleted` at once and deleted afterwards, so Finish and Cancel do not wait
+  for it. With programs open in two folders, Cancel took 36 s while it waited and takes 2.3 s now;
+  the clients give up after 30 s.
+- The worktrees of a repository are made and removed in turns. So the files are moved out before git
+  is asked to remove one: at once, or one by one when a program has something in it open. Else git
+  deletes them in its turn, and with 15,000 of them the next worktree took 3.1 s instead of 0.16 s.
+- What a program has open cannot be moved. It stays with a file `.uriel-removed` in it, and goes when
+  the program ends, when the run is finished or cancelled, or when Uriel starts again.
+- Only a folder with that file is deleted unasked. A folder that git does not know for another
+  reason, such as somebody's `git worktree prune`, may hold files that are in no copy. It stays, and
+  the run names it.
+
+## 2026-12-28: a restore stops at links
+
+Git takes an NTFS junction for a plain folder. It lists what is behind one as files of the working
+tree, so a restore deleted the owner's files behind a junction made after the checkpoint, and
+`checkout-index -f` empties a junction that stands where a file is due.
+
+- Nothing is written or deleted behind a link in a parent folder, wherever it leads.
+- A link is taken away itself only where the checkpoint has a file, or a folder of its own with
+  files. All that the checkpoint has there is then written, also the files that looked unchanged
+  through the link. The owner is told where every such link led: nothing else keeps that.
+- Any other link stays, also a new one where the checkpoint has nothing: the owner may have made it,
+  such as a linked `node_modules`. It is named when git would list a file behind it, and of a link
+  that was there then the files that differ are named. The price: the files behind a link that a
+  team's check left in a task folder are committed with the next work there, unless git ignores them.
+- The last line of a checkpoint's message lists which of its folders were links
+  (`Linked-Folders`), because its tree holds the files behind them like any others. The time a link
+  was made cannot say it: one that was only made again is newer, but the checkpoint's files there
+  came through a link all the same. With a checkpoint made before this, every link stays.
+- `resetWorktreeClean`, which only ever runs in Uriel's own worktrees, first takes away the links that
+  stand where a file or folder of the commit is due. Git's own reset and clean go through them.
+- Snapshots still go through junctions, as `git add` does.

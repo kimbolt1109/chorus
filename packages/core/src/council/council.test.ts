@@ -8,9 +8,15 @@ import {
   parseCouncilVerificationBlock,
 } from "./councilBlocks.js";
 import type { Council, CouncilEvent } from "./councilModel.js";
-import { buildCrossCheckPrompt, buildFuguDecomposePrompt } from "./councilPrompts.js";
+import {
+  buildChairDecisionPrompt,
+  buildCrossCheckPrompt,
+  buildFuguDecomposePrompt,
+  buildVerifierPrompt,
+} from "./councilPrompts.js";
 import { extractGatewayPrompt, resolveGatewayModel } from "./openaiContract.js";
-import { rankCouncilVoices, reduceCouncil } from "./reduceCouncil.js";
+import { reduceCouncil } from "./reduceCouncil.js";
+import { rankCouncilVoices } from "./voiceRanking.js";
 
 describe("council block parsers", () => {
   it("parses uriel-plan and legacy chorus-answer blocks cleanly", () => {
@@ -44,15 +50,37 @@ describe("council block parsers", () => {
   });
 
   it("rejects a verification block that marks passed: true while a check is unmet", () => {
+    const expected = { labels: ["A", "B"], acceptanceChecks: ["build"] };
     const bad = parseCouncilVerificationBlock(
       '```uriel-verification\n{"passed":true,"winningLabel":"A","score":90,"checks":[{"check":"build","met":false,"evidence":"failed"}],"requiredFixes":[]}\n```',
+      expected,
     );
     expect(bad.ok).toBe(false);
 
     const good = parseCouncilVerificationBlock(
       '```uriel-verification\n{"passed":false,"winningLabel":"B","score":65,"checks":[{"check":"build","met":false,"evidence":"ts error"}],"requiredFixes":["fix type"]}\n```',
+      expected,
     );
     expect(good.ok).toBe(true);
+  });
+
+  it("keeps a block whole when a string inside it holds a code fence", () => {
+    const answer = parseCouncilAnswerBlock(
+      '```uriel-answer\n{"position":"Wrap it in ``` fences","confidence":"high","keyPoints":[]}\n```\nThat is all.',
+    );
+    expect(answer.ok).toBe(true);
+    if (answer.ok) expect(answer.data.position).toBe("Wrap it in ``` fences");
+  });
+
+  it.each([
+    ["at the end of the reply", ""],
+    ["before another code block", "\n```sh\nls\n```"],
+  ])("accepts a block closed on its JSON line %s", (_where, after) => {
+    const answer = parseCouncilAnswerBlock(
+      `\`\`\`uriel-answer\n{"position":"Yes","confidence":"high","keyPoints":[]}\`\`\`${after}`,
+    );
+    expect(answer.ok).toBe(true);
+    if (answer.ok) expect(answer.data.position).toBe("Yes");
   });
 
   it("parses uriel-decision blocks", () => {
@@ -83,6 +111,43 @@ describe("council anonymity & prompts", () => {
     expect(prompt.toLowerCase()).not.toContain("codex");
     expect(prompt.toLowerCase()).not.toContain("gemini");
     expect(prompt.toLowerCase()).not.toContain("opencode");
+  });
+
+  it("gives the judges the request's context and every changed position", () => {
+    const context = "The database lives on a network share.";
+    const block = { position: "Yes", confidence: "high" as const, keyPoints: [] };
+    const answers = [{ label: "A", rawText: "Enable WAL.", block }];
+    const critiques = [
+      {
+        label: "B",
+        block: {
+          ranking: ["A"],
+          notes: [],
+          changedPosition: true,
+          revisedPosition: "Keep the rollback journal",
+        },
+      },
+    ];
+    const question = "Should we use SQLite WAL mode?";
+    const cross = buildCrossCheckPrompt({
+      question,
+      context,
+      ownLabel: "B",
+      ownAnswer: "No.",
+      otherAnswers: [{ label: "A", rawText: "Enable WAL.", position: "Yes" }],
+    });
+    const verifier = buildVerifierPrompt({ question, context, plan: null, answers, critiques });
+    const chair = buildChairDecisionPrompt({
+      question,
+      context,
+      format: "council",
+      plan: null,
+      answers,
+      critiques,
+      verifications: [],
+    });
+    for (const prompt of [cross, verifier, chair]) expect(prompt).toContain(context);
+    for (const prompt of [verifier, chair]) expect(prompt).toContain("Keep the rollback journal");
   });
 
   it("includes voice count and uriel-plan tag in Fugu decompose prompt", () => {

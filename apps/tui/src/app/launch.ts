@@ -99,6 +99,16 @@ export function projectForThread(shell: ShellSnapshot, thread: Thread): Project 
   return shell.projects.find((project) => project.id === thread.projectId) ?? null;
 }
 
+/** The folder a thread's agent works in, or null when nothing here says which. */
+export function threadFolder(
+  projects: readonly Project[],
+  thread: Pick<Thread, "projectId" | "worktree" | "scratch" | "scratchDir">,
+): string | null {
+  if (thread.worktree !== null) return thread.worktree.path;
+  if (thread.scratch && thread.scratchDir !== null) return thread.scratchDir;
+  return projects.find(({ id }) => id === thread.projectId)?.path ?? null;
+}
+
 /**
  * Picks the provider a new thread starts with: the project's or the owner's preference when it is
  * usable, then the first enabled tool that is installed, signed in and lists models, then a tool

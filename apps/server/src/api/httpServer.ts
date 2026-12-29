@@ -1,18 +1,20 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 
-import { PROTOCOL_VERSION } from "@chorus/core";
+import { ConflictError, PROTOCOL_VERSION } from "@chorus/core";
 import { WebSocketServer, type WebSocket } from "ws";
 import { z } from "zod";
 
 import type { AttachmentStorePort } from "@/domain/attachments/attachmentPort.js";
 import type { AuthServicePort } from "@/domain/auth/authPort.js";
+import type { TerminalJoin } from "@/domain/auth/terminalJoin.js";
 import type {
   ScheduleServicePort,
   WorkflowServicePort,
 } from "@/domain/automation/automationPorts.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
 import type { CouncilServicePort } from "@/domain/council/councilPorts.js";
+import type { McpHubRoutePort } from "@/domain/mcpHub/mcpHubPorts.js";
 import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { StreamHub } from "@/domain/streams/streamHub.js";
@@ -27,8 +29,11 @@ import {
   PayloadTooLargeError,
   readBody,
   sendJson,
+  tokenSource,
 } from "./httpCodec.js";
+import { handleMcpHubRequest } from "./mcpHubRoute.js";
 import { handleOpenAiGatewayRequest } from "./openaiGatewayRoute.js";
+import { CLOSE_GRACE_MS, followConnections } from "./openConnections.js";
 import { handlePreviewRequest } from "./previewRoutes.js";
 import { toWireError, type RpcRouter } from "./rpcRouter.js";
 import { handleTeamMcpRequest } from "./teamMcpRoute.js";
@@ -57,11 +62,15 @@ export interface PairRateLimitOptions {
 
 export interface HttpServerDeps {
   auth: AuthServicePort;
+  /** Present on a real app: says when terminals that joined have to go. */
+  terminalJoin?: Pick<TerminalJoin, "onEnded">;
   attachments: AttachmentStorePort;
   rpc: RpcRouter;
   streamHub: StreamHub;
   liveOutput: LiveOutputHub;
   teamBridge?: TeamBridgePort;
+  /** Present on a real app's own listener; the hub route answers 404 when it is missing. */
+  mcpHub?: McpHubRoutePort;
   /** Present on a real app; the API harnesses omit them and the hook route then answers 404. */
   workflows?: WorkflowServicePort;
   schedules?: ScheduleServicePort;
@@ -77,18 +86,22 @@ export interface HttpServerDeps {
   maxWsPending?: number;
   maxWsBufferedBytes?: number;
   pairRateLimit?: PairRateLimitOptions;
+  closeGraceMs?: number;
   now?: () => number;
 }
 
 export interface HttpServerHandle {
   readonly server: Server;
+  /** Cuts everyone off at once; only a request in flight gets a moment to end. */
   close(): Promise<void>;
 }
 
 interface ActiveWsSession {
   ws: WebSocket;
   dispose: () => void;
+  permissionsChanged: () => void;
   deviceId: string | null;
+  joined: boolean;
   revoked: boolean;
 }
 
@@ -107,24 +120,43 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
   const activeSessions = new Set<ActiveWsSession>();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
   let closePromise: Promise<void> | null = null;
+  const shutOut = (entry: ActiveWsSession, reason: string): void => {
+    entry.revoked = true;
+    // Allow the revocation RPC to acknowledge a device revoking its own session.
+    setImmediate(() => {
+      entry.dispose();
+      entry.ws.close(4401, reason);
+    });
+  };
   const unsubscribeRevocation = deps.auth.onDeviceRevoked((deviceId) => {
     for (const entry of activeSessions) {
-      if (entry.deviceId !== deviceId) continue;
-      entry.revoked = true;
-      // Allow the revocation RPC to acknowledge a device revoking its own session.
-      setImmediate(() => {
-        entry.dispose();
-        entry.ws.close(4401, "device revoked");
-      });
+      if (entry.deviceId === deviceId) shutOut(entry, "device revoked");
+    }
+  });
+  const unsubscribeJoin = deps.terminalJoin?.onEnded(() => {
+    for (const entry of activeSessions) {
+      if (entry.joined) shutOut(entry, "terminals may no longer join");
+    }
+  });
+  const unsubscribePermissions = deps.auth.onDevicePermissionsChanged((deviceId) => {
+    for (const entry of activeSessions) {
+      if (entry.deviceId === deviceId) entry.permissionsChanged();
     }
   });
 
   const server = createServer((req, res) => {
+    if (closePromise !== null) {
+      const error = toWireError(new ConflictError("Server is shutting down"));
+      sendJson(res, 503, { error }, { connection: "close" });
+      return;
+    }
     void handleHttpRequest(req, res).catch((error: unknown) => {
       logger.error("Unhandled HTTP error", { method: req.method, error });
       sendJson(res, httpStatusForError(error), { error: toWireError(error) });
     });
   });
+
+  const connections = followConnections(server);
 
   server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = parseRequestUrl(req);
@@ -144,7 +176,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
 
     const token = extractAuthToken(req, url);
     wss.handleUpgrade(req, socket, head, (ws) => {
-      const identity = token === null ? null : deps.auth.authenticateToken(token);
+      const identity = token === null ? null : deps.auth.authenticateToken(token, tokenSource(req));
       if (identity === null) {
         ws.close(4401, "unauthorized");
         return;
@@ -152,14 +184,17 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
       const entry: ActiveWsSession = {
         ws,
         deviceId: identity.deviceId,
+        joined: identity.joined === true,
         revoked: false,
         dispose: () => {},
+        permissionsChanged: () => {},
       };
       const handle = attachWsSession(ws, {
         rpc: deps.rpc,
         streamHub: deps.streamHub,
         liveOutput: deps.liveOutput,
         caller: identity,
+        mayWrite: () => deps.auth.getDevicePermissions(identity.deviceId).filesystemWrite,
         logger,
         heartbeatIntervalMs: deps.heartbeatIntervalMs,
         maxPending: deps.maxWsPending,
@@ -167,6 +202,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
         isAuthorized: () => !entry.revoked,
       });
       entry.dispose = handle.dispose;
+      entry.permissionsChanged = handle.permissionsChanged;
       activeSessions.add(entry);
       const forget = (): void => {
         activeSessions.delete(entry);
@@ -222,6 +258,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
 
     const mcpHandled = await handleTeamMcpRequest(req, res, url, deps.teamBridge, logger);
     if (mcpHandled) return;
+    if (await handleMcpHubRequest(req, res, url, deps.mcpHub)) return;
 
     const gatewayHandled = await handleOpenAiGatewayRequest(req, res, url, {
       auth: deps.auth,
@@ -294,6 +331,8 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
   function close(): Promise<void> {
     if (closePromise !== null) return closePromise;
     unsubscribeRevocation();
+    unsubscribePermissions();
+    unsubscribeJoin?.();
     closePromise = (async () => {
       for (const entry of [...activeSessions]) {
         entry.dispose();
@@ -302,18 +341,8 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
         }
       }
       activeSessions.clear();
-      await new Promise<void>((resolve) => {
-        wss.close(() => resolve());
-      });
-      if (server.listening) {
-        await new Promise<void>((resolve, reject) => {
-          server.close((error) => {
-            if (error !== undefined && error !== null) reject(error);
-            else resolve();
-          });
-          server.closeIdleConnections();
-        });
-      }
+      wss.close();
+      await connections.close(deps.closeGraceMs ?? CLOSE_GRACE_MS);
     })();
     return closePromise;
   }

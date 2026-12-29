@@ -1,13 +1,8 @@
 import {
   buildFixPrompt,
-  buildReviewerPrompt,
-  mergeIssues,
   TaskResultSchema,
-  VerdictBlockSchema,
   type Project,
   type ReviewIssue,
-  type ReviewVerdict,
-  type TeamAction,
   type TeamRun,
   type TeamTask,
 } from "@chorus/core";
@@ -17,36 +12,41 @@ import type { Store } from "@/domain/persistence/store.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { noteBranchAuthor } from "./branchAuthorship.js";
+import { assertSafeToOpen, FolderRefusedError } from "./folderGuard.js";
+import type { FolderSettings } from "./folderSettings.js";
+import { putDownForQuota } from "./quotaStops.js";
 import type { TeamBridge } from "./teamBridge.js";
+import type { TeamChecks } from "./teamChecks.js";
 import {
   completeWithChanges,
   NOOP_HANDOFF_RECORDER,
-  readOnlyHandoff,
   workerHandoff,
   type ChangeScope,
 } from "./teamHandoffs.js";
-import type { TeamIntegration } from "./teamIntegration.js";
+import type { MergedTask, TeamIntegration } from "./teamIntegration.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import type { HandoffRecorderPort } from "./teamPorts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
-import { runStructuredTurn } from "./teamStructuredTurn.js";
+import { isOutOfQuota, runStructuredTurn } from "./teamStructuredTurn.js";
 
 export interface TeamReviewMergeRunnerDeps {
   store: Store;
   persistence: TeamPersistence;
   threads: ThreadServicePort;
   git: WorkspaceGit;
+  folderSettings: Pick<FolderSettings, "changed">;
   bridge: TeamBridge;
   integration: TeamIntegration;
   pool: TeamSessionPool;
   logger?: Logger;
-  /** Records each reviewer and fix turn as a GrokBot handoff; omitted means nothing is recorded. */
+  /** Records each fix turn as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
+  /** Uriel's own runs of the check command. */
+  checks: TeamChecks;
 }
 
-type StartReviewsAction = Extract<TeamAction, { type: "start_reviews" }>;
-
-/** Executes review rounds, worker fix turns (`send_back`), and task branch merges. */
+/** Executes worker fix turns (`send_back`) and task branch merges. */
 export class TeamReviewMergeRunner {
   private readonly logger: Logger;
   private readonly handoffs: HandoffRecorderPort;
@@ -54,28 +54,6 @@ export class TeamReviewMergeRunner {
   constructor(private readonly deps: TeamReviewMergeRunnerDeps) {
     this.logger = deps.logger ?? getLogger("teams.reviewMerge");
     this.handoffs = deps.handoffs ?? NOOP_HANDOFF_RECORDER;
-  }
-
-  dispatchReviews(
-    run: TeamRun,
-    project: Project,
-    task: TeamTask,
-    action: StartReviewsAction,
-    signal: AbortSignal,
-    onSettled: () => void,
-  ): void {
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-      ...current,
-      status: "in_review",
-      reviewRound: action.round,
-      escalation: null,
-    }));
-    for (const reviewer of action.reviewers) {
-      this.deps.pool.increment("reviewers", reviewer.ref.profileId);
-    }
-    this.deps.pool.track(
-      this.runReviewRound(run, project, task, action, signal).finally(onSettled),
-    );
   }
 
   dispatchSendBack(
@@ -88,7 +66,7 @@ export class TeamReviewMergeRunner {
     const threadId = task.activeThreadId;
     const assignee = task.assignee;
     if (threadId === null || assignee === null) {
-      this.deps.pool.escalateTask(
+      this.deps.pool.escalateInPass(
         run.id,
         task.id,
         "Cannot send review feedback back: missing worker thread",
@@ -120,185 +98,37 @@ export class TeamReviewMergeRunner {
     signal: AbortSignal,
     onSettled: () => void,
   ): void {
-    this.deps.pool.active.merging = true;
     this.deps.persistence.updateTask(run.id, task.id, (current) => ({
       ...current,
       status: "merging",
       escalation: null,
+      mergeGap: undefined,
     }));
+    this.deps.pool.active.merging = true;
 
     this.deps.pool.track(
-      this.runMerge(run, project, task, signal).finally(() => {
+      this.runMerge(run, project, task, signal, onSettled).finally(() => {
         this.deps.pool.active.merging = false;
         onSettled();
       }),
     );
   }
 
-  private async runReviewRound(
-    run: TeamRun,
-    project: Project,
-    task: TeamTask,
-    action: StartReviewsAction,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const slots = action.reviewers.map((reviewer) => ({
-      profileId: reviewer.ref.profileId,
-      released: false,
-    }));
-    const releaseSlot = (index: number): void => {
-      const slot = slots[index];
-      if (slot === undefined || slot.released) return;
-      slot.released = true;
-      this.deps.pool.decrement("reviewers", slot.profileId);
-    };
-
-    try {
-      const workerThread =
-        task.activeThreadId === null ? null : this.deps.store.getThread(task.activeThreadId);
-      const fallbackWorktree =
-        task.pipeline?.worktreePath != null && task.branch !== null
-          ? {
-              path: task.pipeline.worktreePath,
-              branch: task.branch,
-              baseRef: task.pipeline.baseRef ?? run.baseRef ?? "HEAD",
-            }
-          : null;
-      const reviewWorktree = workerThread?.worktree ?? fallbackWorktree;
-      const baseRef = reviewWorktree?.baseRef ?? run.baseRef ?? "HEAD";
-      const previousIssues =
-        action.round > 1
-          ? mergeIssues(task.verdicts.filter((verdict) => verdict.round === action.round - 1))
-          : [];
-      const result = task.result;
-      if (result === null) {
-        this.deps.pool.escalateTask(run.id, task.id, "Cannot review task without a worker result");
-        return;
-      }
-
-      const errors: string[] = [];
-      await Promise.all(
-        action.reviewers.map(async (reviewer, index) => {
-          const handoff = this.handoffs.open(
-            readOnlyHandoff(
-              task,
-              reviewer.ref,
-              "verifier",
-              `Review round ${action.round}: ${task.planned.title}`,
-            ),
-          );
-          let threadId: string | null = null;
-          try {
-            const thread = this.deps.threads.createTeamThread({
-              projectId: project.id,
-              profileId: reviewer.ref.profileId,
-              model: { model: reviewer.ref.model, effort: reviewer.ref.effort },
-              mode: "plan",
-              title: `Reviewer R${action.round}: ${task.planned.title}`,
-              worktree: reviewWorktree,
-              team: { runId: run.id, taskId: task.id, role: "reviewer" },
-            });
-            threadId = thread.id;
-            const mcp = this.deps.pool.mcpForThread({
-              runId: run.id,
-              taskId: task.id,
-              threadId: thread.id,
-              role: "reviewer",
-              label: thread.title,
-            });
-            const outcome = await runStructuredTurn({
-              threads: this.deps.threads,
-              threadId: thread.id,
-              prompt: buildReviewerPrompt({
-                task: task.planned,
-                result,
-                baseRef,
-                round: action.round,
-                previousIssues,
-                checkOutput: null,
-              }),
-              tag: "chorus-verdict",
-              schema: VerdictBlockSchema,
-              mcpServers: mcp.mcpServers,
-              signal,
-            });
-            if (!outcome.ok) {
-              if (!signal.aborted) {
-                errors.push(`${reviewer.ref.profileId}: ${outcome.reason}`);
-              }
-              return;
-            }
-            const verdict: ReviewVerdict = {
-              id: this.deps.persistence.idGenerator(),
-              taskId: task.id,
-              round: action.round,
-              reviewer: reviewer.ref,
-              threadId: thread.id,
-              independent: reviewer.independent,
-              at: this.deps.persistence.clock(),
-              ...outcome.value,
-            };
-            this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-              ...current,
-              verdicts: [...current.verdicts, verdict],
-            }));
-          } catch (error) {
-            if (!signal.aborted) {
-              errors.push(`${reviewer.ref.profileId}: ${describeError(error)}`);
-            }
-          } finally {
-            releaseSlot(index);
-            if (threadId !== null) await this.deps.pool.closeThread(threadId);
-            // The worker committed before review, so a dirty worktree now is the reviewers' doing.
-            await completeWithChanges(
-              handoff,
-              this.deps.git,
-              reviewWorktree === null ? null : { cwd: reviewWorktree.path, ref: "HEAD" },
-            );
-          }
-        }),
-      );
-
-      if (signal.aborted) return;
-      const latest = this.deps.persistence.listTasks(run.id).find((entry) => entry.id === task.id);
-      const roundVerdicts = latest?.verdicts.filter((v) => v.round === action.round) ?? [];
-      if (errors.length > 0 || roundVerdicts.length < action.reviewers.length) {
-        const detail = errors.join("; ") || "incomplete review panel";
-        const reason = `Review round ${action.round} incomplete (${roundVerdicts.length}/${action.reviewers.length} verdicts): ${detail}`;
-        this.logger.warn("review round failed or lost reviewer coverage", {
-          runId: run.id,
-          taskId: task.id,
-          round: action.round,
-          expected: action.reviewers.length,
-          received: roundVerdicts.length,
-          errors,
-        });
-        this.deps.persistence.postSystem(run.id, `Task "${task.planned.id}": ${reason}`);
-        this.deps.pool.escalateTask(run.id, task.id, reason);
-        return;
-      }
-
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-        ...current,
-        status: "reviewed",
-      }));
-    } catch (error) {
-      if (!signal.aborted) {
-        const reason = `Review round ${action.round} failed: ${describeError(error)}`;
-        this.logger.warn("review round threw unexpectedly", {
-          runId: run.id,
-          taskId: task.id,
-          round: action.round,
-          error,
-        });
-        this.deps.persistence.postSystem(run.id, `Task "${task.planned.id}": ${reason}`);
-        this.deps.pool.escalateTask(run.id, task.id, reason);
-      }
-    } finally {
-      for (let i = 0; i < slots.length; i += 1) {
-        releaseSlot(i);
-      }
-    }
+  /** The merge takes the reviewed commit; this says so when the branch has moved past it. */
+  private async noteLateCommits(run: TeamRun, task: TeamTask): Promise<void> {
+    const threadId = task.activeThreadId;
+    const thread = threadId === null ? null : this.deps.store.getThread(threadId);
+    const path = thread?.worktree?.path ?? task.pipeline?.worktreePath ?? null;
+    if (task.reviewedCommit === undefined || path === null) return;
+    const head = await this.deps.git.headCommit(path).catch((error: unknown) => {
+      this.logger.warn("could not read the tip of the task branch", { path, error });
+      return null;
+    });
+    if (head === null || head === task.reviewedCommit) return;
+    this.deps.persistence.postSystem(
+      run.id,
+      `Task "${task.planned.id}": commits made after the review were not merged. They are still on branch ${task.branch ?? "of the task"}.`,
+    );
   }
 
   private async runSendBack(
@@ -330,10 +160,31 @@ export class TeamReviewMergeRunner {
       });
       this.deps.bridge.clearSubmittedResult(mcp.token);
 
+      const authored =
+        workerThread?.worktree == null
+          ? null
+          : await noteBranchAuthor(this.deps, {
+              runId: run.id,
+              taskId: task.id,
+              profileId: workerThread.profileId,
+              cwd: workerThread.worktree.path,
+              freshBranch: false,
+              measure: "files",
+              signal,
+            });
+      await assertSafeToOpen(
+        this.deps.folderSettings,
+        run.id,
+        workerThread?.worktree ?? null,
+        workerThread !== null && this.deps.pool.readsProjectEnvFile(workerThread.profileId),
+        "the work was not sent back to its worker",
+      );
       const outcome = await runStructuredTurn({
         threads: this.deps.threads,
         threadId,
         prompt: buildFixPrompt({
+          goal: run.goal,
+          task: task.planned,
           issues,
           round: task.reviewRound,
           maxRounds: run.options.maxReviewRounds,
@@ -342,9 +193,19 @@ export class TeamReviewMergeRunner {
         schema: TaskResultSchema,
         mcpServers: mcp.mcpServers,
         signal,
+        ...(task.assignee === null
+          ? {}
+          : { seat: this.deps.pool.seats.of("workers", task.assignee.profileId) }),
         acceptBridgeResult: () => this.deps.bridge.getSubmittedResult(mcp.token),
         clearBridgeResult: () => this.deps.bridge.clearSubmittedResult(mcp.token),
       });
+      await authored?.();
+      if (isOutOfQuota(outcome) && workerThread !== null && !signal.aborted) {
+        // Still reviewed, so the same issues are sent to whoever goes on with the fix.
+        const cutOff = { run, task, thread: workerThread, reason: outcome.reason };
+        await putDownForQuota(this.deps, cutOff, { status: "reviewed" });
+        return;
+      }
       if (!outcome.ok) {
         if (!signal.aborted) {
           this.deps.pool.escalateTask(run.id, task.id, `Worker fix failed: ${outcome.reason}`);
@@ -360,46 +221,77 @@ export class TeamReviewMergeRunner {
         );
       }
       if (signal.aborted) return;
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      this.deps.pool.endPhase(run.id, task.id, (current) => ({
         ...current,
         result: outcome.value,
         status: "awaiting_review",
       }));
     } catch (error) {
-      if (!signal.aborted) {
+      if (signal.aborted) return;
+      if (error instanceof FolderRefusedError) {
+        this.deps.pool.refuseFolder(run.id, task, error.message);
+      } else {
         this.deps.pool.escalateTask(run.id, task.id, `Worker fix failed: ${describeError(error)}`);
       }
     } finally {
+      if (!signal.aborted) await this.deps.pool.restThread(threadId);
       await completeWithChanges(handoff, this.deps.git, scope);
     }
   }
 
+  /**
+   * The task counts as merged as soon as its commit is in, so what depends on it starts while the
+   * check of the merge still runs.
+   */
   private async runMerge(
     run: TeamRun,
     project: Project,
     task: TeamTask,
     signal: AbortSignal,
+    onMerged: () => void,
   ): Promise<void> {
+    let isIn = false;
+    const settle = async ({ held }: MergedTask): Promise<void> => {
+      await Promise.all(
+        task.workerThreadIds.map((threadId) => this.deps.pool.closeThread(threadId)),
+      );
+      await this.deps.pool.cleanupTaskWorktrees(project.path, task.workerThreadIds);
+      this.deps.pool.endPhase(run.id, task.id, (current) => ({
+        ...current,
+        status: "merged",
+        // A merge that weakened tests stays marked on the task until the owner approves the run.
+        escalation: held ?? null,
+      }));
+      isIn = true;
+      onMerged();
+    };
     try {
-      const merged = await this.deps.integration.mergeTaskBranch(run, project, task, signal);
-      if (signal.aborted) return;
-      if (merged.ok) {
-        await Promise.all(
-          task.workerThreadIds.map((threadId) => this.deps.pool.closeThread(threadId)),
-        );
-        await this.deps.pool.cleanupTaskWorktrees(project.path, task.workerThreadIds);
-        this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-          ...current,
-          status: "merged",
-          escalation: null,
-        }));
-        return;
+      await this.noteLateCommits(run, task);
+      const { checks, integration } = this.deps;
+      const merged = await integration.mergeAndCheck(run, project, task, checks, signal, settle);
+      if (merged.ok || signal.aborted) return;
+      if (merged.isUnresolved) {
+        this.deps.pool.escalateTask(run.id, task.id, merged.reason, { unmergeable: true });
+      } else {
+        this.leaveUnmerged(run, task, merged.reason);
       }
-      this.deps.pool.escalateTask(run.id, task.id, merged.reason);
     } catch (error) {
-      if (!signal.aborted) {
-        this.deps.pool.escalateTask(run.id, task.id, `Merge failed: ${describeError(error)}`);
+      if (isIn) {
+        this.logger.warn("a step after a merge failed", { runId: run.id, taskId: task.id, error });
+      } else if (!signal.aborted) {
+        this.leaveUnmerged(run, task, `Merge failed: ${describeError(error)}`);
       }
     }
+  }
+
+  /** The merge did not get as far as a conflict that nobody can resolve, so it can be made again. */
+  private leaveUnmerged(run: TeamRun, task: TeamTask, reason: string): void {
+    const { pool } = this.deps;
+    if (task.branch === null) {
+      pool.escalateTask(run.id, task.id, reason);
+      return;
+    }
+    const what = `${reason.replace(/\.$/, "")}. The finished work stays on branch ${task.branch}, and a retry only merges it again.`;
+    pool.escalateTask(run.id, task.id, what, { mergeGap: true });
   }
 }

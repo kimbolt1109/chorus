@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RunBlock } from "./RunBlock";
+import type { RunGroup } from "./transcript";
 
 const RUN: Run = {
   id: "run-1",
@@ -43,8 +44,8 @@ const FAILED_TOOL: TurnItem = {
   title: "missing.ts",
 };
 
-function group(items: TurnItem[], run: Run = RUN): { run: Run; items: ThreadItem[] } {
-  return { run, items: items.map((item) => ({ runId: run.id, item })) };
+function group(items: TurnItem[], run: Run, requests: RequestState[]): RunGroup {
+  return { run, items: items.map((item): ThreadItem => ({ runId: run.id, item })), requests };
 }
 
 function mount(
@@ -55,12 +56,10 @@ function mount(
 ) {
   render(
     <RunBlock
-      group={group(items, run)}
+      group={group(items, run, requests)}
       threadId="t1"
       providers={undefined}
       fallbackProvider={undefined}
-      requestsById={new Map(requests.map((state) => [state.request.id, state]))}
-      runRequests={[]}
       busy={false}
       toolDisplay={toolDisplay}
       onRevert={vi.fn()}
@@ -170,6 +169,80 @@ describe("RunBlock tool display modes", () => {
     expect(screen.getAllByRole("region", { name: "You" })).toHaveLength(1);
     expect(screen.getAllByText("do the thing")).toHaveLength(1);
   });
+
+  it("leaves out the repeated input also when a notice came before it", () => {
+    const notice: TurnItem = {
+      id: "n1",
+      type: "notice",
+      status: "completed",
+      level: "info",
+      text: "The model was changed.",
+    };
+    const echo: TurnItem = {
+      id: "u1",
+      type: "user_message",
+      status: "completed",
+      text: "do the thing",
+      attachments: [],
+    };
+    mount([notice, echo, assistant("a1", "Done.")], "all");
+    expect(screen.getAllByText("do the thing")).toHaveLength(1);
+    expect(screen.getByText("The model was changed.")).toBeTruthy();
+  });
+
+  const STEER: TurnItem = {
+    id: "u2",
+    type: "user_message",
+    status: "completed",
+    text: "NOT src/old, use src/new",
+    attachments: [],
+  };
+  const order = () =>
+    [...document.querySelectorAll(".user-msg, .prose, .worklog")].map((node) => node.textContent);
+
+  it("shows a message sent during the turn at its place, after the message that started it", () => {
+    mount([assistant("a1", "Reading."), TOOL, STEER, COMMAND_OK, assistant("a2", "Done.")], "all");
+    expect(order()).toEqual([
+      "do the thing",
+      "Reading.",
+      "Read 1 file",
+      "NOT src/old, use src/new",
+      "Ran 1 command",
+      "Done.",
+    ]);
+  });
+
+  it("keeps the first message when another one arrives before the agent did anything", () => {
+    mount([STEER, assistant("a1", "Done.")], "all");
+    expect(order()).toEqual(["do the thing", "NOT src/old, use src/new", "Done."]);
+  });
+
+  it("shows the input's attachments when the adapter repeats only its text", () => {
+    const attachments = [
+      {
+        id: "att-1",
+        kind: "file" as const,
+        name: "notes.txt",
+        mime: "text/plain",
+        bytes: 2048,
+        path: "C:/uploads/notes.txt",
+      },
+    ];
+    mount([{ ...STEER, text: "do the thing" }, assistant("a1", "Done.")], "all", {
+      ...RUN,
+      input: { text: "do the thing", attachments },
+    });
+    expect(order()).toEqual(["do the thing", "Done."]);
+    expect(screen.getByText("notes.txt")).toBeTruthy();
+  });
+
+  it.each(["zen", "hide_all", "hide_successful"] as const)(
+    "keeps a message sent during the turn in %s mode",
+    (mode) => {
+      mount([assistant("a1", "Reading."), STEER, assistant("a2", "Done.")], mode);
+      expect(screen.getByText("NOT src/old, use src/new")).toBeTruthy();
+    },
+  );
 
   it("renders an attachment-only input", () => {
     const run: Run = {
@@ -343,5 +416,102 @@ describe("RunBlock work log", () => {
     cleanup();
     mount([assistant("a1", "Hello")], "all", { ...RUN, status: "running", endedAt: null });
     expect(screen.getByRole("status", { name: "Agent is working" })).toBeTruthy();
+  });
+
+  it("says that a waiting message is queued, not that the agent works on it", () => {
+    mount([], "all", { ...RUN, status: "queued", startedAt: null, endedAt: null });
+    expect(screen.queryByRole("status", { name: "Agent is working" })).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Queued");
+    expect(screen.getByRole("region", { name: "Queued turn" })).toBeTruthy();
+  });
+
+  it("says that a message was not sent when the thread was stopped before its turn", () => {
+    mount([], "all", { ...RUN, status: "interrupted", startedAt: null });
+    expect(screen.getByText("do the thing")).toBeTruthy();
+    expect(screen.getByText("Not sent: the thread was stopped first.")).toBeTruthy();
+  });
+
+  it("does not call a message unsent when its turn had begun, or when something else ended it", () => {
+    mount([], "all", { ...RUN, status: "interrupted" });
+    expect(screen.queryByText(/Not sent/)).toBeNull();
+    cleanup();
+    const failure = { class: "unknown", message: "Uriel restarted", retryable: true } as const;
+    mount([], "all", { ...RUN, status: "interrupted", startedAt: null, failure });
+    expect(screen.queryByText(/the thread was stopped first/)).toBeNull();
+    expect(screen.getByText("Uriel restarted")).toBeTruthy();
+  });
+
+  it("names the button on a running command after what it stops: the whole turn", async () => {
+    const onStop = vi.fn();
+    const command: TurnItem = {
+      id: "cmd-live",
+      type: "command",
+      status: "running",
+      command: "pnpm test",
+      outputTruncated: false,
+    };
+    const run: Run = { ...RUN, status: "running", endedAt: null };
+    render(
+      <RunBlock
+        group={group([command], run, [])}
+        threadId="t1"
+        providers={undefined}
+        fallbackProvider={undefined}
+        busy
+        onRevert={vi.fn()}
+        onStop={onStop}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Stop command" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Stop the turn" }));
+    expect(onStop).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Stop on a command that outlived its turn", () => {
+  const server: TurnItem = {
+    id: "dev",
+    type: "command",
+    status: "running",
+    command: "npm run dev",
+    outputPreview: "ready",
+    outputTruncated: false,
+  };
+
+  function mountWhile(busy: boolean, run: Run = RUN) {
+    const onStop = vi.fn();
+    render(
+      <RunBlock
+        group={group([server], run, [])}
+        threadId="t1"
+        providers={undefined}
+        fallbackProvider={undefined}
+        busy={busy}
+        onRevert={vi.fn()}
+        onStop={onStop}
+      />,
+    );
+    return onStop;
+  }
+
+  it("is offered while no turn runs, named after what it stops then", async () => {
+    const onStop = mountWhile(false);
+    await userEvent.click(screen.getByRole("button", { name: "Stop background work" }));
+    expect(onStop).toHaveBeenCalledOnce();
+  });
+
+  it("is not offered while a later turn runs, because it would stop that turn", () => {
+    mountWhile(true);
+    expect(screen.queryByRole("button", { name: /^Stop/ })).toBeNull();
+  });
+
+  it("is offered in the turn that runs", () => {
+    mountWhile(true, { ...RUN, status: "running", endedAt: null });
+    expect(screen.getByRole("button", { name: "Stop the turn" })).toBeTruthy();
+  });
+
+  it("stops the turn while that turn waits for an answer", () => {
+    mountWhile(false, { ...RUN, status: "waiting", endedAt: null });
+    expect(screen.getByRole("button", { name: "Stop the turn" })).toBeTruthy();
   });
 });

@@ -1,10 +1,12 @@
 import {
   DOT_SPRITES,
   parseCouncilDecisionBlock,
-  rankCouncilVoices,
+  decidedRound,
+  describeRanking,
   renderDotSpriteBraille,
   renderDotSpriteInline,
   resolveDotSpriteId,
+  scoreCouncilVoices,
   type Council,
   type DotSpriteId,
   type DotSpriteState,
@@ -20,6 +22,7 @@ import {
   type AnsiStyler,
 } from "./ansi.js";
 import { deriveConnectorList, deriveTeamLayers, isGrokBotOff } from "./projections.js";
+import { taskWait } from "./taskWait.js";
 import {
   formatTokensCompact,
   formatUsdCompact,
@@ -127,12 +130,15 @@ export function renderCouncilView(state: TuiState, options: ViewRenderOptions = 
       lines.push(truncateText(`Plan: ${council.plan.summary}`, width - 6));
     }
 
+    // A decided council is shown as of the round its chair read, not as of a later one.
+    const decided = decidedRound(council);
+    const shownRound = decided ?? council.round;
     lines.push(styler.bold("Voices & Seats:"));
     for (const seat of council.seats) {
       const spriteId = resolveDotSpriteId(seat.model.profileId, null, seat.model.profileId);
       const sprite = spriteBadge(spriteId, spriteStateForCouncilSeat(seat.status), styler);
       const answer = council.answers.find(
-        (a) => a.seatId === seat.seatId && a.round === council.round,
+        (a) => a.seatId === seat.seatId && a.round === shownRound,
       );
       const lensText = seat.lens ? ` (${seat.lens})` : "";
       const posText = answer !== undefined ? ` — ${answer.block.position}` : ` [${seat.status}]`;
@@ -144,13 +150,16 @@ export function renderCouncilView(state: TuiState, options: ViewRenderOptions = 
       );
     }
 
-    const ranking = rankCouncilVoices(council);
-    if (ranking.length > 0) lines.push(`Cross-Check Ranking: ${ranking.join(" > ")}`);
+    const ranking = describeRanking(scoreCouncilVoices(council, shownRound));
+    if (ranking !== null) lines.push(`Cross-Check Ranking: ${ranking}`);
 
-    const latestVerify = council.verifications[council.verifications.length - 1];
-    if (latestVerify !== undefined) {
+    const verdict =
+      decided === null
+        ? council.verifications.at(-1)
+        : council.verifications.find((entry) => entry.round === decided);
+    if (verdict !== undefined) {
       lines.push(
-        `Verifier: ${latestVerify.block.passed ? "PASS" : "FAIL"} (${latestVerify.block.score}/100)`,
+        `Verifier: ${verdict.block.passed ? "PASS" : "FAIL"} (${verdict.block.score}/100)`,
       );
     }
 
@@ -252,7 +261,8 @@ export function renderTeamView(state: TuiState, options: ViewRenderOptions = {})
         task.status === "escalated" ? "needs_you" : "idle",
         styler,
       );
-      const esc = task.escalation ? ` · Needs you: ${task.escalation}` : "";
+      const note = task.escalation ? `Needs you: ${task.escalation}` : taskWait(task);
+      const esc = note === null ? "" : ` · ${note}`;
       taskLines.push(
         truncateText(`${cursor} ${sprite} [${task.status}] ${task.planned.title}${esc}`, width - 6),
       );
@@ -313,7 +323,7 @@ export function renderUsageView(state: TuiState, options: ViewRenderOptions = {}
       `Total Tokens: ${formatTokensCompact(totals.totalTokens)} (${formatTokensCompact(totals.inputTokens)} in / ${formatTokensCompact(totals.outputTokens)} out) · API-equivalent value: ${formatUsdCompact(totals.valueUsd)}`,
     );
     summaryLines.push(
-      `Sessions: ${totals.sessions} · Active days: ${totals.activeDays} · Via Chorus: ${formatTokensCompact(totals.viaChorus.totalTokens)}`,
+      `Sessions: ${totals.sessions} · Active days: ${totals.activeDays} · Through Uriel: ${formatTokensCompact(totals.viaChorus.totalTokens)}`,
     );
     for (const row of bySource) {
       const sprite = spriteBadge(spriteForUsageSource(row.source), "idle", styler);

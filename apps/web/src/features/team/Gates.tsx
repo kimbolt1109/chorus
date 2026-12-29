@@ -1,4 +1,9 @@
-import type { ProviderEntry, TeamRun, TeamTask } from "@chorus/core";
+import {
+  withoutOpenQuestions,
+  type ProviderEntry,
+  type TeamRun,
+  type TeamTask,
+} from "@chorus/core";
 import { useState, type ReactNode } from "react";
 
 import { useShortcut } from "@/features/palette/useShortcut";
@@ -10,6 +15,8 @@ import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 import { Icon } from "@/ui/icons/Icon";
 
 import { latestReview, progress } from "./board";
+import { RunQuestions } from "./OpenQuestions";
+import { continueWriting, useTeamDraft } from "./useTeamDraft";
 
 /** Final approval gate: conductor summary, task verdict summary, Mod+Enter merge, PR, keep, feedback. */
 export function FinalGate({
@@ -27,20 +34,22 @@ export function FinalGate({
   onFinish(action: "merge" | "pull_request" | "keep_branch"): Promise<boolean>;
   onFeedback(text: string): Promise<boolean>;
 }) {
-  const [draft, setDraft] = useState("");
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const trimmed = draft.trim();
+  const draft = useTeamDraft(run.id);
+  const trimmed = draft.text.trim();
+  // A message that was being written when the run got here is most likely about this decision.
+  const [feedbackOpen, setFeedbackOpen] = useState(trimmed !== "");
   const stats = progress(tasks);
 
-  useShortcut("Mod+Enter", () => {
+  const mergeByKey = () => {
     if (!busy && !feedbackOpen) void onFinish("merge");
-  });
+  };
+  useShortcut("Mod+Enter", mergeByKey, { decides: true });
 
   async function submitFeedback() {
     if (busy || trimmed === "") return;
     const ok = await onFeedback(trimmed);
     if (ok) {
-      setDraft("");
+      draft.removeSent(draft.text);
       setFeedbackOpen(false);
     }
   }
@@ -58,12 +67,14 @@ export function FinalGate({
           </div>
           <div className="card card--pad final-prose">
             {run.summary ? (
-              renderSummary(run.summary)
+              renderSummary(withoutOpenQuestions(run.summary))
             ) : (
               <p className="muted">Choose how to finish this run.</p>
             )}
           </div>
         </section>
+
+        <RunQuestions tasks={tasks} feedbackSent={run.feedback.length > 0} />
 
         {tasks.length > 0 && (
           <section className="final-block" aria-labelledby="final-verdicts-heading">
@@ -130,9 +141,9 @@ export function FinalGate({
                 className="textarea"
                 rows={2}
                 placeholder="What still needs work?"
-                value={draft}
-                autoFocus
-                onChange={(event) => setDraft(event.target.value)}
+                ref={continueWriting}
+                value={draft.text}
+                onChange={(event) => draft.setText(event.target.value)}
               />
             </div>
             <div className="gate__actions">

@@ -91,6 +91,22 @@ describe("background timers through the app factory (integration)", () => {
     expect(clearIntervalSpy).toHaveBeenCalledWith(pruneTimer);
   });
 
+  it("runs the event prune beside the usage prune and stops both on close", async () => {
+    const setIntervalSpy = spyOnSetInterval();
+    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+    const harness = await boot();
+
+    const daily = setIntervalSpy.mock.calls.flatMap(([, ms], index) =>
+      ms === DAY_MS ? [setIntervalSpy.mock.results[index]?.value] : [],
+    );
+    expect(daily).toHaveLength(2);
+
+    await harness.close();
+    harnesses.splice(harnesses.indexOf(harness), 1);
+
+    for (const timer of daily) expect(clearIntervalSpy).toHaveBeenCalledWith(timer);
+  });
+
   it("starts no usage prune timer when background work is off", async () => {
     const setIntervalSpy = spyOnSetInterval();
 

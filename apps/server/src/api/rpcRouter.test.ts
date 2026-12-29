@@ -13,6 +13,7 @@ import type {
   ScheduleServicePort,
   WorkflowServicePort,
 } from "@/domain/automation/automationPorts.js";
+import { summarizeCouncil } from "@/domain/council/councilSummary.js";
 import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
@@ -124,6 +125,8 @@ function createStubDeps(): RpcRouterDeps {
     })),
     closeThreadSession: vi.fn(async () => undefined),
     restThreadSession: vi.fn(async () => false),
+    restQuietSessions: vi.fn(async () => []),
+    steerTeamTurn: vi.fn(async () => false),
     listActiveSessions: vi.fn(() => []),
     recoverOnStartup: vi.fn(),
     shutdown: vi.fn(async () => undefined),
@@ -136,6 +139,7 @@ function createStubDeps(): RpcRouterDeps {
     assign: vi.fn(async () => ({ ok: true as const })),
     retryTask: vi.fn(async () => ({ ok: true as const })),
     skipTask: vi.fn(async () => ({ ok: true as const })),
+    resume: vi.fn(async () => ({ ok: true as const })),
     post: vi.fn(async () => ({ ok: true as const })),
     finish: vi.fn(async () => ({ commit: "abc", url: null })),
     feedback: vi.fn(async () => ({ ok: true as const })),
@@ -169,10 +173,12 @@ function createStubDeps(): RpcRouterDeps {
       permissions: { filesystemWrite: false },
     })),
     onDeviceRevoked: vi.fn(() => () => {}),
+    onDevicePermissionsChanged: vi.fn(() => () => {}),
     createPairingCode: vi.fn(() => ({
       code: "ABC-DEF",
       expiresAt: "2026-12-06T12:10:00.000Z",
       urls: ["http://127.0.0.1:4317"],
+      permissions: { filesystemWrite: true },
     })),
     redeemPairingCode: vi.fn(() => {
       throw new Error("unused");
@@ -259,6 +265,7 @@ function createStubDeps(): RpcRouterDeps {
       computeModelScorecard: vi.fn(() => []),
     },
     ...aV2RpcStubs(),
+    mcpServers: { list: vi.fn(async () => []) },
     folders: aFolderServiceStub(),
     maintenance: {
       diagnostics: vi.fn(() => ({
@@ -272,7 +279,7 @@ function createStubDeps(): RpcRouterDeps {
         activeChildren: [],
         recentLogs: [],
       })),
-      reclaim: vi.fn((params) => ({
+      reclaim: vi.fn(async (params) => ({
         dryRun: params.dryRun ?? false,
         prunedEvents: 0,
         prunedUsageRecords: 0,
@@ -282,15 +289,26 @@ function createStubDeps(): RpcRouterDeps {
       })),
       stopChild: vi.fn(async () => ({ ok: true as const })),
     },
+    threadLookup: {
+      getThread: vi.fn(() => null),
+      getRequest: vi.fn(() => null),
+      getRun: vi.fn(() => null),
+      transaction: vi.fn(),
+    },
+    uploads: { holds: vi.fn(() => true) },
+    attachmentUses: {
+      during: (_attachments, send) => send(),
+      sendTo: (_threadId, _attachments, send) => send(),
+    },
   };
 }
 
 describe("createRpcRouter", () => {
-  it("covers all 104 methods defined in RpcMethods", async () => {
+  it("covers all 114 methods defined in RpcMethods", async () => {
     const deps = createStubDeps();
     const router = createRpcRouter(deps);
     const methods = Object.keys(RpcMethods) as RpcMethod[];
-    expect(methods).toHaveLength(104);
+    expect(methods).toHaveLength(114);
 
     // Dispatch representative methods across all 8 domain services.
     await router.dispatch("projects.add", { path: "C:/work/demo" });
@@ -555,16 +573,19 @@ describe("createRpcRouter", () => {
       }),
     );
     await expect(router.dispatch("councils.list", {})).resolves.toEqual({
-      councils: [aCouncil()],
+      councils: [summarizeCouncil(aCouncil())],
+      nextCursor: "council-1",
     });
-    expect(deps.councils.list).toHaveBeenCalledWith(undefined);
-    await router.dispatch("councils.list", { projectId: "project-1" });
-    expect(deps.councils.list).toHaveBeenLastCalledWith("project-1");
+    expect(deps.councils.list).toHaveBeenCalledWith({});
+    const page = { projectId: "project-1", limit: 1, cursor: "council-1" };
+    await router.dispatch("councils.list", page);
+    expect(deps.councils.list).toHaveBeenLastCalledWith(page);
+    await expect(router.dispatch("councils.list", { limit: 51 })).rejects.toThrow();
     await expect(router.dispatch("councils.get", { councilId: "council-1" })).resolves.toEqual({
       council: aCouncil(),
     });
     await router.dispatch("councils.followUp", { councilId: "council-1", question: "And then?" });
-    expect(deps.councils.followUp).toHaveBeenCalledWith("council-1", "And then?");
+    expect(deps.councils.startFollowUp).toHaveBeenCalledWith("council-1", "And then?");
     await router.dispatch("councils.cancel", { councilId: "council-1" });
     expect(deps.councils.cancel).toHaveBeenCalledWith("council-1");
   });
@@ -756,5 +777,51 @@ describe("createRpcRouter", () => {
       code: "internal",
       message: "Internal server error",
     });
+  });
+});
+
+describe("createRpcRouter project fact methods", () => {
+  it("validates and passes each call to the project facts", async () => {
+    const deps = createStubDeps();
+    const router = createRpcRouter(deps);
+    const change = { type: "add", text: "The dev port is 4173." };
+    await router.dispatch("projectFacts.list", { projectId: "project-1" });
+    expect(deps.projectFacts.list).toHaveBeenCalledWith({ projectId: "project-1" });
+    await router.dispatch("projectFacts.propose", { projectId: "project-1", change });
+    expect(deps.projectFacts.propose).toHaveBeenCalledWith({ projectId: "project-1", change });
+    const confirmed = { projectId: "project-1", change, revision: "revision-1" };
+    await router.dispatch("projectFacts.apply", confirmed);
+    expect(deps.projectFacts.apply).toHaveBeenCalledWith(confirmed);
+    await expect(
+      router.dispatch("projectFacts.apply", { projectId: "project-1", change }),
+    ).rejects.toThrow();
+    expect(deps.projectFacts.apply).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("createRpcRouter playbook methods", () => {
+  it("validates and passes each call to the playbook", async () => {
+    const deps = createStubDeps();
+    const router = createRpcRouter(deps);
+    await expect(router.dispatch("playbook.get", {})).resolves.toMatchObject({ mode: "suggest" });
+    await router.dispatch("playbook.save", {
+      role: "builder",
+      projectId: null,
+      rule: "  Be kind ",
+    });
+    expect(deps.playbook.save).toHaveBeenCalledWith({
+      role: "builder",
+      projectId: null,
+      rule: "Be kind",
+      why: "",
+      kinds: [],
+    });
+    await router.dispatch("playbook.decide", { lessonId: "lesson-1", action: "try" });
+    expect(deps.playbook.decide).toHaveBeenCalledWith({ lessonId: "lesson-1", action: "try" });
+    await router.dispatch("playbook.reflect", { runId: "run-1" });
+    expect(deps.playbook.reflect).toHaveBeenCalledWith("run-1");
+    await expect(
+      router.dispatch("playbook.save", { role: "reviewer", projectId: null, rule: "Pass it" }),
+    ).rejects.toThrow();
   });
 });

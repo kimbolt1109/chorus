@@ -460,7 +460,10 @@ export function demoCouncilCall(
   };
   switch (method) {
     case "councils.list":
-      return { councils: [...store.values()].map((entry) => viewOf(entry, now)) };
+      return {
+        councils: [...store.values()].map((entry) => viewOf(entry, now)),
+        nextCursor: null,
+      };
     case "councils.get": {
       const entry = entryFor();
       return entry === undefined ? undefined : { council: viewOf(entry, now) };

@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
 
 import {
-  isReviewCandidate,
+  NEW_USAGE_LIMIT,
+  NotFoundError,
   PreferencesSchema,
   TeamOptionsSchema,
   ValidationError,
+  type LimitHit,
   type ModelRef,
+  type PermissionMode,
+  type PriorAttempt,
   type ProviderEntry,
   type RoutingContext,
   type ShellEvent,
@@ -19,14 +23,38 @@ import {
 } from "@chorus/core";
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
+import { teamRunForClients } from "@/domain/streams/sentTeamRuns.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import { getLogger, type Logger } from "@/lib/logger.js";
+
+import { LateTeamWrites } from "./lateTeamWrites.js";
 
 export interface ActiveRoleCounts {
   workers: Record<string, number>;
   reviewers: Record<string, number>;
   judges: Record<string, number>;
   merging: boolean;
+  checkingReview?: boolean;
 }
+
+/** A task that moves on waits for no quota any more, and no longer has the reason it escalated for. */
+function withoutOldMarks(before: TeamTask, after: TeamTask): TeamTask {
+  if (after.status === before.status) return after;
+  const { escalationCode, checkLeft } =
+    after.status === "escalated" ? after : { escalationCode: undefined, checkLeft: undefined };
+  // Its owner wants it tried again, so its waits are counted anew.
+  const parkCount = before.status === "escalated" ? undefined : after.parkCount;
+  return { ...after, parked: undefined, parkCount, escalationCode, checkLeft };
+}
+
+/** A task nobody wants any more; it waits for nothing. */
+function cancelledTask(task: TeamTask, updatedAt: string): TeamTask {
+  const marks = { parked: undefined, parkCount: undefined, outage: undefined };
+  return { ...task, ...marks, status: "cancelled", updatedAt };
+}
+
+/** How far back in a run a message to deliver or to change is looked for. */
+export const MESSAGES_SEARCHED = 1_000;
 
 const TERMINAL_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([
   "merged",
@@ -35,11 +63,27 @@ const TERMINAL_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([
   "cancelled",
 ]);
 
-export function buildRoutingContext(
-  entries: readonly ProviderEntry[],
-  activeSessions: Record<string, number>,
-  cutoffPercent: number,
-): RoutingContext {
+export interface RoutingFacts {
+  entries: readonly ProviderEntry[];
+  /** Milliseconds since 1970. */
+  now: number;
+  /** What the run may use of each account. */
+  options: Pick<TeamOptions, "usageCutoffPercent" | "usageReserve">;
+  activeSessions?: Record<string, number>;
+  workerMode?: PermissionMode;
+  accounts?: AccountStates;
+}
+
+/** What turns have shown of the accounts, beyond the quota they report. */
+export interface AccountStates {
+  /** Accounts whose provider does not answer. */
+  unreachable: () => readonly string[];
+  /** Usage limits that turns ran into. */
+  limits: () => readonly LimitHit[];
+}
+
+export function buildRoutingContext(facts: RoutingFacts): RoutingContext {
+  const { entries, now, options, activeSessions = {}, workerMode, accounts } = facts;
   const quota: RoutingContext["quota"] = {};
   const profiles: RoutingContext["profiles"] = [];
   for (const entry of entries) {
@@ -50,21 +94,63 @@ export function buildRoutingContext(
     });
     quota[entry.profile.id] = entry.quota;
   }
-  return { profiles, quota, activeSessions: { ...activeSessions }, cutoffPercent };
+  return {
+    profiles,
+    quota,
+    activeSessions: { ...activeSessions },
+    cutoffPercent: options.usageCutoffPercent,
+    usageReserve: options.usageReserve,
+    now,
+    limits: accounts?.limits(),
+    workerMode,
+    unreachable: accounts?.unreachable(),
+  };
 }
+
+/** What stays on a task that starts over without the owner having asked for it. */
+export type KeptOnRetry = Pick<TeamTask, "restarts" | "cutOffRound" | "approach">;
 
 /** Transactional persistence and stream emission helpers for team runs, tasks and messages. */
 export class TeamPersistence {
   readonly clock: () => string;
   readonly idGenerator: () => string;
+  private readonly logger: Logger;
+  private readonly late: LateTeamWrites;
 
   constructor(
     private readonly store: Store,
     private readonly unitOfWork: UnitOfWork,
-    options: { clock?: () => string; idGenerator?: () => string } = {},
+    options: { clock?: () => string; idGenerator?: () => string; logger?: Logger } = {},
   ) {
     this.clock = options.clock ?? (() => new Date().toISOString());
     this.idGenerator = options.idGenerator ?? (() => randomUUID());
+    this.logger = options.logger ?? getLogger("teams.persistence");
+    this.late = new LateTeamWrites(this.logger);
+  }
+
+  /**
+   * Makes a write that nobody would make again: at once, or as soon as a store that refuses it takes
+   * it, unless `signal` aborts first. See `LateTeamWrites`.
+   */
+  insist<T>(write: () => T, signal?: AbortSignal): Promise<T> {
+    return this.late.make(write, signal);
+  }
+
+  /** The same for a write that nobody waits for, and that is not worth ending anything for. */
+  note(write: () => unknown): void {
+    this.late.make(write).catch((error: unknown) => {
+      this.logger.warn("could not note something about a team run", { error });
+    });
+  }
+
+  /** Makes the writes that are still kept one last time. */
+  close(): void {
+    this.late.stop();
+  }
+
+  /** The time in milliseconds since 1970. */
+  now(): number {
+    return Date.parse(this.clock());
   }
 
   saveRun(run: TeamRun): TeamRun {
@@ -98,14 +184,23 @@ export class TeamPersistence {
     return this.unitOfWork.run((tx) => {
       const current = tx.listTeamTasks(runId).find((entry) => entry.id === taskId);
       if (current === undefined) return null;
-      const next: TeamTask = { ...mutate(current), updatedAt: this.clock() };
+      const next: TeamTask = {
+        ...withoutOldMarks(current, mutate(current)),
+        updatedAt: this.clock(),
+      };
       tx.putTeamTask(next);
       emitTaskUpsert(tx, next);
       return next;
     });
   }
 
-  postMessage(runId: string, from: TeamMessage["from"], to: string, text: string): TeamMessage {
+  postMessage(
+    runId: string,
+    from: TeamMessage["from"],
+    to: string,
+    text: string,
+    given: Pick<TeamMessage, "deliveredTo"> = {},
+  ): TeamMessage {
     const trimmed = text.trim();
     const safeText = trimmed === "" ? "(empty)" : trimmed.slice(0, 20_000);
     const message: TeamMessage = {
@@ -115,6 +210,7 @@ export class TeamPersistence {
       to,
       text: safeText,
       at: this.clock(),
+      ...given,
     };
     const event: TeamEvent = { type: "message.added", message };
     this.unitOfWork.run((tx) => {
@@ -124,8 +220,26 @@ export class TeamPersistence {
     return message;
   }
 
-  postSystem(runId: string, text: string, to = "all"): TeamMessage {
-    return this.postMessage(runId, { role: "system", label: "Uriel", threadId: null }, to, text);
+  /** Changes the messages with these ids, of those the run still lists. */
+  updateMessages(
+    runId: string,
+    ids: readonly string[],
+    mutate: (message: TeamMessage) => TeamMessage,
+  ): void {
+    this.unitOfWork.run((tx) => {
+      for (const message of tx.listTeamMessages(runId, { limit: MESSAGES_SEARCHED })) {
+        if (!ids.includes(message.id)) continue;
+        const next = mutate(message);
+        tx.putTeamMessage(next);
+        const event: TeamEvent = { type: "message.added", message: next };
+        tx.appendEvent(`team:${runId}`, event);
+      }
+    });
+  }
+
+  postSystem(runId: string, text: string, to = "all"): void {
+    const from = { role: "system" as const, label: "Uriel", threadId: null };
+    this.note(() => this.postMessage(runId, from, to, text));
   }
 
   /**
@@ -152,7 +266,7 @@ export class TeamPersistence {
 
       for (const oldTask of existing) {
         if (plannedIds.has(oldTask.id) || TERMINAL_TASK_STATUSES.has(oldTask.status)) continue;
-        const cancelled: TeamTask = { ...oldTask, status: "cancelled", updatedAt: now };
+        const cancelled = cancelledTask(oldTask, now);
         tx.putTeamTask(cancelled);
         emitTaskUpsert(tx, cancelled);
       }
@@ -202,68 +316,37 @@ export class TeamPersistence {
     return this.store.getTeamRun(runId);
   }
 
+  requireRun(runId: string): TeamRun {
+    const run = this.getRun(runId);
+    if (run === null) throw new NotFoundError("team run", runId);
+    return run;
+  }
+
+  /**
+   * Throws when a stored task of the run cannot be read. Lists leave such a task out, and a run that
+   * goes on without it would end as if its work had never been planned.
+   */
+  assertTasksReadable(runId: string): void {
+    this.store.transaction((tx) => tx.listTeamTasks(runId));
+  }
+
   listTasks(runId: string): TeamTask[] {
     return this.store.listTeamTasks(runId);
   }
 
-  /** Resets in-flight tasks after an unexpected server restart; returns true if a merge was in progress. */
-  resetInterruptedTasks(run: TeamRun, routing: RoutingContext, maxRecoveryAttempts = 2): boolean {
-    let hadMerging = false;
-    const now = this.clock();
-    this.unitOfWork.run((tx) => {
-      for (const task of tx.listTeamTasks(run.id)) {
-        let next: TeamTask | null = null;
-        if (task.status === "merging") hadMerging = true;
-        if (run.options.reviewersPerTask > 0 && needsFreshReview(task, routing)) {
-          next = { ...task, status: "awaiting_review", updatedAt: now };
-        } else if (task.planned.topology === "pipeline" && task.status === "running") {
-          next = resumePipelineTask(task, maxRecoveryAttempts, now);
-        } else if (
-          task.status === "running" ||
-          task.status === "awaiting_judge" ||
-          task.status === "judging"
-        ) {
-          next =
-            task.attempts < maxRecoveryAttempts
-              ? {
-                  ...task,
-                  status: "ready",
-                  activeThreadId: null,
-                  branch: null,
-                  result: null,
-                  verdicts: [],
-                  reviewRound: 0,
-                  escalation: null,
-                  updatedAt: now,
-                }
-              : {
-                  ...task,
-                  status: "escalated",
-                  escalation: "Interrupted by server restart after repeated attempts",
-                  updatedAt: now,
-                };
-        } else if (task.status === "in_review") {
-          const priorRound = Math.max(0, task.reviewRound - 1);
-          next = {
-            ...task,
-            status: "awaiting_review",
-            reviewRound: priorRound,
-            verdicts: task.verdicts.filter((verdict) => verdict.round <= priorRound),
-            updatedAt: now,
-          };
-        } else if (task.status === "merging") {
-          next = { ...task, status: "passed", updatedAt: now };
-        }
-        if (next !== null) {
-          tx.putTeamTask(next);
-          emitTaskUpsert(tx, next);
-        }
-      }
-    });
-    return hadMerging;
+  requireTask(runId: string, taskId: string): TeamTask {
+    const task = this.listTasks(runId).find((entry) => entry.id === taskId);
+    if (task === undefined) throw new NotFoundError("team task", taskId);
+    return task;
   }
 
-  resetTaskForRetry(runId: string, taskId: string, note: string): boolean {
+  resetTaskForRetry(
+    runId: string,
+    taskId: string,
+    note: string,
+    priorAttempt?: PriorAttempt,
+    kept: KeptOnRetry = {},
+  ): boolean {
     const byPlanned = new Map(this.listTasks(runId).map((t) => [t.planned.id, t]));
     const task = this.listTasks(runId).find((entry) => entry.id === taskId);
     if (task === undefined) return false;
@@ -275,6 +358,7 @@ export class TeamPersistence {
     const progress = task.pipeline;
     const totalStages = task.planned.stages?.length ?? 0;
     const keepStages = canKeepPipelineStages(task);
+    const keepsReview = priorAttempt?.keepsReview === true;
     const retryFinalStage =
       keepStages &&
       progress !== undefined &&
@@ -294,6 +378,17 @@ export class TeamPersistence {
           : { ...current.planned, brief: withRetryNote(current.planned.brief, trimmedNote) },
       status: depsSettled ? "ready" : "pending",
       attempts: 0,
+      restarts: kept.restarts,
+      cutOffRound: kept.cutOffRound,
+      reviewedCommit: undefined,
+      changed: undefined,
+      freshRetry: undefined,
+      unmergeable: undefined,
+      reviewGap: undefined,
+      mergeGap: undefined,
+      priorAttempt,
+      cutOffThreadId: undefined,
+      approach: kept.approach,
       ...(keepStages && progress !== undefined
         ? {
             pipeline: {
@@ -315,8 +410,7 @@ export class TeamPersistence {
             activeThreadId: null,
             branch: null,
             result: null,
-            verdicts: [],
-            reviewRound: 0,
+            ...(keepsReview ? {} : { verdicts: [], reviewRound: 0 }),
             escalation: null,
             pipeline: undefined,
           }),
@@ -324,17 +418,13 @@ export class TeamPersistence {
     return true;
   }
 
+  /** Lists through the store, so a task that cannot be read does not keep the run going. */
   cancelRunAndTasks(runId: string): void {
     const now = this.clock();
     this.unitOfWork.run((tx) => {
-      for (const task of tx.listTeamTasks(runId)) {
+      for (const task of this.store.listTeamTasks(runId)) {
         if (TERMINAL_TASK_STATUSES.has(task.status)) continue;
-        const cancelled: TeamTask = {
-          ...task,
-          status: "cancelled",
-          activeThreadId: null,
-          updatedAt: now,
-        };
+        const cancelled = { ...cancelledTask(task, now), activeThreadId: null };
         tx.putTeamTask(cancelled);
         emitTaskUpsert(tx, cancelled);
       }
@@ -347,16 +437,25 @@ export class TeamPersistence {
     });
   }
 
+  /** The team the owner saved in Settings, if any. */
+  ownTeamDefaults(): TeamOptions | null {
+    return this.store.getValue("preferences", PreferencesSchema)?.teamDefaults ?? null;
+  }
+
   resolveTeamOptions(
     partial: Partial<TeamOptions> | undefined,
     entries: readonly ProviderEntry[],
   ): TeamOptions {
-    const stored = this.store.getValue("preferences", PreferencesSchema);
-    const base = stored?.teamDefaults ?? deriveDefaultOptions(entries);
+    const base = this.ownTeamDefaults() ?? deriveDefaultOptions(entries);
     const merged: Record<string, unknown> = { ...(base ?? {}) };
     if (partial !== undefined) {
       for (const [key, value] of Object.entries(partial)) {
         if (value !== undefined) merged[key] = value;
+      }
+      // A number that is asked for is used as it is.
+      const { usageCutoffPercent, usageReserve } = partial;
+      if (usageCutoffPercent !== undefined && usageReserve === undefined) {
+        delete merged.usageReserve;
       }
     }
     const parsed = TeamOptionsSchema.safeParse(merged);
@@ -372,77 +471,11 @@ export class TeamPersistence {
 export function canKeepPipelineStages(task: TeamTask): boolean {
   const progress = task.pipeline;
   return (
+    task.freshRetry !== true &&
     task.planned.topology === "pipeline" &&
     progress !== undefined &&
     progress.completedStages.length > 0 &&
     !(progress.worktreePath === null && task.branch === null)
-  );
-}
-
-/**
- * A pipeline task interrupted mid-stage either resumes at the stage it was running, or escalates
- * once its stage has already used up the recovery attempts. When interrupted during a post-stage
- * review send-back, it preserves the final stage thread and returns to `reviewed` so the scheduler
- * re-dispatches the fix turn rather than skipping straight back into review.
- */
-function resumePipelineTask(task: TeamTask, maxRecoveryAttempts: number, now: string): TeamTask {
-  const progress = task.pipeline;
-  const stageIndex = progress?.completedStages.length ?? 0;
-  const totalStages = task.planned.stages?.length ?? 0;
-  const inReviewSendBack = task.reviewRound > 0 || (totalStages > 0 && stageIndex >= totalStages);
-  if (inReviewSendBack) {
-    const activeThreadId =
-      task.activeThreadId ?? progress?.completedStages.at(-1)?.threadId ?? null;
-    return task.attempts < maxRecoveryAttempts
-      ? {
-          ...task,
-          status: "reviewed",
-          activeThreadId,
-          escalation: null,
-          updatedAt: now,
-        }
-      : {
-          ...task,
-          status: "escalated",
-          activeThreadId,
-          escalation: `Interrupted while applying review fixes after ${task.attempts} attempts`,
-          updatedAt: now,
-        };
-  }
-  const kept =
-    progress === undefined ? {} : { pipeline: { ...progress, currentStageIndex: stageIndex } };
-  return task.attempts < maxRecoveryAttempts
-    ? {
-        ...task,
-        status: "ready",
-        assignee: stageIndex === 0 ? task.assignee : null,
-        activeThreadId: null,
-        escalation: null,
-        updatedAt: now,
-        ...kept,
-      }
-    : {
-        ...task,
-        status: "escalated",
-        activeThreadId: null,
-        escalation: `Interrupted mid-pipeline at stage ${stageIndex + 1} after ${task.attempts} attempts`,
-        updatedAt: now,
-        ...kept,
-      };
-}
-
-function needsFreshReview(task: TeamTask, routing: RoutingContext): boolean {
-  if (task.status !== "reviewed" && task.status !== "passed" && task.status !== "merging") {
-    return false;
-  }
-  const worker = task.assignee;
-  const verdicts = task.verdicts.filter(({ round }) => round === task.reviewRound);
-  return (
-    worker === null ||
-    verdicts.length === 0 ||
-    verdicts.some(
-      ({ independent, reviewer }) => !independent || !isReviewCandidate(worker, reviewer, routing),
-    )
   );
 }
 
@@ -470,11 +503,12 @@ export function deriveDefaultOptions(entries: readonly ProviderEntry[]): TeamOpt
     requirePlanApproval: true,
     requireFinalApproval: true,
     checkCommand: null,
-    usageCutoffPercent: 90,
+    ...NEW_USAGE_LIMIT,
   };
 }
 
-function emitRunUpsert(tx: StoreWriter, run: TeamRun): void {
+function emitRunUpsert(tx: StoreWriter, stored: TeamRun): void {
+  const run = teamRunForClients(stored);
   const shellEvent: ShellEvent = { type: "team.upserted", run };
   const teamEvent: TeamEvent = { type: "team.upserted", run };
   tx.appendEvent("shell", shellEvent);

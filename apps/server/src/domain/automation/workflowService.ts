@@ -13,14 +13,15 @@ import {
   type WorkflowTriggerInput,
 } from "@chorus/core";
 
-import type { Store } from "@/domain/persistence/store.js";
+import type { Store, StoreWriter } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { CheckCommandRunner } from "@/domain/teams/teamPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import { runGuarded } from "@/lib/guarded.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { commandStepProblem } from "./commandStepPolicy.js";
-import { emitQuestion, emitRun, emitWorkflow, emitWorkflowRemoved } from "./automationEvents.js";
+import { emitRun, emitWorkflow, emitWorkflowRemoved } from "./automationEvents.js";
 import type {
   WebhookDispatch,
   WebhookPayload,
@@ -28,10 +29,15 @@ import type {
   WorkflowServicePort,
 } from "./automationPorts.js";
 import { isDue } from "./scheduleClock.js";
-import { WebhookPolicy, frameUntrustedPayload, sanitizeWebhookHeaders } from "./webhookPolicy.js";
+import {
+  WebhookPolicy,
+  assertNotHiddenCopy,
+  frameUntrustedPayload,
+  sanitizeWebhookHeaders,
+} from "./webhookPolicy.js";
+import { cancelStoredRun, cancelWaitingTimedRuns, waitingTimedRuns } from "./workflowCancel.js";
 import { WorkflowRunner } from "./workflowRunner.js";
 import {
-  compareText,
   createWorkflowRun,
   findTimedTrigger,
   findWebhookTrigger,
@@ -41,6 +47,8 @@ import {
 } from "./workflowRuns.js";
 
 export const WORKFLOW_TICK_INTERVAL_MS = 15_000;
+
+type WorkflowTimes = Partial<Pick<WorkflowDefinition, "lastRunAt" | "nextRunAt">>;
 
 export interface WorkflowServiceDeps {
   store: Store;
@@ -70,6 +78,8 @@ export class WorkflowService implements WorkflowServicePort {
   private readonly tickIntervalMs: number;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private stopping = false;
+  /** Workflows whose timed slots are being skipped, so the log says it once. */
+  private readonly skipping = new Set<string>();
 
   constructor(deps: WorkflowServiceDeps) {
     this.store = deps.store;
@@ -113,6 +123,7 @@ export class WorkflowService implements WorkflowServicePort {
     const existing = input.id === undefined ? null : this.store.getWorkflow(input.id);
     const now = this.clock();
     const rawTriggers: WorkflowTriggerInput[] = input.triggers ?? [{ kind: "manual" }];
+    rawTriggers.forEach(assertNotHiddenCopy);
     const filledTriggers = rawTriggers.map(fillWebhookToken);
     const base = WorkflowDefinitionSchema.parse({
       id: existing?.id ?? input.id ?? this.newId(),
@@ -142,19 +153,19 @@ export class WorkflowService implements WorkflowServicePort {
     this.unitOfWork.run((tx) => {
       tx.putWorkflow(workflow);
       emitWorkflow(tx, workflow);
+      if (!workflow.enabled) cancelWaitingTimedRuns(tx, workflow.id, 0, now);
     });
     return workflow;
   }
 
   async remove(params: RpcParams<"workflows.delete">): Promise<{ ok: true }> {
     const workflow = this.requireWorkflow(params.workflowId);
-    for (const run of this.store.listWorkflowRuns({ workflowId: workflow.id, activeOnly: true })) {
-      this.runner.forget(run.id);
-    }
+    const runs = this.store.listWorkflowRuns({ workflowId: workflow.id, activeOnly: true });
     this.unitOfWork.run((tx) => {
       tx.deleteWorkflow(workflow.id);
       emitWorkflowRemoved(tx, workflow.id);
     });
+    for (const run of runs) this.runner.forget(run);
     return { ok: true };
   }
 
@@ -166,7 +177,7 @@ export class WorkflowService implements WorkflowServicePort {
       input: params.input ?? "",
       subject: params.subject ?? null,
     });
-    this.persistRun(run, { bumpLastRunAt: true });
+    this.persistRun(run, { lastRunAt: run.createdAt });
     return this.store.getWorkflowRun(run.id) ?? run;
   }
 
@@ -179,7 +190,7 @@ export class WorkflowService implements WorkflowServicePort {
     if (!resumable) {
       throw new ConflictError(`Workflow run "${run.id}" is ${run.status}, not paused or retrying`);
     }
-    this.runner.forget(run.id);
+    this.runner.forget(run);
     this.runner.resume(run.id);
     return this.store.getWorkflowRun(run.id) ?? run;
   }
@@ -189,36 +200,9 @@ export class WorkflowService implements WorkflowServicePort {
     if (isTerminalRun(run.status)) {
       throw new ConflictError(`Workflow run "${run.id}" is already ${run.status}`);
     }
-    this.runner.forget(run.id);
     const now = this.clock();
-    this.unitOfWork.run((tx) => {
-      const current = tx.getWorkflowRun(run.id);
-      if (current === null) return;
-      const next: WorkflowRun = {
-        ...current,
-        status: "cancelled",
-        updatedAt: now,
-        stepStates: current.stepStates.map((state) =>
-          state.status === "completed" || state.status === "failed" || state.status === "cancelled"
-            ? state
-            : { ...state, status: "cancelled", endedAt: now },
-        ),
-      };
-      tx.putWorkflowRun(next);
-      emitRun(tx, next);
-      for (const question of tx.listHumanQuestions({
-        workflowRunId: run.id,
-        status: "open",
-      })) {
-        const cancelled: HumanQuestion = {
-          ...question,
-          status: "cancelled",
-          resolvedAt: now,
-        };
-        tx.putHumanQuestion(cancelled);
-        emitQuestion(tx, cancelled);
-      }
-    });
+    this.unitOfWork.run((tx) => cancelStoredRun(tx, run.id, now));
+    this.runner.forget(run);
     this.runner.pumpQueued(run.workflowId);
     return { ok: true };
   }
@@ -283,25 +267,32 @@ export class WorkflowService implements WorkflowServicePort {
       headers: sanitizeWebhookHeaders(payload.headers),
       subject: subjectOf(payload.body),
     });
-    this.persistRun(run, { bumpLastRunAt: true });
+    this.persistRun(run, { lastRunAt: run.createdAt });
     return { status: "started", id: run.id };
   }
 
   recoverOnStartup(): void {
     if (this.stopping) return;
-    const runs = this.store
-      .listWorkflowRuns({ activeOnly: true })
-      .sort((left, right) => compareText(left.createdAt, right.createdAt));
-    for (const run of runs) this.runner.recoverRun(run);
+    for (const workflow of this.store.listWorkflows()) {
+      this.guard(workflow, () => this.dropSurplusTimedRuns(workflow));
+    }
+    this.runner.recoverRuns();
     this.fireDueWorkflows();
   }
 
   startTimers(): void {
     if (this.stopping || this.tickTimer !== null) return;
-    const timer = setInterval(() => this.fireDueWorkflows(), this.tickIntervalMs);
+    const timer = setInterval(() => {
+      runGuarded(this.logger, "workflow runs could not be checked", {}, () =>
+        this.runner.recoverRuns(),
+      );
+      runGuarded(this.logger, "workflow tick failed", {}, () => this.fireDueWorkflows());
+    }, this.tickIntervalMs);
     timer.unref?.();
     this.tickTimer = timer;
-    for (const workflow of this.store.listWorkflows()) this.runner.pumpQueued(workflow.id);
+    for (const workflow of this.store.listWorkflows()) {
+      this.guard(workflow, () => this.runner.pumpQueued(workflow.id));
+    }
   }
 
   async shutdown(): Promise<void> {
@@ -319,36 +310,47 @@ export class WorkflowService implements WorkflowServicePort {
     for (const workflow of this.store.listWorkflows()) {
       if (!workflow.enabled || workflow.nextRunAt === null) continue;
       if (!isDue(workflow.nextRunAt, now)) continue;
-      this.fireWorkflow(workflow, now);
+      this.guard(workflow, () => this.fireWorkflow(workflow, now));
     }
+  }
+
+  private guard(workflow: WorkflowDefinition, work: () => void): void {
+    runGuarded(this.logger, "workflow could not be fired", { workflowId: workflow.id }, work);
+  }
+
+  /** Earlier versions queued a run for every slot of a stuck workflow. */
+  private dropSurplusTimedRuns(workflow: WorkflowDefinition): void {
+    const cancelled = this.unitOfWork.run((tx) =>
+      cancelWaitingTimedRuns(tx, workflow.id, workflow.enabled ? 1 : 0, this.clock()),
+    );
+    if (cancelled === 0) return;
+    this.logger.info("cancelled waiting timed runs", { workflowId: workflow.id, cancelled });
   }
 
   private fireWorkflow(workflow: WorkflowDefinition, now: Date): void {
     const trigger = findTimedTrigger(workflow);
     if (trigger === undefined) return;
-    this.saveRunTimes(workflow, {
-      nextRunAt: nextRunAtFor(workflow, now),
-      lastRunAt: now.toISOString(),
-    });
+    const nextRunAt = nextRunAtFor(workflow, now);
+    const active = this.store.listWorkflowRuns({ workflowId: workflow.id, activeOnly: true });
+    const waiting = waitingTimedRuns(active)[0];
+    if (waiting !== undefined) {
+      this.unitOfWork.run((tx) => this.saveTimes(tx, workflow.id, { nextRunAt }));
+      if (!this.skipping.has(workflow.id)) {
+        this.logger.info("timed runs are skipped while one still waits to start", {
+          workflowId: workflow.id,
+          waitingRunId: waiting.id,
+        });
+      }
+      this.skipping.add(workflow.id);
+      return;
+    }
     const run = this.createRun(workflow, {
       triggerKind: trigger.kind,
       input: "",
       subject: "Scheduled run",
     });
-    this.persistRun(run);
-  }
-
-  private saveRunTimes(
-    workflow: WorkflowDefinition,
-    times: { nextRunAt: string | null; lastRunAt: string | null },
-  ): void {
-    this.unitOfWork.run((tx) => {
-      const current = tx.getWorkflow(workflow.id);
-      if (current === null) return;
-      const next: WorkflowDefinition = { ...current, ...times, updatedAt: this.clock() };
-      tx.putWorkflow(next);
-      emitWorkflow(tx, next);
-    });
+    this.persistRun(run, { nextRunAt, lastRunAt: now.toISOString() });
+    this.skipping.delete(workflow.id);
   }
 
   private createRun(
@@ -369,24 +371,22 @@ export class WorkflowService implements WorkflowServicePort {
     });
   }
 
-  private persistRun(run: WorkflowRun, options: { bumpLastRunAt?: boolean } = {}): void {
+  /** Stores the run and the workflow's new times together, so a failed write keeps the slot. */
+  private persistRun(run: WorkflowRun, times: WorkflowTimes): void {
     this.unitOfWork.run((tx) => {
       tx.putWorkflowRun(run);
       emitRun(tx, run);
-      if (options.bumpLastRunAt === true) {
-        const current = tx.getWorkflow(run.workflowId);
-        if (current !== null) {
-          const updated: WorkflowDefinition = {
-            ...current,
-            lastRunAt: run.createdAt,
-            updatedAt: run.createdAt,
-          };
-          tx.putWorkflow(updated);
-          emitWorkflow(tx, updated);
-        }
-      }
+      this.saveTimes(tx, run.workflowId, times);
     });
     if (run.status === "running") this.runner.start(run.id);
+  }
+
+  private saveTimes(tx: StoreWriter, workflowId: string, times: WorkflowTimes): void {
+    const current = tx.getWorkflow(workflowId);
+    if (current === null) return;
+    const updated: WorkflowDefinition = { ...current, ...times, updatedAt: this.clock() };
+    tx.putWorkflow(updated);
+    emitWorkflow(tx, updated);
   }
 
   private requireWorkflow(id: string): WorkflowDefinition {

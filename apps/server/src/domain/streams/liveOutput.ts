@@ -1,8 +1,13 @@
 /**
- * Live, unpersisted text streams: a running command's output (`output:<threadId>:<itemId>`) and
- * terminal sessions (`terminal:<terminalId>`). Each key keeps a bounded tail so a subscriber that
- * arrives late first gets the tail as one "replace", then every later chunk as "append".
+ * Live, unpersisted text streams: a running command's output or a text that is being written
+ * (`output:<threadId>:<itemId>`) and terminal sessions (`terminal:<terminalId>`). Each key keeps a
+ * bounded tail so a subscriber that arrives late first gets the tail as one "replace", then every
+ * later chunk as "append".
  */
+import { OUTPUT_TAIL_CHARS } from "@chorus/core";
+
+import { TextTail } from "./textTail.js";
+
 export type LiveOutputKey = `output:${string}:${string}` | `terminal:${string}`;
 
 export type LiveOutputEndReason = "removed" | "closed";
@@ -13,10 +18,10 @@ export interface LiveOutputSink {
 }
 
 /** Characters kept per key for late subscribers. */
-export const LIVE_OUTPUT_TAIL_CHARS = 262_144;
+export const LIVE_OUTPUT_TAIL_CHARS = OUTPUT_TAIL_CHARS;
 
 interface Channel {
-  tail: string;
+  tail: TextTail;
   sinks: Set<LiveOutputSink>;
 }
 
@@ -28,6 +33,20 @@ export function terminalKey(terminalId: string): LiveOutputKey {
   return `terminal:${terminalId}`;
 }
 
+/** The live streams of one thread's items, for a text that is handed over whole each time. */
+export interface ItemStreams {
+  /** Brings the stream to `text`; `shown` is what it was last brought to, if it is open. */
+  show(itemId: string, shown: string | undefined, text: string): void;
+  end(itemId: string): void;
+}
+
+export function itemStreams(hub: LiveOutputHub, threadId: string): ItemStreams {
+  return {
+    show: (itemId, shown, text) => hub.extend(outputKey(threadId, itemId), shown, text),
+    end: (itemId) => hub.close(outputKey(threadId, itemId)),
+  };
+}
+
 export class LiveOutputHub {
   private readonly channels = new Map<LiveOutputKey, Channel>();
 
@@ -37,15 +56,22 @@ export class LiveOutputHub {
   append(key: LiveOutputKey, text: string): void {
     if (text.length === 0) return;
     const channel = this.open(key);
-    channel.tail = keepTail(channel.tail + text, this.tailChars);
+    channel.tail.append(text);
     for (const sink of channel.sinks) sink.write("append", text);
   }
 
   /** Replaces the whole text (e.g. a CLI that re-sends the full output). */
   replace(key: LiveOutputKey, text: string): void {
     const channel = this.open(key);
-    channel.tail = keepTail(text, this.tailChars);
-    for (const sink of channel.sinks) sink.write("replace", channel.tail);
+    channel.tail.replace(text);
+    const kept = channel.tail.toString();
+    for (const sink of channel.sinks) sink.write("replace", kept);
+  }
+
+  /** Brings the key from `shown` to `text`, sending only the new part when there is one. */
+  extend(key: LiveOutputKey, shown: string | undefined, text: string): void {
+    if (shown !== undefined && text.startsWith(shown)) this.append(key, text.slice(shown.length));
+    else this.replace(key, text);
   }
 
   /** Ends the key: subscribers get `end("removed")` and the tail is dropped. */
@@ -71,7 +97,7 @@ export class LiveOutputHub {
       return () => undefined;
     }
     channel.sinks.add(sink);
-    sink.write("replace", channel.tail);
+    sink.write("replace", channel.tail.toString());
     return () => {
       channel.sinks.delete(sink);
     };
@@ -87,13 +113,9 @@ export class LiveOutputHub {
   private open(key: LiveOutputKey): Channel {
     let channel = this.channels.get(key);
     if (channel === undefined) {
-      channel = { tail: "", sinks: new Set() };
+      channel = { tail: new TextTail(this.tailChars), sinks: new Set() };
       this.channels.set(key, channel);
     }
     return channel;
   }
-}
-
-function keepTail(text: string, limit: number): string {
-  return text.length <= limit ? text : text.slice(text.length - limit);
 }

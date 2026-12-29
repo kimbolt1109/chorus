@@ -1,10 +1,12 @@
 import type { RequestDecision, RequestOption, RequestState, RuntimeRequest } from "@chorus/core";
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 
-import { useShortcut } from "@/features/palette/useShortcut";
 import { Icon } from "@/ui/icons/Icon";
 
+import { ApprovalFacts } from "./ApprovalFacts";
+import { DiffPreview } from "./DiffPreview";
 import { approvalRisk, type ApprovalRiskLevel } from "./approvalRisk";
+import { approvalKeyHint, useApprovalKeys } from "./useApprovalKeys";
 import { useWorkspaceRoot } from "./useWorkspaceRoot";
 
 import "./ApprovalCard.css";
@@ -24,14 +26,6 @@ const RISKY_RANK: Record<RequestOption["kind"], number> = {
   allow_once: 1,
   reject_always: 2,
   reject_once: 3,
-};
-
-/** Keyboard shortcuts for the three usual decisions, offered in the tooltip and to assistive tech. */
-const SHORTCUTS: Record<RequestOption["kind"], string | undefined> = {
-  allow_once: "Y",
-  allow_always: "A",
-  reject_once: "N",
-  reject_always: undefined,
 };
 
 const VERB: Record<RequestOption["kind"], string> = {
@@ -120,29 +114,13 @@ export function RequestCard({
     rejectOnce ?? approvalOptions.find((option) => option.kind === "reject_always");
   const shortcutActive = isOpen && body.kind === "approval" && !busy && enableShortcuts;
   // A one-key allow is a habit; a risky request should get a deliberate click instead.
-  const allowShortcuts = shortcutActive && !risky;
-
-  useShortcut(
-    "Y",
-    () => {
-      if (allowOnce) onDecide({ type: "option", optionId: allowOnce.id });
-    },
-    { allowInEmptyInput: true, enabled: allowShortcuts && allowOnce !== undefined },
-  );
-  useShortcut(
-    "A",
-    () => {
-      if (allowAlways) onDecide({ type: "option", optionId: allowAlways.id });
-    },
-    { allowInEmptyInput: true, enabled: allowShortcuts && allowAlways !== undefined },
-  );
-  useShortcut(
-    "N",
-    () => {
-      if (rejectOnce) onDecide({ type: "option", optionId: rejectOnce.id });
-    },
-    { allowInEmptyInput: true, enabled: shortcutActive && rejectOnce !== undefined },
-  );
+  const decideWith = (option: RequestOption | undefined, usable: boolean) =>
+    option !== undefined && usable ? () => onDecide({ type: "option", optionId: option.id }) : null;
+  useApprovalKeys(shortcutActive, {
+    allowOnce: decideWith(allowOnce, !risky),
+    allowAlways: decideWith(allowAlways, !risky),
+    rejectOnce: decideWith(rejectOnce, true),
+  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -205,8 +183,8 @@ export function RequestCard({
     return isAllow(option.kind) ? "btn btn--mini" : "btn btn--ghost btn--mini";
   }
 
-  function shortcutFor(kind: RequestOption["kind"]): string | undefined {
-    return risky && isAllow(kind) ? undefined : SHORTCUTS[kind];
+  function keyHintFor(kind: RequestOption["kind"]) {
+    return risky && isAllow(kind) ? undefined : approvalKeyHint(kind);
   }
 
   return (
@@ -248,10 +226,11 @@ export function RequestCard({
               ))}
             </ul>
           )}
+          <ApprovalFacts request={body} workspaceRoot={workspaceRoot} />
           {body.detail !== "" && !inlineDetail && (
             <pre className="snippet dock__detail">{body.detail}</pre>
           )}
-          {body.diff && <DiffPreview diff={body.diff} />}
+          {body.diff && <DiffPreview diff={body.diff} path={body.detail} />}
           <div className="dock__actions">
             {canTuckAlways && (
               <button
@@ -265,7 +244,7 @@ export function RequestCard({
               </button>
             )}
             {shownOptions.map((option) => {
-              const shortcut = shortcutFor(option.kind);
+              const hint = keyHintFor(option.kind);
               const label = option.label || VERB[option.kind];
               return (
                 <button
@@ -273,8 +252,8 @@ export function RequestCard({
                   type="button"
                   className={optionClass(option)}
                   disabled={busy}
-                  title={shortcut ? `${label} (${shortcut})` : undefined}
-                  aria-keyshortcuts={shortcut}
+                  title={hint ? `${label} (${hint.text})` : undefined}
+                  aria-keyshortcuts={hint?.keyShortcuts}
                   onClick={() => onDecide({ type: "option", optionId: option.id })}
                 >
                   {label}
@@ -394,19 +373,6 @@ function ResolvedRequest({ request }: { request: RequestState }) {
       <span className="resolved__verdict">{verdict}</span>
       <code className="resolved__what truncate">{detail}</code>
     </div>
-  );
-}
-
-/** The first changed region of a diff, so the card shows what the approval actually changes. */
-function DiffPreview({ diff }: { diff: string }) {
-  const lines = diff.split("\n");
-  const shown = lines.slice(0, 12);
-  const hidden = lines.length - shown.length;
-  return (
-    <pre className="snippet dock__diff" aria-label="Proposed changes">
-      {shown.join("\n")}
-      {hidden > 0 && `\n… ${hidden} more lines`}
-    </pre>
   );
 }
 

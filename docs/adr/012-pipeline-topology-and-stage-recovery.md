@@ -4,7 +4,7 @@ Date 2026-12-07
 
 Status accepted
 
-Amended 2026-12-08 (hardening review; see "Hardening")
+Amended 2026-12-08 (hardening review; see "Hardening") and 2026-12-27 (see "Recovery")
 
 ## Context
 
@@ -22,7 +22,8 @@ each stage to a model of its own difficulty.
   duplicate stage ids.
 - The scheduler runs one stage at a time on one worker slot. Stage 0 may use the assignee the
   user set at the plan gate; later stages prefer a provider other than the immediately preceding
-  stage when the routing table offers one.
+  stage when the routing table offers one. Between two stages the task is `ready` again but keeps
+  its area, so no other task starts on the same files before the pipeline is merged.
 - Stages share the task worktree and branch. Every stage commits before the next starts, and its
   summary and changed files are passed into the next stage's prompt. The final stage keeps the
   task's active thread so review send-backs target it, and the merged result is the stage
@@ -42,8 +43,8 @@ each stage to a model of its own difficulty.
   otherwise a fresh worktree is created from the stored base ref. The task branch and base ref
   are persisted before the first stage opens its thread.
 - Review is unchanged: an independent reviewer on a different provider in native Plan mode reviews
-  the finished pipeline, and reviewer choice prefers a provider that did not author an earlier
-  stage when more than one is eligible.
+  the finished pipeline. A provider that authored an earlier stage is left out while another can
+  review (ADR 011).
 
 ## Hardening (2026-12-08)
 
@@ -63,13 +64,32 @@ differ, this section is current.
   registered worktree of the project and is checked out on the task's own branch. Any other
   directory is treated as missing, so a stale or reused path is never reset. When the worktree is
   missing but the branch exists, stale worktree registrations for that branch are removed before
-  the worktree is reattached.
+  the worktree is reattached. When only the `.git` file of the worktree is gone, what is in the
+  folder is moved aside first and the run says where it is.
 - A stage's thread is closed when the stage fails or is aborted, not only when it succeeds. The
   task's assignee is cleared after every stage except the last.
 - Reviewer preference compares providers by kind (and ACP flavor), not by profile id, so two
   profiles of one provider count as one author.
 - A merged task survives a re-plan only when its topology and stages are unchanged as well as its
   brief and acceptance criteria.
+
+## Recovery (2026-12-27)
+
+An ordinary quit or an update cuts turns off just as a crash does. Where this section and the ones
+above differ, this section is current, and most of it holds for every topology.
+
+- `attempts` is not looked at when Uriel starts again: a review send-back raises it, so one restart
+  could hand a healthy task to the owner. `restarts` counts how often in a row a turn of the task
+  was cut off. It is cleared once a turn ends: when a stage is complete, when a review starts and on
+  a manual retry. The third one in a row escalates, and the task keeps its folder and thread.
+- A worker that was cut off is continued, not repeated. What a solo worker left is committed to its
+  branch, and the next worker goes on from there, as after a failed task.
+- A cut-off review starts the same round again. Verdicts that are in are kept when the folder still
+  holds exactly the commit they were given for.
+- Uncommitted files are not discarded any more. Before a stage reuses its folder, and before any task
+  folder is removed, they are copied to a checkpoint and a line in the run names the commit. A
+  folder that cannot be copied stays where it is. So does one with a git repository of its own in
+  it, whose files no checkpoint holds; it is locked, and a line in the run names it once.
 
 ## Consequences
 

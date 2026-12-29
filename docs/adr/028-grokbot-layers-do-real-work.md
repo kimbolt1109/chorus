@@ -36,7 +36,9 @@ of provider status with no web page, no handoffs and no switch.
 - **The Chief suggests a team.** `recommendGroup` (packages/core, pure) looks at the connected
   providers, which OpenCode vendors are connected and the scorecard, and proposes a lead, builders,
   a reviewer, a judge and council voices. Rules: the strongest connected model leads (a score from
-  at least three finished tasks outranks the model's own list order); a reviewer on another provider
+  at least three finished tasks outranks the model's own list order; since 2026-12-27 an untested
+  model counts as 80 beside others of its tier, and a tool is ranked by the scores
+  of its best tier only); a reviewer on another provider
   with native Plan mode beats one that needs an isolated copy; with a third provider the second
   builder comes from outside the reviewer's; models from vendors that are not connected are never
   chosen. "Use this team" saves it as a group with fresh ids and makes it the default.

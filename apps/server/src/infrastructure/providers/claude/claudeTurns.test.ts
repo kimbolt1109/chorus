@@ -1,7 +1,7 @@
 import type { AdapterEvent, Failure } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ClaudeTurns } from "./claudeTurns.js";
+import { ClaudeTurns, countBackgroundAgents } from "./claudeTurns.js";
 
 const MODEL = "haiku";
 const AUTH_FAILURE: Failure = { class: "auth", message: "Sign in required", retryable: false };
@@ -144,5 +144,17 @@ describe("Claude turn state", () => {
     expect(settleLocally).not.toHaveBeenCalled();
     expect(turns.running).toBe(true);
     expect(turns.interrupting).toBe(false);
+  });
+});
+
+describe("countBackgroundAgents", () => {
+  it("counts agents and leaves shell commands out", () => {
+    const tasks = [{ task_type: "local_agent" }, { task_type: "local_bash" }, {}];
+
+    expect(countBackgroundAgents(tasks)).toBe(2);
+  });
+
+  it("counts a background workflow, whose agents can still be editing files", () => {
+    expect(countBackgroundAgents([{ task_type: "local_workflow" }])).toBe(1);
   });
 });

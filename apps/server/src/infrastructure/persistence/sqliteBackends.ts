@@ -5,6 +5,7 @@ import type { StoredBackend, StoredBackendSelection } from "@/domain/backends/st
 
 import { decodePayload, encodePayload, readNumber, readString, type Row } from "./rowCodec.js";
 import type { StatementCache } from "./statementCache.js";
+import { readRows, type UnreadableRowHandler } from "./unreadableRows.js";
 
 /**
  * The `backends` and `backend_selections` tables. A backend's token is stored as the opaque
@@ -19,10 +20,14 @@ const BACKEND_COLUMNS = `id, cli, name, base_url, model_name, max_context_length
 const SELECTION_COLUMNS = `cli, mode, backend_id, official_snapshot, updated_at`;
 
 /** Oldest first; backends created at the same time are ordered by id so the result is stable. */
-export function readBackends(statements: StatementCache): StoredBackend[] {
-  return statements
-    .many(`SELECT ${BACKEND_COLUMNS} FROM backends ORDER BY created_at ASC, id ASC`)
-    .map(toStoredBackend);
+export function readBackends(
+  statements: StatementCache,
+  onUnreadable: UnreadableRowHandler,
+): StoredBackend[] {
+  const rows = statements.many(
+    `SELECT ${BACKEND_COLUMNS} FROM backends ORDER BY created_at ASC, id ASC`,
+  );
+  return readRows("backends", rows, toStoredBackend, onUnreadable);
 }
 
 export function readBackend(statements: StatementCache, id: string): StoredBackend | null {

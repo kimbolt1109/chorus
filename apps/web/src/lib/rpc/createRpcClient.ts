@@ -1,5 +1,7 @@
 import {
+  describeNoAnswer,
   HEARTBEAT_INTERVAL_MS,
+  requestLimitMs,
   RpcMethods,
   ServerFrameSchema,
   type ClientFrame,
@@ -80,7 +82,6 @@ interface Subscription {
   seq: number | null;
 }
 
-const REQUEST_TIMEOUT_MS = 30_000;
 const defaultTimers: Timers = {
   setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms),
   clearTimeout: (timeout) => globalThis.clearTimeout(timeout),
@@ -331,9 +332,10 @@ export function createRpcClient(options: Options): RpcClient {
     }
     return new Promise((resolve, reject) => {
       const id = nextId++;
+      const limitMs = requestLimitMs(method);
       const timeout = timers.setTimeout(() => {
-        takeCall(id)?.reject(new RpcError("timeout", method + " timed out"));
-      }, REQUEST_TIMEOUT_MS);
+        takeCall(id)?.reject(new RpcError("timeout", describeNoAnswer(limitMs)));
+      }, limitMs);
       pending.set(id, {
         timeout,
         reject,

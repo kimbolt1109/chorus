@@ -28,6 +28,17 @@ export const ProviderCapabilitiesSchema = z.object({
   supportsMcpInjection: z.boolean(),
   /** Image attachments go to the model. */
   supportsImages: z.boolean(),
+  /** The CLI loads a project's .env into its own environment, so one another agent wrote steers it. */
+  readsProjectEnvFile: z.boolean().optional(),
+  /** Every turn is a new start for the CLI, so each message has to carry the conversation. */
+  forgetsBetweenTurns: z.boolean().optional(),
+  /** The most characters one turn may have, counted as they are quoted on a Windows command line. */
+  turnTextLimit: z.number().int().positive().optional(),
+  /**
+   * A thread can be light: its sessions leave out what the owner set up for themselves. Says what
+   * happens to the hooks and MCP servers the project sets up. Absent when there is no such mode.
+   */
+  lightThreads: z.enum(["keepsProject", "leavesProjectOut"]).optional(),
   /** Live command output is streamed while a command runs. */
   streamsCommandOutput: z.boolean(),
   /** Work (subagents, background tasks) can continue and start new turns after a turn ends. */

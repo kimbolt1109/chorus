@@ -3,6 +3,7 @@ import {
   UnsupportedError,
   type AdapterEvent,
   type Failure,
+  type ModelRef,
   type OpenSessionOptions,
   type ProviderProfile,
   type ProviderSession,
@@ -15,6 +16,11 @@ import type {
   CouncilTurnRunner,
 } from "@/domain/council/councilPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import {
+  idleFailure,
+  TurnIdleGuard,
+  type TurnIdleLimits,
+} from "@/domain/providers/turnIdleGuard.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 /** A provider session a council turn started or resumed, reported once per turn. */
@@ -31,6 +37,14 @@ export interface ProviderCouncilTurnRunnerDeps {
   readonly resolveCwd: (projectId: string | null) => string;
   /** Called when a turn's provider session id becomes known, so usage can be matched to Chorus. */
   readonly onProviderSession?: (info: CouncilSessionInfo) => void;
+  /** How long a member may be silent before its turn is failed; unlimited when absent. */
+  readonly idleLimits?: () => TurnIdleLimits;
+  /**
+   * Whether a turn starts without the owner's plugins, MCP servers and hooks that stop no tool;
+   * never when absent, and never for a device without write access. The owner's permission rules
+   * and their backend count either way.
+   */
+  readonly startsLean?: () => boolean;
   readonly logger?: Logger;
 }
 
@@ -55,6 +69,15 @@ export class ProviderCouncilTurnRunner implements CouncilTurnRunner {
     this.logger = deps.logger ?? getLogger("council.runner");
   }
 
+  canResume(model: ModelRef): boolean {
+    try {
+      return this.deps.providers.getAdapter(model.profileId).capabilities().supportsResume;
+    } catch {
+      // A profile removed while the council runs: its own turn reports that.
+      return false;
+    }
+  }
+
   async runTurn(request: CouncilTurnRequest): Promise<CouncilTurnResult> {
     throwIfAborted(request.signal);
     const { profileId } = request.model;
@@ -71,6 +94,11 @@ export class ProviderCouncilTurnRunner implements CouncilTurnRunner {
         ...(request.model.effort === undefined ? {} : { effort: request.model.effort }),
       },
       mode: "plan",
+      // Voices are asked for independent answers, not for what one model noted down earlier.
+      disableMemory: true,
+      ...(this.deps.startsLean?.() === true && request.withoutWriteAccess !== true
+        ? { lean: true, keepUserSettings: true, keepGuardHooks: true }
+        : {}),
       ...(request.threadId != null && capabilities.supportsResume
         ? { resume: { nativeSessionId: request.threadId, fork: false } }
         : {}),
@@ -114,8 +142,9 @@ export class ProviderCouncilTurnRunner implements CouncilTurnRunner {
       });
     };
     signal?.addEventListener("abort", interrupt, { once: true });
+    const silence = watchForSilence(this.deps.idleLimits);
     try {
-      const collecting = collectTurn(session, reported, (requestId) => {
+      const decline = (requestId: string): void => {
         session
           .respond(requestId, { type: "decline", note: DECLINE_NOTE })
           .catch((error: unknown) => {
@@ -124,12 +153,14 @@ export class ProviderCouncilTurnRunner implements CouncilTurnRunner {
               error,
             });
           });
-      });
+      };
+      const collecting = collectTurn(session, reported, decline, silence.observe);
       // The turn may fail before anything awaits it; the failure is rethrown where it is awaited.
       collecting.catch(() => undefined);
 
       try {
-        await session.startTurn({ text: request.prompt, attachments: [] });
+        const started = session.startTurn({ text: request.prompt, attachments: [] });
+        await Promise.race([started, silence.failed]);
       } catch (error) {
         await session.close().catch(() => undefined);
         await collecting.catch(() => undefined);
@@ -138,10 +169,17 @@ export class ProviderCouncilTurnRunner implements CouncilTurnRunner {
       }
       if (signal?.aborted === true) interrupt();
 
-      const collected = await collecting;
+      const collected = await Promise.race([collecting, silence.failed]);
       throwIfAborted(signal);
       return toResult(collected, reported.current() ?? session.nativeSessionId());
     } finally {
+      silence.stop();
+      this.logger.info("council turn ended", {
+        councilId: request.councilId,
+        seatId: request.seatId,
+        profileId: profile.id,
+        ...silence.outcome(),
+      });
       signal?.removeEventListener("abort", interrupt);
     }
   }
@@ -193,6 +231,7 @@ async function collectTurn(
   session: ProviderSession,
   reported: SessionReporter,
   declineRequest: (requestId: string) => void,
+  observe: (event: AdapterEvent) => void,
 ): Promise<CollectedTurn> {
   const order: string[] = [];
   const texts = new Map<string, string>();
@@ -200,6 +239,8 @@ async function collectTurn(
   let terminal: TerminalEvent | null = null;
 
   for await (const event of session.events) {
+    // A request is declined at once, so it must not pause the wait for an answer.
+    if (event.type !== "request.opened") observe(event);
     if (event.type === "session.updated") {
       reported.note(event.nativeSessionId);
     } else if (event.type === "item.updated") {
@@ -222,6 +263,34 @@ async function collectTurn(
     terminal,
     finalText: lastNonEmpty(order, texts),
     tokens: terminal?.tokens ?? lastTokens,
+  };
+}
+
+/** Fails a turn that goes quiet: `failed` rejects when it does. */
+function watchForSilence(limits: (() => TurnIdleLimits) | undefined): {
+  failed: Promise<never>;
+  observe: (event: AdapterEvent) => void;
+  stop: () => void;
+  outcome: () => { longestSilenceMs: number | undefined; stoppedForSilence: boolean };
+} {
+  let stoppedForSilence = false;
+  let fail: (error: ProviderError) => void = () => {};
+  const failed = new Promise<never>((_resolve, reject) => {
+    fail = reject;
+  });
+  failed.catch(() => undefined);
+  const guard =
+    limits === undefined
+      ? undefined
+      : new TurnIdleGuard(limits, (silentMs) => {
+          stoppedForSilence = true;
+          fail(new ProviderError(idleFailure(silentMs)));
+        });
+  return {
+    failed,
+    observe: (event) => guard?.observe(event),
+    stop: () => guard?.stop(),
+    outcome: () => ({ longestSilenceMs: guard?.longestSilenceMs, stoppedForSilence }),
   };
 }
 

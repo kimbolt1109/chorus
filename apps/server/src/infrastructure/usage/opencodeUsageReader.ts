@@ -22,6 +22,16 @@ const SESSION_COLUMNS = ["id", "directory"] as const;
 
 const ORDER_CLAUSE = " ORDER BY m.time_updated, m.id";
 
+/**
+ * Only the fields `parseMessage` reads, as JSON text, so a message's whole content never enters
+ * this process. NULL for a value that is not text, "" for text that is not JSON. `->` keeps each
+ * value's own JSON spelling, so numbers and booleans read as they were stored.
+ */
+const USAGE_FIELDS = `CASE WHEN typeof(m.data) <> 'text' THEN NULL
+  WHEN json_valid(m.data) THEN json_object('role', m.data -> '$.role', 'modelID', m.data -> '$.modelID',
+    'model', m.data -> '$.model', 'cost', m.data -> '$.cost', 'tokens', m.data -> '$.tokens')
+  ELSE '' END AS data`;
+
 /** Extra attempts after the first one when the database is busy or locked. */
 const BUSY_RETRIES = 3;
 const BUSY_RETRY_DELAY_MS = 200;
@@ -51,9 +61,11 @@ interface Watermarks {
   v2: number | null;
 }
 
-interface TableRows {
-  legacy: Row[];
-  v2: Row[];
+/** What the rows read so far add up to. */
+interface Folded {
+  rows: Map<string, ExternalUsageRow>;
+  newest: Watermarks;
+  skippedLines: number;
 }
 
 type ParsedMessage =
@@ -93,31 +105,7 @@ export class OpencodeUsageReader implements ExternalUsageReader {
     const { size, mtimeMs } = await stat(path);
     const usable = previous !== null && previous.path === path ? previous : null;
     const since = parseCarry(usable?.carry ?? null);
-    const tables = await queryWithRetry(path, since);
-
-    // Early messages first, so the copy in the newer table replaces the same message.
-    const rows = new Map<string, ExternalUsageRow>();
-    const newest = { ...since };
-    let skippedLines = 0;
-
-    for (const [generation, stored, spelling] of [
-      ["legacy", tables.legacy, LEGACY],
-      ["v2", tables.v2, V2],
-    ] as const) {
-      for (const row of stored) {
-        const message = toStoredMessage(row);
-        if (message === null) {
-          skippedLines += 1;
-          continue;
-        }
-        const known = newest[generation];
-        newest[generation] =
-          known === null ? message.timeUpdated : Math.max(known, message.timeUpdated);
-        const parsed = parseMessage(message, spelling);
-        if (parsed.kind === "row") rows.set(parsed.row.messageKey, parsed.row);
-        else if (parsed.kind === "unreadable") skippedLines += 1;
-      }
-    }
+    const { rows, newest, skippedLines } = await readWithRetry(path, since);
 
     return {
       rows: [...rows.values()],
@@ -132,22 +120,46 @@ export class OpencodeUsageReader implements ExternalUsageReader {
 }
 
 /** Reads what changed in each table since its watermark. A table that is not there is skipped. */
-function queryTables(path: string, since: Watermarks): TableRows {
+function readTables(path: string, since: Watermarks): Folded {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
-    const legacy = hasColumns(db, "message", LEGACY_COLUMNS)
-      ? db
-          .prepare(legacySql(hasColumns(db, "session", SESSION_COLUMNS), since.legacy !== null))
-          .all(...(since.legacy === null ? [] : [since.legacy]))
-      : [];
-    const v2 = hasColumns(db, "session_message", V2_COLUMNS)
-      ? db
-          .prepare(v2Sql(hasColumns(db, "session_v2", SESSION_COLUMNS), since.v2 !== null))
-          .all(...(since.v2 === null ? [] : [since.v2]))
-      : [];
-    return { legacy, v2 };
+    const folded: Folded = { rows: new Map(), newest: { ...since }, skippedLines: 0 };
+    // Early messages first, so the copy in the newer table replaces the same message.
+    if (hasColumns(db, "message", LEGACY_COLUMNS)) {
+      const sql = legacySql(hasColumns(db, "session", SESSION_COLUMNS), since.legacy !== null);
+      const stored = db.prepare(sql).iterate(...(since.legacy === null ? [] : [since.legacy]));
+      fold(folded, "legacy", stored, LEGACY);
+    }
+    if (hasColumns(db, "session_message", V2_COLUMNS)) {
+      const sql = v2Sql(hasColumns(db, "session_v2", SESSION_COLUMNS), since.v2 !== null);
+      const stored = db.prepare(sql).iterate(...(since.v2 === null ? [] : [since.v2]));
+      fold(folded, "v2", stored, V2);
+    }
+    return folded;
   } finally {
     db.close();
+  }
+}
+
+/** Adds one table's rows as they are read, so no table is ever held whole. */
+function fold(
+  folded: Folded,
+  generation: keyof Watermarks,
+  stored: Iterable<Row>,
+  spelling: Spelling,
+): void {
+  for (const row of stored) {
+    const message = toStoredMessage(row);
+    if (message === null) {
+      folded.skippedLines += 1;
+      continue;
+    }
+    const known = folded.newest[generation];
+    folded.newest[generation] =
+      known === null ? message.timeUpdated : Math.max(known, message.timeUpdated);
+    const parsed = parseMessage(message, spelling);
+    if (parsed.kind === "row") folded.rows.set(parsed.row.messageKey, parsed.row);
+    else if (parsed.kind === "unreadable") folded.skippedLines += 1;
   }
 }
 
@@ -155,7 +167,7 @@ function legacySql(joinsSessions: boolean, isIncremental: boolean): string {
   const directory = joinsSessions ? "s.directory" : "NULL";
   const join = joinsSessions ? " LEFT JOIN session s ON s.id = m.session_id" : "";
   return `SELECT m.id AS id, m.session_id AS session_id, m.time_created AS time_created,
-  m.time_updated AS time_updated, m.data AS data, ${directory} AS directory
+  m.time_updated AS time_updated, ${USAGE_FIELDS}, ${directory} AS directory
   FROM message m${join}${isIncremental ? " WHERE m.time_updated > ?" : ""}${ORDER_CLAUSE}`;
 }
 
@@ -163,7 +175,7 @@ function v2Sql(joinsSessions: boolean, isIncremental: boolean): string {
   const directory = joinsSessions ? "s.directory" : "NULL";
   const join = joinsSessions ? " LEFT JOIN session_v2 s ON s.id = m.session_id" : "";
   return `SELECT m.id AS id, m.session_id AS session_id, m.time_created AS time_created,
-  m.time_updated AS time_updated, m.data AS data, ${directory} AS directory
+  m.time_updated AS time_updated, ${USAGE_FIELDS}, ${directory} AS directory
   FROM session_message m${join} WHERE m.type = 'assistant'${isIncremental ? " AND m.time_updated > ?" : ""}${ORDER_CLAUSE}`;
 }
 
@@ -178,10 +190,10 @@ function hasColumns(db: DatabaseSync, table: string, columns: readonly string[])
   return columns.every((column) => found.has(column));
 }
 
-async function queryWithRetry(path: string, since: Watermarks): Promise<TableRows> {
+async function readWithRetry(path: string, since: Watermarks): Promise<Folded> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return queryTables(path, since);
+      return readTables(path, since);
     } catch (error: unknown) {
       if (attempt >= BUSY_RETRIES || !isBusy(error)) throw error;
       await delay(BUSY_RETRY_DELAY_MS);

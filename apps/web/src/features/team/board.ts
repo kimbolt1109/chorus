@@ -182,10 +182,29 @@ export function latestReview(task: TeamTask): {
   return { round, verdicts, score, issues };
 }
 
-/** Matches server TeamService preconditions for assigning, retrying, and skipping a task. */
+/** What the task's agents put to the owner; a pipeline's finished stages count before it is done. */
+export function openQuestions(task: TeamTask): string[] {
+  const results = task.result
+    ? [task.result]
+    : (task.pipeline?.completedStages.map((stage) => stage.result) ?? []);
+  return results
+    .flatMap((result) => result.openQuestions)
+    .map((question) => question.trim())
+    .filter((question) => question !== "");
+}
+
+/**
+ * Matches server TeamService preconditions for assigning, retrying, and skipping a task. One whose
+ * agent only waits for its provider, or for quota, can be taken from it.
+ */
 export function taskActionState(run: TeamRun, task: TeamTask): TaskActionPreconditions {
   const runAllowsAssign = run.status === "awaiting_plan_approval" || run.status === "running";
-  const canAssign = runAllowsAssign && ASSIGNABLE_STATUSES.has(task.status);
+  const isWaiting = task.outage !== undefined || task.parked !== undefined;
+  const canChangeHands =
+    task.outage !== undefined ||
+    ASSIGNABLE_STATUSES.has(task.status) ||
+    (task.parked !== undefined && task.status === "reviewed" && task.planned.topology === "solo");
+  const canAssign = runAllowsAssign && canChangeHands;
   const assignReason = canAssign
     ? null
     : !runAllowsAssign
@@ -193,14 +212,16 @@ export function taskActionState(run: TeamRun, task: TeamTask): TaskActionPrecond
       : `Cannot reassign a task while its status is "${taskStatusLabel(task.status)}".`;
 
   const canRetry =
-    run.status === "running" && (task.status === "escalated" || task.status === "failed");
+    run.status === "running" &&
+    (isWaiting || task.status === "escalated" || task.status === "failed");
   const retryReason = canRetry
     ? null
     : run.status !== "running"
       ? "Retrying is only available while the team run is running."
       : "Only failed or escalated tasks can be retried.";
 
-  const canSkip = run.status === "running" && !NON_SKIPPABLE_STATUSES.has(task.status);
+  const canSkip =
+    run.status === "running" && (isWaiting || !NON_SKIPPABLE_STATUSES.has(task.status));
   const skipReason = canSkip
     ? null
     : run.status !== "running"

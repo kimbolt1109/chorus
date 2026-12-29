@@ -8,13 +8,14 @@ import { PreferencesContext } from "./usePreferences";
 import { useRpc } from "./useRpc";
 
 export function PreferencesProvider({ children }: { children: ReactNode }) {
-  const { client } = useRpc();
+  const { client, stores } = useRpc();
   const connection = useConnectionState();
   const [preferences, setPreferences] = useState<Preferences | null>(null);
   const [error, setError] = useState<string | null>(null);
   const revision = useRef(0);
   const latestRef = useRef<Preferences | null>(null);
   const committedRef = useRef<Preferences | null>(null);
+  const streamedRef = useRef<Preferences | null>(null);
   const pendingCountRef = useRef(0);
   const inFlightRef = useRef<Promise<void> | null>(null);
 
@@ -58,6 +59,19 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     };
   }, [connection, reload]);
 
+  useEffect(
+    () =>
+      stores.preferences.subscribe(() => {
+        const { data } = stores.preferences.getSnapshot();
+        if (data === null || data === streamedRef.current) return;
+        streamedRef.current = data;
+        committedRef.current = data;
+        revision.current += 1;
+        if (pendingCountRef.current === 0) applyPreferences(data);
+      }),
+    [stores, applyPreferences],
+  );
+
   const updatePreferences = useCallback(
     (patch: Partial<Preferences>) => {
       const base = latestRef.current ?? DEFAULT_PREFERENCES;
@@ -67,13 +81,17 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       applyPreferences(optimistic);
 
       const execute = async (): Promise<Preferences> => {
+        const streamedBefore = streamedRef.current;
         try {
           const updated = await client.call("preferences.update", { patch });
-          committedRef.current = updated;
+          // The stream sends a change before its answer, so what it sent meanwhile is as new or newer.
+          const streamed = streamedRef.current;
+          const committed = streamed === null || streamed === streamedBefore ? updated : streamed;
+          committedRef.current = committed;
           revision.current += 1;
           pendingCountRef.current -= 1;
           if (pendingCountRef.current === 0) {
-            applyPreferences(updated);
+            applyPreferences(committed);
           }
           return updated;
         } catch (failure) {

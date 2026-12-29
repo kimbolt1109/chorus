@@ -5,30 +5,32 @@
 //
 //   node/node.exe                 the Node that runs this script, copied (Node 24 only)
 //   server/index.js               apps/server bundled by esbuild (everything but node-pty)
-//   server/native/                win-console-helper.exe, when the .NET compiler built it
+//   server/package.json           says index.js is an ES module; without it Node first tries to
+//                                 compile it as CommonJS, and warns
+//   server/native/                uriel-launcher.exe, which starts the agent CLIs, and
+//                                 win-console-helper.exe, when the .NET compiler built it
 //   web/                          apps/web/dist
 //   node_modules/node-pty/        package.json, lib/ (with shared/ and worker/), prebuilds/win32-x64
 //
 // Run through `pnpm run package:shell`, which builds the workspace first and runs `tauri build`
 // afterwards. No network is used.
-/* global fetch -- Node's */
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, copyFile, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, copyFile, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
-import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath, URL } from "node:url";
 
 import { build } from "esbuild";
+
+import { checkStagedApp } from "./stage-checks.mjs";
 
 const REQUIRED_NODE_MAJOR = 24;
 const root = fileURLToPath(new URL("..", import.meta.url));
 const stageDir = join(root, "apps", "shell", "src-tauri", "resources");
 const webDist = join(root, "apps", "web", "dist");
-const helperBuilt = join(root, "apps", "server", "dist", "native", "win-console-helper.exe");
+const nativeBuilt = join(root, "apps", "server", "dist", "native");
 const serverRequire = createRequire(join(root, "apps", "server", "package.json"));
 const nodePtyDir = dirname(serverRequire.resolve("node-pty/package.json"));
 const nodePtyStage = join(stageDir, "node_modules", "node-pty");
@@ -43,6 +45,8 @@ const REQUIRE_BANNER =
 const REQUIRED_FILES = [
   ["node", "node.exe"],
   ["server", "index.js"],
+  ["server", "package.json"],
+  ["server", "native", "uriel-launcher.exe"],
   ["web", "index.html"],
   ["node_modules", "node-pty", "package.json"],
   ["node_modules", "node-pty", "lib", "index.js"],
@@ -81,7 +85,8 @@ await build({
   external: ["node-pty", "bufferutil", "utf-8-validate"],
   banner: { js: REQUIRE_BANNER },
 });
-await addConsoleHelper();
+await writeFile(join(stageDir, "server", "package.json"), '{ "type": "module" }\n');
+await addNativePrograms();
 
 step("Copying the web UI and node-pty");
 await cp(webDist, join(stageDir, "web"), { recursive: true });
@@ -103,13 +108,12 @@ for (const parts of REQUIRED_FILES) {
   const file = join(stageDir, ...parts);
   if (!existsSync(file)) throw new Error(`The staged folder lacks ${parts.join("/")}.`);
 }
-const env = environmentWithoutNode();
-
-step("Checking that node-pty loads and spawns a terminal in the staged Node");
-verifyNodePty();
-
-step("Checking that the staged server starts and serves the web UI");
-await verifyServer(env);
+await checkStagedApp({
+  stageDir,
+  node: join(stageDir, "node", "node.exe"),
+  callerEnv: process.env,
+  say: (line) => process.stdout.write(`${line}\n`),
+});
 
 const { files, bytes } = await measure(stageDir);
 process.stdout.write(
@@ -155,140 +159,19 @@ async function copyNodeLicense() {
   );
 }
 
-/** Builds win-console-helper.exe (the universal terminal's keystroke injector) and stages it. */
-async function addConsoleHelper() {
+/** Builds and stages the launcher and the universal terminal's keystroke injector. */
+async function addNativePrograms() {
   execFileSync(process.execPath, [join(root, "scripts", "build-native.mjs")], { stdio: "inherit" });
-  if (!existsSync(helperBuilt)) {
+  await mkdir(join(stageDir, "server", "native"), { recursive: true });
+  for (const name of ["uriel-launcher.exe", "win-console-helper.exe"]) {
+    if (!existsSync(join(nativeBuilt, name))) continue;
+    await copyFile(join(nativeBuilt, name), join(stageDir, "server", "native", name));
+  }
+  if (!existsSync(join(stageDir, "server", "native", "win-console-helper.exe"))) {
     process.stdout.write(
       "  warning: win-console-helper.exe was not built (no .NET Framework compiler?); the universal terminal source will be unavailable.\n",
     );
-    return;
   }
-  await mkdir(join(stageDir, "server", "native"), { recursive: true });
-  await copyFile(helperBuilt, join(stageDir, "server", "native", "win-console-helper.exe"));
-}
-
-/** The environment the installed app must work in: system folders on PATH, and no Node. */
-function environmentWithoutNode() {
-  const system = process.env.SystemRoot ?? "C:\\Windows";
-  const path = [
-    join(system, "System32"),
-    system,
-    join(system, "System32", "Wbem"),
-    join(system, "System32", "WindowsPowerShell", "v1.0"),
-  ];
-  const hit = path.find((dir) => existsSync(join(dir, "node.exe")));
-  if (hit !== undefined) throw new Error(`There is a node.exe in ${hit}; the check needs none.`);
-  // Windows names the variable "Path"; drop every spelling so exactly one PATH is left.
-  const clean = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!["PATH", "ELECTRON_RUN_AS_NODE"].includes(key.toUpperCase())) clean[key] = value;
-  }
-  clean.PATH = path.join(";");
-  return clean;
-}
-
-/** Spawns a real pseudo-terminal through the staged Node and the staged node-pty. */
-function verifyNodePty() {
-  const probe = [
-    `const pty = require(${JSON.stringify(nodePtyStage)});`,
-    "const term = pty.spawn('cmd.exe', ['/d', '/c', 'echo chorus-pty-ok'], {});",
-    "let output = '';",
-    "term.onData((data) => { output += data; });",
-    "term.onExit(() => {",
-    "  if (!output.includes('chorus-pty-ok')) { console.error(output); process.exit(1); }",
-    "  process.exit(0);",
-    "});",
-  ].join("\n");
-  execFileSync(join(stageDir, "node", "node.exe"), ["-e", probe], {
-    env: environmentWithoutNode(),
-    stdio: "inherit",
-    timeout: 30_000,
-  });
-}
-
-/** Runs the staged server on the staged Node the way the shell does, and talks to it. */
-async function verifyServer(env) {
-  const dataDir = await mkdtemp(join(tmpdir(), "uriel-stage-check-"));
-  const child = spawn(join(stageDir, "node", "node.exe"), [join(stageDir, "server", "index.js")], {
-    env: {
-      ...env,
-      APP_PORT: "0",
-      APP_HOST: "127.0.0.1",
-      APP_DATA_DIR: dataDir,
-      APP_WEB_DIR: join(stageDir, "web"),
-      APP_LOG_LEVEL: "warn",
-      APP_SHELL_STDIO: "1",
-    },
-    stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
-  });
-  let stderr = "";
-  child.stderr.on("data", (chunk) => {
-    stderr += chunk;
-  });
-  const exited = new Promise((done) => child.once("exit", (code) => done(code)));
-  try {
-    const port = await readyPort(child, exited);
-    const health = await fetch(`http://127.0.0.1:${port}/api/health`);
-    const body = await health.json();
-    if (health.status !== 200 || body.ok !== true) {
-      throw new Error(`/api/health answered ${health.status} ${JSON.stringify(body)}`);
-    }
-    const page = await fetch(`http://127.0.0.1:${port}/`);
-    const html = await page.text();
-    if (page.status !== 200 || !html.includes("<html")) {
-      throw new Error(`The web UI did not load: GET / answered ${page.status}`);
-    }
-    process.stdout.write(`  server on port ${port}: health ok, web UI served\n`);
-    // Stopping is cleanup here, not part of what is checked: the server takes 7 to 12 s to stop
-    // when idle, bundled or not (and the shell ends it after 8 s anyway), so do not wait for it.
-    child.stdin.write('{"type":"chorus.shutdown"}\n');
-    const code = await Promise.race([exited, delay(15_000).then(() => "timeout")]);
-    if (code === "timeout")
-      process.stdout.write("  the server was still stopping after 15 s; ended it\n");
-  } catch (error) {
-    const detail = stderr.trim() === "" ? "" : `\nserver stderr:\n${stderr.trim()}`;
-    throw new Error(`${error instanceof Error ? error.message : String(error)}${detail}`, {
-      cause: error,
-    });
-  } finally {
-    if (child.exitCode === null) child.kill();
-    await rm(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
-  }
-}
-
-/** Resolves with the port from the server's `chorus.ready` line. */
-function readyPort(child, exited) {
-  return new Promise((resolve, reject) => {
-    let buffered = "";
-    const timer = setTimeout(
-      () => reject(new Error("The staged server did not report chorus.ready within 20 s.")),
-      20_000,
-    );
-    exited.then((code) => {
-      clearTimeout(timer);
-      reject(new Error(`The staged server exited (code ${code}) before it was ready.`));
-    });
-    child.stdout.on("data", (chunk) => {
-      buffered += chunk;
-      for (const line of buffered.split("\n")) {
-        try {
-          const message = JSON.parse(line);
-          if (message.type === "chorus.ready") {
-            clearTimeout(timer);
-            resolve(message.port);
-          }
-        } catch {
-          // a partial line, or output that is not the protocol
-        }
-      }
-    });
-  });
-}
-
-function delay(ms) {
-  return new Promise((done) => setTimeout(done, ms));
 }
 
 async function measure(folder) {

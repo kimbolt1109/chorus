@@ -1,0 +1,94 @@
+/* Facts of a project: the offer next to a message, and the change shown before it is written. */
+
+.remember {
+  align-self: center;
+  color: var(--ink-3);
+}
+
+@media (hover: hover) {
+  .turn--user:not(:hover) .remember:not(:focus-visible) {
+    opacity: 0;
+  }
+}
+
+.fact-change {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.fact-change__text {
+  resize: vertical;
+}
+
+.fact-change__shown {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+
+.fact-change__shown > figcaption {
+  color: var(--ink-2);
+  font: 700 13px/18px var(--font-sans);
+}
+
+.fact-change__shown > .diff {
+  border-radius: var(--radius-control);
+}
+
+.fact-change__shown[aria-busy="true"] > .diff {
+  opacity: 0.5;
+}
+
+.fact-change__note {
+  color: var(--ink-2);
+  font: 500 13px/18px var(--font-sans);
+}
+
+.fact-change__problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--red);
+  font: var(--text-caption);
+}
+
+.fact-group + .fact-group {
+  margin-top: 16px;
+}
+
+.fact-list {
+  display: grid;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fact-list__item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.fact-list__item + .fact-list__item {
+  border-top: 1px solid var(--line);
+}
+
+.fact-list__words {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font: var(--text-body);
+  overflow-wrap: anywhere;
+}
+
+.fact-list__old {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warning);
+  font: var(--text-caption);
+}

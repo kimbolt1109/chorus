@@ -49,6 +49,9 @@ Built today:
   shell is attached. They keep the Electron watcher's three cases (a thread waiting for the owner,
   a team plan ready, a team run ready for review) and add the one spec section 12.3 lists that
   Electron never had: a solo thread whose turn finished or failed.
+  Since 2026-12-26 they also read the automation stream: a workflow step that waits for the owner,
+  a failed workflow run and a scheduled prompt that could not be sent each notify once. A run that
+  an agent step paused does not, because that step's thread already did.
 - The `apps/shell` package: single instance, window memory, close to tray, the server-stopped box,
   no console window, the stdio link, and the notification display. Its spike measurements are in
   `docs/research/tauri-spike.md`.
@@ -56,7 +59,8 @@ Built today:
   `pnpm run package:shell` runs `scripts/package-shell.mjs`, which copies the `node.exe` that runs it (Node 24
   only), the server bundled by esbuild, the web UI and node-pty's JS and native files into
   `apps/shell/src-tauri/resources/`, and `tauri build` maps that folder whole onto the install
-  folder. The shell runs `node/node.exe server/index.js` from there and falls back to `node` on PATH
+  folder. Before that the script starts the staged server once, with an empty home and nothing of the
+  environment of the person who builds it. The shell runs `node/node.exe server/index.js` from there and falls back to `node` on PATH
   when it runs from a checkout. `apps/shell/tests/smoke/installer.mjs` installs it silently with no
   Node on PATH and checks it end to end (parity item 10; measured numbers are in
   `docs/research/tauri-spike.md`).

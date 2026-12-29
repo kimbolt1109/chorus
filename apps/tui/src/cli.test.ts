@@ -4,8 +4,13 @@ import {
   type OpenAiChatResponse,
   type ShellSnapshot,
 } from "@chorus/core";
-import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { AskServer } from "@/bootstrap/joinServer.js";
+import { DataFolderInUse } from "@/bootstrap/serverProcess.js";
 import type { UrielClient } from "@/client/urielClient.js";
 import type { TuiConfig } from "@/config.js";
 import { stripAnsi } from "@/ui/ansi.js";
@@ -355,5 +360,207 @@ describe("runCli", () => {
     });
     expect(dashboardCode).toBe(0);
     expect(runDashboard).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the server uriel starts itself", () => {
+  let dataDir = "";
+  const localConfig = (): TuiConfig => ({
+    ...baseConfig(),
+    env: { ...baseConfig().env, APP_DATA_DIR: dataDir },
+    explicitUrl: false,
+    autoStart: true,
+  });
+
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), "uriel-cli-"));
+  });
+
+  afterEach(() => rmSync(dataDir, { recursive: true, force: true }));
+
+  function startedServer(stop: () => Promise<boolean>) {
+    return {
+      serverUrl: "http://127.0.0.1:5555",
+      sessionToken: "own-token",
+      port: 5555,
+      stop,
+      onLost: () => undefined,
+    };
+  }
+
+  function deps(stop: () => Promise<boolean>) {
+    const stderr = captureStream();
+    return {
+      createClient: vi.fn(() => ({}) as UrielClient),
+      askServerFn: vi.fn<AskServer>(async () => "silent"),
+      findServerEntryFn: () => "C:\\uriel\\apps\\server\\dist\\index.js",
+      startServerFn: vi.fn(async () => startedServer(stop)),
+      stdout: captureStream().stream,
+      stderr: stderr.stream,
+      readStderr: stderr.read,
+    };
+  }
+
+  it("connects with the server's own address and token and waits until it has stopped", async () => {
+    const order: string[] = [];
+    const cliDeps = deps(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      order.push("stopped");
+      return true;
+    });
+    const code = await runCli([], localConfig(), {
+      ...cliDeps,
+      runWorkbench: async (config) => {
+        order.push(`${config.serverUrl} ${config.sessionToken}`);
+      },
+    });
+    expect(code).toBe(0);
+    expect(order).toEqual(["http://127.0.0.1:5555 own-token", "stopped"]);
+    expect(cliDeps.readStderr()).toBe("");
+  });
+
+  it("says where it looked and what to do when there is no server, instead of an empty screen", async () => {
+    const cliDeps = { ...deps(async () => true), findServerEntryFn: () => null };
+    const runWorkbench = vi.fn(async () => {});
+    await expect(runCli([], localConfig(), { ...cliDeps, runWorkbench })).resolves.toBe(1);
+    expect(runWorkbench).not.toHaveBeenCalled();
+    expect(cliDeps.readStderr()).toMatch(/server[\\/]dist[\\/]index\.js/);
+    expect(cliDeps.readStderr()).toMatch(/pnpm run build[\s\S]*APP_SERVER_ENTRY[\s\S]*--url/);
+  });
+
+  it("names a wrong APP_SERVER_ENTRY", async () => {
+    const cliDeps = { ...deps(async () => true), findServerEntryFn: () => null };
+    const config = { ...localConfig(), serverEntry: "D:\\gone\\index.js" };
+    await expect(runCli([], config, { ...cliDeps, runWorkbench: async () => {} })).resolves.toBe(1);
+    expect(cliDeps.readStderr()).toBe(
+      "APP_SERVER_ENTRY names a file that does not exist: D:\\gone\\index.js\n",
+    );
+  });
+
+  it("reports a server that would not start, instead of an empty screen", async () => {
+    const cliDeps = {
+      ...deps(async () => true),
+      startServerFn: async () => {
+        throw new Error("port in use");
+      },
+    };
+    const runWorkbench = vi.fn(async () => {});
+    await expect(runCli([], localConfig(), { ...cliDeps, runWorkbench })).resolves.toBe(1);
+    expect(runWorkbench).not.toHaveBeenCalled();
+    expect(cliDeps.readStderr()).toBe("Could not start the Uriel server: port in use\n");
+  });
+
+  const ALREADY_OPEN =
+    'Uriel is already open. Close it, or switch on "Let a terminal on this computer join" in its settings, and try again.\n';
+  const invitation = { port: 5123, pid: process.pid, key: "k".repeat(43) };
+  const invite = (): void =>
+    writeFileSync(join(dataDir, "terminal-join.json"), JSON.stringify(invitation));
+  /** Uriel is open at the address of the invitation, and nothing answers anywhere else. */
+  const askOpenUriel: AskServer = async (url, token) =>
+    url !== "http://127.0.0.1:5123" ? "silent" : token === invitation.key ? "accepts" : "refuses";
+
+  it("joins an open Uriel that allows it: starts no server, and does not stop that one", async () => {
+    invite();
+    const stop = vi.fn(async () => true);
+    const cliDeps = { ...deps(stop), askServerFn: askOpenUriel };
+    const used: string[] = [];
+    const code = await runCli([], localConfig(), {
+      ...cliDeps,
+      runWorkbench: async (config) => {
+        used.push(`${config.serverUrl} ${config.sessionToken}`);
+      },
+    });
+    expect(code).toBe(0);
+    expect(used).toEqual([`http://127.0.0.1:5123 ${invitation.key}`]);
+    expect(cliDeps.startServerFn).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+    expect(cliDeps.readStderr()).toBe("");
+  });
+
+  it("joins one that was still starting when it looked first", async () => {
+    const startServerFn = vi.fn(async () => {
+      invite();
+      throw new DataFolderInUse("Uriel is already open", true);
+    });
+    const cliDeps = { ...deps(async () => true), askServerFn: askOpenUriel, startServerFn };
+    const runWorkbench = vi.fn(async () => {});
+    await expect(runCli([], localConfig(), { ...cliDeps, runWorkbench })).resolves.toBe(0);
+    expect(startServerFn).toHaveBeenCalledOnce();
+    expect(runWorkbench).toHaveBeenCalledOnce();
+  });
+
+  it("says what to do when the data folder stays in use, whoever has it", async () => {
+    for (const [byUriel, said] of [
+      [true, ALREADY_OPEN],
+      [false, "An older Uriel has it open; close it and try again.\n"],
+    ] as const) {
+      const cliDeps = {
+        ...deps(async () => true),
+        startServerFn: async () => {
+          throw new DataFolderInUse("An older Uriel has it open; close it and try again.", byUriel);
+        },
+      };
+      const runWorkbench = vi.fn(async () => {});
+      await expect(runCli([], localConfig(), { ...cliDeps, runWorkbench })).resolves.toBe(1);
+      expect(runWorkbench).not.toHaveBeenCalled();
+      expect(cliDeps.readStderr()).toBe(said);
+    }
+  });
+
+  it("does not open a screen on a server that wants another token", async () => {
+    const cliDeps = { ...deps(async () => true), askServerFn: async () => "refuses" as const };
+    const runWorkbench = vi.fn(async () => {});
+    await expect(runCli([], localConfig(), { ...cliDeps, runWorkbench })).resolves.toBe(1);
+    expect(runWorkbench).not.toHaveBeenCalled();
+    expect(cliDeps.startServerFn).not.toHaveBeenCalled();
+    expect(cliDeps.readStderr()).toBe(
+      ALREADY_OPEN.replace(
+        "\n",
+        " An older Uriel does not have this setting and has to be closed.\n",
+      ),
+    );
+  });
+
+  it("does not ask for a setting that is on when the open Uriel does not answer", async () => {
+    invite();
+    for (const onUsualPort of ["silent", "refuses"] as const) {
+      const cliDeps = {
+        ...deps(async () => true),
+        askServerFn: async (url: string) =>
+          url === "http://127.0.0.1:5123" ? "silent" : onUsualPort,
+        startServerFn: async () => {
+          throw new DataFolderInUse("Uriel is already open", true);
+        },
+      };
+      const runWorkbench = vi.fn(async () => {});
+      await expect(runCli([], localConfig(), { ...cliDeps, runWorkbench })).resolves.toBe(1);
+      expect(runWorkbench).not.toHaveBeenCalled();
+      expect(cliDeps.readStderr()).toBe(
+        "Uriel is already open, but it does not answer. Try again in a moment, or close it first.\n",
+      );
+    }
+  });
+
+  it("stops the server when the screen fails, and still reports the failure", async () => {
+    const stop = vi.fn(async () => true);
+    await expect(
+      runCli([], localConfig(), {
+        ...deps(stop),
+        runWorkbench: async () => {
+          throw new Error("screen failed");
+        },
+      }),
+    ).rejects.toThrow("screen failed");
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("says that it is stopping when that takes a moment, and when it did not work", async () => {
+    const cliDeps = deps(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return false;
+    });
+    await runCli([], localConfig(), { ...cliDeps, runWorkbench: async () => {} });
+    expect(cliDeps.readStderr()).toMatch(/Stopping Uriel and its agents/);
+    expect(cliDeps.readStderr()).toMatch(/did not stop/);
   });
 });

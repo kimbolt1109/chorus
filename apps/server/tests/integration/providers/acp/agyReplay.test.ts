@@ -265,7 +265,7 @@ describe("agy over ACP: resume, fork and close", () => {
     expect(sessionContractViolations(log.events, { turns: 0 })).toEqual([]);
   });
 
-  it("fails open with the agent's error when the session id is unknown", async () => {
+  it("fails open as a lost session, with the agent's error, when the session id is unknown", async () => {
     const harness = start({
       transcripts: ["resume-unknown-session"],
       spawns: [agySpawn("strict")],
@@ -279,6 +279,7 @@ describe("agy over ACP: resume, fork and close", () => {
     );
     await expect(attempt).rejects.toBeInstanceOf(ProviderError);
     await expect(attempt).rejects.toThrow(/Failed to read session/);
+    await expect(attempt).rejects.toMatchObject({ failure: { code: "resume_target_not_found" } });
     expect((await harness.processes[0]?.exited)?.code).toBe(0);
   });
 

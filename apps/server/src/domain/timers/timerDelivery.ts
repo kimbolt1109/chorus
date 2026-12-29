@@ -61,13 +61,12 @@ export class TimerDeliveryRouter implements MessageDispatcherPort {
   async deliver(target: DeliveryTarget, message: string): Promise<void> {
     switch (target.kind) {
       case "thread":
-        // A normal turn: it waits for a running turn to finish instead of cutting it off.
-        await this.deps.threads.send({
-          threadId: target.id,
-          text: message,
-          attachments: [],
-          delivery: "queue",
-        });
+        // A normal turn: it waits for a running turn to finish instead of cutting it off. Only who
+        // may write can set a timer, so the words are the owner's own.
+        await this.deps.threads.send(
+          { threadId: target.id, text: message, attachments: [], delivery: "queue" },
+          { fromOwner: true },
+        );
         return;
       case "team":
         await this.deps.teams.post({ runId: target.id, to: "all", text: message });

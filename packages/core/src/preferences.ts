@@ -7,6 +7,8 @@ import {
   ModelUseSchema,
   RecentModelSchema,
 } from "./provider/modelUse.js";
+import { McpServerModeSchema } from "./mcp/mcpServers.js";
+import { PlaybookModeSchema } from "./playbook/playbookModel.js";
 import { PermissionModeSchema } from "./provider/permissionModes.js";
 import { TeamOptionsSchema } from "./team/teamModel.js";
 
@@ -71,8 +73,20 @@ export const PreferencesSchema = z.object({
   recentModels: z.array(RecentModelSchema).max(MAX_RECENT_MODELS).default([]),
   /** GrokBot layers (Chief of Staff, specialists, runtime, connectors): off runs plain teams. */
   grokBotEnabled: z.boolean().default(true),
-  /** Team agents other than the Conductor start lean on Claude Code. */
+  /** Council seats, playbook turns and team agents but the Conductor start lean on Claude Code and Codex. */
   leanTeamAgents: z.boolean().default(true),
+  /** Claude Code sessions get the owner's MCP servers from Uriel, which starts each at its first call. */
+  startMcpWhenUsed: z.boolean().default(true),
+  /** The owner's choice for a server, by `McpServerView.id`; a server without one is private. */
+  mcpServerModes: z.record(z.string(), McpServerModeSchema).default({}),
+  /** How Uriel learns from its own team runs; see playbook/playbookModel.ts. */
+  playbookMode: PlaybookModeSchema.default("suggest"),
+  /** Minutes of silence after which a running turn is stopped as hung; 0 never stops one. */
+  turnIdleMinutes: z.number().int().min(0).max(1440).default(30),
+  /** The same while a command, tool or agent runs, which can be silent for a long time. */
+  commandIdleMinutes: z.number().int().min(0).max(1440).default(120),
+  /** A second `uriel` may join this server with a key from a file; see protocol/terminalInvitation.ts. */
+  terminalJoin: z.boolean().default(false),
 });
 export type Preferences = z.infer<typeof PreferencesSchema>;
 
@@ -107,6 +121,12 @@ export const PreferencesPatchSchema = z
     recentModels: fields.recentModels.unwrap(),
     grokBotEnabled: fields.grokBotEnabled.unwrap(),
     leanTeamAgents: fields.leanTeamAgents.unwrap(),
+    startMcpWhenUsed: fields.startMcpWhenUsed.unwrap(),
+    mcpServerModes: fields.mcpServerModes.unwrap(),
+    playbookMode: fields.playbookMode.unwrap(),
+    turnIdleMinutes: fields.turnIdleMinutes.unwrap(),
+    commandIdleMinutes: fields.commandIdleMinutes.unwrap(),
+    terminalJoin: fields.terminalJoin.unwrap(),
   })
   .partial();
 export type PreferencesPatch = z.infer<typeof PreferencesPatchSchema>;
@@ -141,4 +161,10 @@ export const DEFAULT_PREFERENCES: Preferences = {
   recentModels: [],
   grokBotEnabled: true,
   leanTeamAgents: true,
+  startMcpWhenUsed: true,
+  mcpServerModes: {},
+  playbookMode: "suggest",
+  turnIdleMinutes: 30,
+  commandIdleMinutes: 120,
+  terminalJoin: false,
 };

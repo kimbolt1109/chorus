@@ -1,6 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { isDesktopShell, isOwnKeyEvent, newThreadBinding, platformModifier } from "./keyboard";
+import {
+  isDesktopShell,
+  isOwnKeyEvent,
+  isSendKey,
+  newThreadBinding,
+  platformModifier,
+} from "./keyboard";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -13,6 +19,20 @@ it.each([
 ] as const)("resolves the platform modifier on %s", (platform, modifier) => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
   expect(platformModifier()).toBe(modifier);
+});
+
+it("sends with the key the owner chose, and leaves the other one to a new line", () => {
+  const plain = { key: "Enter", shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  expect(isSendKey(plain, "enter")).toBe(true);
+  expect(isSendKey({ ...plain, shiftKey: true }, "enter")).toBe(false);
+  expect(isSendKey({ ...plain, ctrlKey: true }, "enter")).toBe(false);
+  expect(isSendKey({ ...plain, key: "a" }, "enter")).toBe(false);
+  expect(isSendKey(plain, "mod-enter")).toBe(false);
+  expect(isSendKey({ ...plain, ctrlKey: true }, "mod-enter")).toBe(true);
+  expect(isSendKey({ ...plain, metaKey: true }, "mod-enter")).toBe(false);
+  platform.mockReturnValue("MacIntel");
+  expect(isSendKey({ ...plain, metaKey: true }, "mod-enter")).toBe(true);
 });
 
 it("treats an Electron user agent as a browser tab, since there is no Electron app any more", () => {

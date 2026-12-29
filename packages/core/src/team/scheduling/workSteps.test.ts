@@ -83,6 +83,21 @@ describe("startJudge", () => {
     expect(budget.routing.activeSessions[CLAUDE]).toBe(1);
   });
 
+  const judgeFor = (authors: string[]) => {
+    const task = { ...teamTask("a", "awaiting_judge"), candidateProfileIds: authors };
+    const input = schedulerInput([task]);
+    return startJudge(task, input.run, createSessionBudget(input, [task]));
+  };
+
+  it("prefers a judge whose provider wrote no candidate", () => {
+    expect(judgeFor([CLAUDE])).toMatchObject({ judge: SOL });
+    expect(judgeFor([CODEX])).toMatchObject({ judge: OPUS });
+  });
+
+  it("still judges when every judge's provider wrote a candidate", () => {
+    expect(judgeFor([CLAUDE, CODEX])).toMatchObject({ judge: OPUS });
+  });
+
   it("returns mark_task escalated when no judge can ever serve", () => {
     const task = teamTask("a", "awaiting_judge");
     const input = schedulerInput([task], {
@@ -128,6 +143,7 @@ describe("startReadyTasks", () => {
         taskId: "a",
         status: "escalated",
         reason: "no provider with quota for hardest tasks",
+        code: "no_quota",
       },
     ]);
   });

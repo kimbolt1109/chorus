@@ -10,6 +10,19 @@ const WINDOW_LABELS: Record<string, string> = {
   seven_day_fable: "7-day Fable",
 };
 
+const FIVE_HOURS_MINUTES = 300;
+const WEEK_MINUTES = 10_080;
+
+/** The model family that a week of its own is for. */
+function familyOf(id: string): string | null {
+  return /^seven_day_(opus|sonnet|haiku|fable)$/.exec(id)?.[1] ?? null;
+}
+
+function minutesOf(id: string): number | undefined {
+  if (id === "five_hour") return FIVE_HOURS_MINUTES;
+  return id.startsWith("seven_day") ? WEEK_MINUTES : undefined;
+}
+
 export function usageTime(value: unknown): string | undefined {
   const ms =
     typeof value === "number" ? value * 1_000 : typeof value === "string" ? Date.parse(value) : NaN;
@@ -25,11 +38,12 @@ function window(
   id: string,
   value: unknown,
   multiplier: number,
-  pool: string | null = null,
+  pool: string | null = familyOf(id),
 ): QuotaWindow | undefined {
   const source = wireObject(value);
   const usedPercent = percentage(source?.utilization, multiplier);
   if (usedPercent === undefined || source === undefined) return undefined;
+  const minutes = minutesOf(id);
   return {
     id,
     label:
@@ -39,6 +53,7 @@ function window(
     usedPercent,
     resetsAt: usageTime(source.resets_at ?? source.resetsAt) ?? null,
     pool,
+    ...(minutes === undefined ? {} : { minutes }),
   };
 }
 
@@ -81,7 +96,7 @@ export function cliQuota(
       id,
       { utilization: limit.percent, resets_at: limit.resets_at, display_name: name },
       1,
-      name ?? null,
+      name,
     );
     if (entry !== undefined) windows.set(id, entry);
   }

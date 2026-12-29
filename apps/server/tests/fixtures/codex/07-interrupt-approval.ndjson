@@ -33,4 +33,6 @@
 {"type":"emit_inbound","frame":{"method":"thread/status/changed","params":{"threadId":"01a246f0-f840-7111-8c96-6a4c19f5a07a","status":{"type":"idle"}},"emittedAtMs":1796486534526}}
 {"type":"emit_inbound","frame":{"method":"turn/completed","params":{"threadId":"01a246f0-f840-7111-8c96-6a4c19f5a07a","turn":{"id":"01a246f1-028c-7af1-b70e-361ec91b93f8","rootTurnId":"01a246f1-028c-7af1-b70e-361ec91b93f8","items":[],"itemsView":"notLoaded","status":"interrupted","error":null,"startedAt":1796486529,"completedAt":1796486534,"durationMs":4772}},"emittedAtMs":1796486534526}}
 {"type":"emit_inbound","frame":{"method":"serverRequest/resolved","params":{"threadId":"01a246f0-f840-7111-8c96-6a4c19f5a07a","requestId":0},"emittedAtMs":1796486534526}}
+{"type":"expect_outbound","label":"list (added later: 0.173.0 was not asked)","frame":{"id":5,"method":"thread/backgroundTerminals/list","params":{"threadId":"01a246f0-f840-7111-8c96-6a4c19f5a07a"}}}
+{"type":"emit_inbound","frame":{"id":5,"result":{"data":[],"nextCursor":null}}}
 {"type":"expect_outbound","label":"cancelled approval","frame":{"id":0,"error":{"code":-32800,"message":"Codex request was cancelled"}}}

@@ -16,6 +16,7 @@ const SHAPES = {
   flow: <path d="M7 5v14l11-7z" />,
   layers: <path d="M12 4 3 9l9 5 9-5zM3 14l9 5 9-5" />,
   usage: <path d="M5 20V10M12 20V4M19 20v-7" />,
+  playbook: <path d="M12 7c-2-2-5-2-8-2v13c3 0 6 0 8 2 2-2 5-2 8-2V5c-3 0-6 0-8 2zM12 7v13" />,
   clock: (
     <>
       <circle cx="12" cy="12" r="9" />

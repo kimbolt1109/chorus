@@ -10,6 +10,9 @@ import { Icon } from "@/ui/icons/Icon";
 import { Dialog } from "@/ui/overlays/Dialog";
 
 import { taskActionState, taskStatusLabel } from "./board";
+import { taskWait } from "./taskWaits";
+import { TaskQuestions } from "./OpenQuestions";
+import { TaskCheckNote } from "./TaskCheckNote";
 import { VerdictCards } from "./VerdictPanel";
 
 /** Task inspection dialog with server-accurate preconditions and error preservation. */
@@ -35,6 +38,7 @@ export function TaskDialog({
   const [note, setNote] = useState("");
   const [assignee, setAssignee] = useState<ModelRef | null>(task.assignee);
   const actions = taskActionState(run, task);
+  const wait = taskWait(task, providers, Date.now());
 
   async function handleAssign() {
     if (assignee === null || !actions.canAssign) return;
@@ -90,7 +94,7 @@ export function TaskDialog({
             title={actions.retryReason ?? undefined}
             onClick={() => void handleRetry()}
           >
-            Retry task
+            {retryLabel(task)}
           </Button>
         </>
       }
@@ -152,6 +156,12 @@ export function TaskDialog({
           </p>
         )}
 
+        {wait !== null && (
+          <div className="notice">
+            <Icon name="clock" />
+            <p>{wait}</p>
+          </div>
+        )}
         {task.escalation && (
           <div className="notice notice--danger" role="alert">
             <Icon name="alert-triangle" />
@@ -167,6 +177,10 @@ export function TaskDialog({
             )}
           </div>
         )}
+
+        <TaskQuestions task={task} />
+
+        {task.checks !== undefined && <TaskCheckNote checks={task.checks} />}
 
         {task.verdicts.length > 0 && (
           <div className="stack">
@@ -244,6 +258,11 @@ export function TaskDialog({
 function sameAssignee(a: ModelRef | null, b: ModelRef | null): boolean {
   if (a === null || b === null) return a === b;
   return a.profileId === b.profileId && a.model === b.model;
+}
+
+function retryLabel({ parked }: TeamTask): string {
+  if (parked === undefined) return "Retry task";
+  return parked.canStartAnyway ? "Use it anyway" : "Try now";
 }
 
 const EXCERPT_MAX = 140;

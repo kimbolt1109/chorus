@@ -39,6 +39,17 @@ describe("StatementCache", () => {
     ]);
   });
 
+  it("yields matching rows one at a time, and a second use of the SQL does not reset them", () => {
+    statements.run("INSERT INTO t (name) VALUES (?)", ["a"]);
+    statements.run("INSERT INTO t (name) VALUES (?)", ["b"]);
+    const select = "SELECT name FROM t WHERE id >= ? ORDER BY id";
+
+    const rows = statements.iterate(select, [1]);
+    expect(rows.next().value).toEqual({ name: "a" });
+    expect(statements.many(select, [2])).toEqual([{ name: "b" }]);
+    expect([...rows]).toEqual([{ name: "b" }]);
+  });
+
   it("serves repeated calls of the same SQL with different parameters", () => {
     statements.run("INSERT INTO t (name) VALUES (?)", ["a"]);
     statements.run("INSERT INTO t (name) VALUES (?)", ["b"]);

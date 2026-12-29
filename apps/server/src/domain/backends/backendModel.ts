@@ -63,13 +63,23 @@ export interface CliSelection {
   updatedAt: string;
 }
 
+/** The owner's own settings of one tool, as they were before a backend replaced them. */
 export interface OfficialAccountSnapshot {
   claudeModel?: string | null;
   codexModel?: string | null;
   openCodeModel?: string | null;
   qwenModel?: string | null;
   qwenAuthType?: string | null;
+  /** Claude Code's `env` values that a backend replaces. They can hold a key. */
+  claudeEnv?: Record<string, unknown>;
+  /** Codex's root lines that a backend replaces, word for word. */
+  codexLines?: Record<string, string>;
+  /** The tables of the Switchboard provider those lines name, word for word, token included. */
+  codexProviderTables?: string;
 }
+
+/** What a backend put into a tool's settings, to tell it apart from the owner's own values. */
+export type WrittenBackend = Pick<Backend, "baseUrl" | "modelName" | "maxContextLength">;
 
 export interface BackendState {
   version: 1;

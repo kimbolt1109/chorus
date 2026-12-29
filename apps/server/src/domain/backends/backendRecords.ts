@@ -8,6 +8,7 @@ import type {
   OfficialAccountSnapshot,
 } from "./backendModel.js";
 import type { StoredBackend } from "./storedBackend.js";
+import type { TokenVault } from "./tokenVault.js";
 
 const OptionsSchema = BackendViewSchema.pick({
   claudeAuthMode: true,
@@ -25,7 +26,15 @@ const SnapshotSchema = z.object({
   qwenAuthType: z.string().nullable().optional(),
 });
 
-const SNAPSHOT_KEYS: Record<BackendCliId, ReadonlyArray<keyof OfficialAccountSnapshot>> = {
+/** The part of a snapshot that can hold a key. It is stored only as text the vault sealed. */
+const SealedPartSchema = z.object({
+  claudeEnv: z.record(z.string(), z.unknown()).optional(),
+  codexLines: z.record(z.string(), z.string()).optional(),
+  codexProviderTables: z.string().optional(),
+});
+const StoredSnapshotSchema = SnapshotSchema.extend({ sealed: z.string().optional() });
+
+const SNAPSHOT_KEYS: Record<BackendCliId, ReadonlyArray<keyof z.infer<typeof SnapshotSchema>>> = {
   claude: ["claudeModel"],
   codex: ["codexModel"],
   opencode: ["openCodeModel"],
@@ -97,31 +106,56 @@ export function cloneName(name: string): string {
   return `${name.length > room ? name.slice(0, room) : name}${COPY_SUFFIX}`;
 }
 
-/** The saved official settings of one tool. Text that is missing or unreadable means "none". */
-export function parseSnapshot(text: string | null): OfficialAccountSnapshot {
-  if (text === null) {
-    return {};
-  }
-  try {
-    const parsed = SnapshotSchema.safeParse(JSON.parse(text));
-    return parsed.success ? parsed.data : {};
-  } catch {
-    return {};
-  }
+/**
+ * The saved settings of one tool. Text that is missing or unreadable means "none"; a sealed part
+ * that cannot be unsealed is an error, because the owner's settings would be lost without a word.
+ */
+export async function openSnapshot(
+  text: string | null,
+  vault: TokenVault,
+): Promise<OfficialAccountSnapshot> {
+  const stored = StoredSnapshotSchema.safeParse(text === null ? {} : readJson(text));
+  if (!stored.success) return {};
+  const { sealed, ...plain } = stored.data;
+  if (sealed === undefined) return plain;
+  return { ...plain, ...SealedPartSchema.parse(readJson(await vault.unprotect(sealed))) };
 }
 
-export function serializeSnapshot(snapshot: OfficialAccountSnapshot): string {
-  return JSON.stringify(snapshot);
+/** True for the settings a switch kept; an earlier version saved the model alone, unsealed. */
+export function isSealedSnapshot(text: string | null): boolean {
+  const stored = StoredSnapshotSchema.safeParse(text === null ? {} : readJson(text));
+  return stored.success && stored.data.sealed !== undefined;
+}
+
+/** The snapshot as stored text, with everything that can hold a key sealed. */
+export async function sealSnapshot(
+  snapshot: OfficialAccountSnapshot,
+  vault: TokenVault,
+): Promise<string> {
+  const { claudeEnv, codexLines, codexProviderTables, ...plain } = snapshot;
+  if (claudeEnv === undefined && codexLines === undefined) return JSON.stringify(plain);
+  const sealed = await vault.protect(
+    JSON.stringify({ claudeEnv, codexLines, codexProviderTables }),
+  );
+  return JSON.stringify({ ...plain, sealed });
+}
+
+function readJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 
 /** The part of Switchboard's saved official settings that belongs to one tool, or null for none. */
 export function snapshotForCli(cli: BackendCliId, all: OfficialAccountSnapshot): string | null {
-  const own: OfficialAccountSnapshot = {};
+  const own: z.infer<typeof SnapshotSchema> = {};
   for (const key of SNAPSHOT_KEYS[cli]) {
     const value = all[key];
     if (value !== undefined) {
       own[key] = value;
     }
   }
-  return Object.keys(own).length === 0 ? null : serializeSnapshot(own);
+  return Object.keys(own).length === 0 ? null : JSON.stringify(own);
 }

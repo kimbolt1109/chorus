@@ -40,6 +40,10 @@
   padding: var(--sp-4) var(--sp-8) var(--sp-6);
 }
 
+.dialog__path {
+  overflow-wrap: anywhere;
+}
+
 .dialog__foot {
   display: flex;
   justify-content: flex-end;

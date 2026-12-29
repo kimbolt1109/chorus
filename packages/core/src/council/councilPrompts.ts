@@ -5,6 +5,8 @@ import type {
   CouncilPlanBlock,
   CouncilVerificationRecord,
 } from "./councilModel.js";
+import { critiqueExample, decisionExample, verificationExample } from "./councilExamples.js";
+import { quoteAnswer } from "./quotedAnswer.js";
 
 /**
  * Prompt builders for Uriel's Council and Sakana Fugu multi-agent synthesis engine.
@@ -84,13 +86,7 @@ export function buildVoiceAnswerPrompt(input: {
       ...input.previousFixes.map((fix, idx) => `${idx + 1}. ${fix}`),
     );
   }
-  if (
-    input.previousDecisionSummary !== undefined &&
-    input.previousDecisionSummary !== null &&
-    input.previousDecisionSummary.trim() !== ""
-  ) {
-    sections.push("", "## Previous Council Decision", input.previousDecisionSummary.trim());
-  }
+  sections.push(...previousDecisionSection(input.previousDecisionSummary));
   sections.push(
     "",
     "Write a thorough answer, then end with a single fenced JSON block:",
@@ -101,14 +97,33 @@ export function buildVoiceAnswerPrompt(input: {
   return sections.join("\n");
 }
 
+function previousDecisionSection(summary: string | null | undefined): string[] {
+  const text = summary?.trim() ?? "";
+  return text === "" ? [] : ["", "## Previous Council Decision", text];
+}
+
+/** Whoever judges an answer needs the background its author had. */
+function contextSection(context: string | null | undefined): string[] {
+  const text = context?.trim() ?? "";
+  return text === "" ? [] : ["", "## Context", text];
+}
+
+/** What a voice believes after seeing the others, when the cross-check changed its mind. */
+function revisedPositionLines(block: CouncilCritiqueRecord["block"]): string[] {
+  const revised = block.revisedPosition?.trim() ?? "";
+  return revised === "" ? [] : [`  - Revised position: ${revised}`];
+}
+
 /**
  * Builds the blind peer-review prompt. Strictly strips all model/provider identities;
  * only anonymous letter labels and written answers are shown.
  */
 export function buildCrossCheckPrompt(input: {
   question: string;
+  context?: string | null;
   ownLabel: string;
-  ownAnswer: string;
+  /** Null when the voice's session already holds it, so that it is not sent a second time. */
+  ownAnswer: string | null;
   otherAnswers: ReadonlyArray<{ label: string; rawText: string; position: string }>;
 }): string {
   const sections = [
@@ -117,23 +132,31 @@ export function buildCrossCheckPrompt(input: {
     "",
     "## Original Question",
     input.question,
+    ...contextSection(input.context),
     "",
     `## Your Own Answer (Voice ${input.ownLabel}, for reference only — exclude "${input.ownLabel}" from your ranking)`,
-    input.ownAnswer,
+    input.ownAnswer === null
+      ? "Your own answer is earlier in this conversation: the latest one you wrote."
+      : quoteAnswer(input.ownAnswer),
     "",
     "## Other Answers to Critique & Rank",
   ];
-  for (const other of input.otherAnswers) {
-    if (other.label === input.ownLabel) continue;
-    sections.push("", `### Answer ${other.label}`, `Position: ${other.position}`, other.rawText);
+  const others = input.otherAnswers.filter((other) => other.label !== input.ownLabel);
+  for (const other of others) {
+    sections.push(
+      "",
+      `### Answer ${other.label}`,
+      `Position: ${other.position}`,
+      quoteAnswer(other.rawText),
+    );
   }
   sections.push(
     "",
-    `Rank ONLY the other answers (never include "${input.ownLabel}") from strongest to weakest, note each answer's strongest point and concrete problems, and state whether you changed your own position.`,
+    `Rank ONLY the other answers (never include "${input.ownLabel}"): every one of them exactly once, from strongest to weakest. The order in the example below is only the order you read them in. Note each answer's strongest point and concrete problems, and state whether you changed your own position.`,
     "",
     "End with a single fenced JSON block:",
     "```uriel-critique",
-    '{"ranking":["B","C"],"notes":[{"label":"B","strongest":"...","problems":["..."]}],"changedPosition":false,"revisedPosition":null}',
+    critiqueExample(others.map((other) => other.label)),
     "```",
   );
   return sections.join("\n");
@@ -141,6 +164,7 @@ export function buildCrossCheckPrompt(input: {
 
 export function buildVerifierPrompt(input: {
   question: string;
+  context?: string | null;
   plan: CouncilPlanBlock | null;
   answers: ReadonlyArray<Pick<CouncilAnswerRecord, "label" | "rawText" | "block">>;
   critiques: ReadonlyArray<Pick<CouncilCritiqueRecord, "label" | "block">>;
@@ -151,23 +175,28 @@ export function buildVerifierPrompt(input: {
     "",
     "## Request",
     input.question,
+    ...contextSection(input.context),
   ];
-  if (input.plan !== null && input.plan.acceptanceChecks.length > 0) {
-    sections.push(
-      "",
-      "## Acceptance Checks",
-      ...input.plan.acceptanceChecks.map((check, idx) => `${idx + 1}. ${check}`),
-    );
-  }
+  const checks = input.plan?.acceptanceChecks ?? [];
+  sections.push(
+    "",
+    "## Acceptance Checks",
+    ...(checks.length > 0
+      ? checks.map((check, idx) => `${idx + 1}. ${check}`)
+      : [
+          "No acceptance checks were written: use what the request asks for as your checks, at least one.",
+        ]),
+  );
   sections.push("", "## Candidate Answers (Anonymous)");
   for (const answer of input.answers) {
-    sections.push("", `### Answer ${answer.label}`, answer.rawText);
+    sections.push("", `### Answer ${answer.label}`, quoteAnswer(answer.rawText));
   }
   if (input.critiques.length > 0) {
     sections.push("", "## Peer Critiques (Anonymous)");
     for (const critique of input.critiques) {
       sections.push(
         `- Voice ${critique.label} ranked: ${critique.block.ranking.join(" > ") || "(none)"}`,
+        ...revisedPositionLines(critique.block),
       );
       for (const note of critique.block.notes) {
         sections.push(
@@ -178,9 +207,11 @@ export function buildVerifierPrompt(input: {
   }
   sections.push(
     "",
+    "Report one entry in checks for each acceptance check above. passed is true only if the answer you name in winningLabel meets every one of them and requiredFixes is empty.",
+    "",
     "End with a single fenced JSON block:",
     "```uriel-verification",
-    '{"passed":true,"winningLabel":"A","score":92,"checks":[{"check":"...","met":true,"evidence":"..."}],"requiredFixes":[]}',
+    verificationExample(input.answers.map((answer) => answer.label)),
     "```",
   );
   return sections.join("\n");
@@ -188,11 +219,15 @@ export function buildVerifierPrompt(input: {
 
 export function buildChairDecisionPrompt(input: {
   question: string;
+  context?: string | null;
   format: CouncilFormat;
   plan: CouncilPlanBlock | null;
   answers: ReadonlyArray<Pick<CouncilAnswerRecord, "label" | "rawText" | "block">>;
   critiques: ReadonlyArray<Pick<CouncilCritiqueRecord, "label" | "block">>;
   verifications: ReadonlyArray<Pick<CouncilVerificationRecord, "round" | "block">>;
+  previousDecisionSummary?: string | null;
+  /** Set when the answers are not the last round's: the one verification scored highest. */
+  bestRound?: number;
 }): string {
   const sections = [
     "You are the Chair synthesizing the final decision for Uriel's council.",
@@ -200,6 +235,8 @@ export function buildChairDecisionPrompt(input: {
     "",
     "## Question",
     input.question,
+    ...contextSection(input.context),
+    ...previousDecisionSection(input.previousDecisionSummary),
     "",
     `## Format: ${input.format}`,
   ];
@@ -207,6 +244,11 @@ export function buildChairDecisionPrompt(input: {
     sections.push("", "## Decomposition", input.plan.summary);
   }
   sections.push("", "## Answers");
+  if (input.bestRound !== undefined) {
+    sections.push(
+      `These are the answers of round ${input.bestRound}, which verification scored highest.`,
+    );
+  }
   for (const answer of input.answers) {
     sections.push(
       "",
@@ -220,6 +262,7 @@ export function buildChairDecisionPrompt(input: {
     for (const critique of input.critiques) {
       sections.push(
         `- Voice ${critique.label}: ranking=[${critique.block.ranking.join(", ")}], changedPosition=${critique.block.changedPosition}`,
+        ...revisedPositionLines(critique.block),
       );
       for (const note of critique.block.notes) {
         sections.push(
@@ -243,7 +286,7 @@ export function buildChairDecisionPrompt(input: {
     "",
     "Write a clear, actionable synthesis, then end with a single fenced JSON block:",
     "```uriel-decision",
-    '{"recommendation":"...","reasons":["..."],"agreement":"unanimous|majority|split","dissent":[{"label":"B","point":"..."}],"confidence":"low|medium|high","openQuestions":[],"nextSteps":["..."]}',
+    decisionExample([...new Set(input.answers.map((answer) => answer.label))]),
     "```",
   );
   return sections.join("\n");

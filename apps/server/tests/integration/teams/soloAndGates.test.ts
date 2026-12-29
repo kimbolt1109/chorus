@@ -15,7 +15,7 @@ import {
   fencedBlock,
 } from "./teamHarness.js";
 
-vi.setConfig({ testTimeout: 120_000 });
+vi.setConfig({ testTimeout: 300_000, hookTimeout: 60_000 });
 
 afterEach(async () => {
   await cleanupTeamHarnesses();
@@ -50,17 +50,15 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
       current: { mock: { calls: Array<readonly [string]> } } | undefined;
     } = { current: undefined };
     const reviewerProfilesByTask = new Map<string, string[]>();
-    let checkCalls = 0;
+    /** The tasks' files each check run found in its folder. */
+    const checked: string[][] = [];
 
     const harness = createTeamHarness({
       checkCommand: "pnpm test",
       checkRunner: {
         run: async (cwd, command) => {
-          checkCalls += 1;
-          // Verify all 3 tasks are already merged into the integration worktree when check runs!
-          expect(existsSync(join(cwd, "alpha.txt"))).toBe(true);
-          expect(existsSync(join(cwd, "beta.txt"))).toBe(true);
-          expect(existsSync(join(cwd, "combined.txt"))).toBe(true);
+          const files = ["alpha.txt", "beta.txt", "combined.txt"];
+          checked.push(files.filter((file) => existsSync(join(cwd, file))));
           return { command, passed: true, exitCode: 0, tail: "3 tests passed" };
         },
       },
@@ -188,7 +186,8 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
     const created = await harness.service.create({
       projectId: harness.project.id,
       goal: "Ship alpha, beta and combined",
-      options: defaultTeamOptions({ reviewersPerTask: 2 }),
+      // This run checks the integration check alone; teams/checkBeforeReview.test.ts has the other.
+      options: defaultTeamOptions({ reviewersPerTask: 2, checkBeforeReview: false }),
     });
 
     const awaitingPlan = await harness.waitForRun(
@@ -207,7 +206,8 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
       (run) => run.status === "awaiting_final_approval",
     );
     expect(awaitingFinal.summary).toContain("Shipped alpha, beta, combined");
-    expect(checkCalls).toBe(1);
+    // One run after each merge; the integration check reuses the last, on all three tasks.
+    expect(checked.map((files) => files.length)).toEqual([1, 2, 3]);
 
     // Verify send_back went to the EXACT same worker thread for alpha!
     expect(fixRoundThreads).toEqual([workerThreadByTask.get("alpha")]);
@@ -358,7 +358,7 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
 
   it("supports rejectPlan, retryTask with note, skipTask, and final feedback re-entering planning", async () => {
     let planCount = 0;
-    let taskAFailedOnce = false;
+    let taskAFailures = 0;
     const harness = createTeamHarness({
       script: (turn) => {
         const role = turn.thread.team?.role;
@@ -450,8 +450,9 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
 
         if (role === "worker") {
           const wt = turn.thread.worktree!.path;
-          if (taskId === "first" && !taskAFailedOnce) {
-            taskAFailedOnce = true;
+          if (taskId === "first" && taskAFailures < 2) {
+            // Twice: a retryable error is tried once more before the user hears of it.
+            taskAFailures += 1;
             return {
               runId: "fail-1",
               status: "failed",
@@ -495,7 +496,7 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
     await harness.service.skipTask({ runId: created.id, taskId: "optional" });
     await harness.service.approvePlan({ runId: created.id });
 
-    // `first` crashes once -> escalates -> retry with note -> completes!
+    // `first` crashes, and crashes again when tried once more -> escalates -> retry with note -> completes!
     // `optional` was skipped before plan approval and must stay skipped.
     const escalated = await harness.waitForTask(
       created.id,

@@ -22,16 +22,25 @@ const FIRST_TIME = "09:00";
 export function SendLaterButton({
   threadId,
   text,
+  preview = text,
+  remarks = [],
   disabled,
   placement = "above",
+  returnFocus,
   onScheduled,
 }: {
   threadId: string;
-  /** What the composer holds right now. */
+  /** What will be sent. */
   text: string;
+  /** The part of it the owner knows as their message. */
+  preview?: string;
+  /** What else goes along or stays behind, one line each. */
+  remarks?: readonly string[];
   disabled?: boolean;
   /** Which side of the button the popover opens on. */
   placement?: "above" | "below";
+  /** Takes the focus when the popover closes; without it the button does. */
+  returnFocus?(): void;
   /** Called once the timer is set, so the composer can clear its draft. */
   onScheduled?(timer: Timer): void;
 }) {
@@ -40,6 +49,7 @@ export function SendLaterButton({
   const ids = useId();
   const root = useRef<HTMLSpanElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [when, setWhen] = useState<When>("in");
   const [delay, setDelay] = useState("30");
@@ -59,12 +69,13 @@ export function SendLaterButton({
     targets: [threadTargetHandle(threadId)],
   };
   const draft = buildDraft(values);
-  const hint = triggerHint(values, now);
+  const hint = draft.ok || text.trim() === "" ? triggerHint(values, now) : draft.reason;
 
   function close() {
     setOpen(false);
     setError(null);
-    button.current?.focus();
+    if (returnFocus === undefined) button.current?.focus();
+    else returnFocus();
   }
 
   useEffect(() => {
@@ -81,6 +92,9 @@ export function SendLaterButton({
 
   async function schedule() {
     if (!draft.ok || working) return;
+    // The Schedule button is about to be disabled, which would drop the focus on the page. There a
+    // bare Y answers an open approval, so a text field holds it until the server has answered.
+    field.current?.focus();
     setWorking(true);
     setError(null);
     try {
@@ -90,9 +104,8 @@ export function SendLaterButton({
         title: "Message scheduled",
         message: `Sends ${whenPhrase(values, now) ?? "later"} to this thread.`,
       });
-      setOpen(false);
+      close();
       onScheduled?.(timer);
-      button.current?.focus();
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : "Could not schedule the message.");
     } finally {
@@ -132,8 +145,15 @@ export function SendLaterButton({
           {text.trim() === "" ? (
             <p className="tm-field__hint">Write a message first, then pick when it goes.</p>
           ) : (
-            <p className="tm-sub sendlater__preview">&quot;{shortMessage(text, 60)}&quot;</p>
+            preview.trim() !== "" && (
+              <p className="tm-sub sendlater__preview">&quot;{shortMessage(preview, 60)}&quot;</p>
+            )
           )}
+          {remarks.map((remark) => (
+            <p className="tm-field__hint" key={remark}>
+              {remark}
+            </p>
+          ))}
           <div className="tm-seg tm-seg--fill" role="group" aria-label="When">
             <button
               type="button"
@@ -155,8 +175,10 @@ export function SendLaterButton({
           {when === "in" ? (
             <div className="tm-chips">
               <input
+                ref={field}
                 className="tm-input tm-input--short"
                 value={delay}
+                readOnly={working}
                 aria-label="Delay"
                 inputMode="numeric"
                 autoFocus
@@ -178,8 +200,10 @@ export function SendLaterButton({
             </div>
           ) : (
             <input
+              ref={field}
               className="tm-input tm-input--short"
               value={time}
+              readOnly={working}
               aria-label="Time, 24-hour"
               inputMode="numeric"
               autoFocus

@@ -1,61 +1,20 @@
-import type {
-  BackendCliOverview,
-  Device,
-  MaintenanceDiagnostics,
-  Preferences,
-  ProviderEntry,
-} from "@chorus/core";
+import type { BackendCliOverview, Device, Preferences, ProviderEntry } from "@chorus/core";
 
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
-import { grouped, timeAgo } from "./format.js";
+import { timeAgo } from "./format.js";
+import { createMaintenance, MAINTENANCE_ROWS } from "./maintenance.js";
+import { mayEdit, PAIRING_FIELDS, pairingNotice } from "./pairing.js";
+import { changePreference, PREF_ITEMS } from "./preferences.js";
 import type { PanelRow } from "@/views/panel.js";
 import type { Screen, ScreenHost } from "./types.js";
+
 interface SettingsData {
   readonly providers: readonly ProviderEntry[];
   readonly backends: readonly BackendCliOverview[];
-  readonly preferences: Preferences;
-  readonly devices: readonly Device[];
-  readonly diagnostics: MaintenanceDiagnostics | null;
-}
-
-interface PrefItem {
-  readonly key: keyof Preferences;
-  readonly label: string;
-  readonly kind: "toggle" | "cycle";
-  readonly choices?: readonly string[];
-}
-
-const PREF_ITEMS: readonly PrefItem[] = [
-  {
-    key: "announcements",
-    label: "announcements",
-    kind: "cycle",
-    choices: ["status", "status_and_messages", "everything"],
-  },
-  { key: "leanTeamAgents", label: "lean team agents", kind: "toggle" },
-  { key: "grokBotEnabled", label: "GrokBot", kind: "toggle" },
-  { key: "boringSidebar", label: "boring sidebar", kind: "toggle" },
-  { key: "workingSection", label: "working section", kind: "toggle" },
-  { key: "theme", label: "theme", kind: "cycle", choices: ["system", "light", "dark"] },
-  { key: "sendKey", label: "send key", kind: "cycle", choices: ["enter", "mod-enter"] },
-  {
-    key: "toolDisplay",
-    label: "tool display",
-    kind: "cycle",
-    choices: ["all", "hide_successful", "hide_all", "zen"],
-  },
-  { key: "diffLayout", label: "diff layout", kind: "cycle", choices: ["unified", "split"] },
-  { key: "diffHideWhitespace", label: "hide whitespace in diffs", kind: "toggle" },
-  { key: "colorblindDiff", label: "colour-blind diff", kind: "toggle" },
-  { key: "keepThreadsWithPr", label: "keep threads with a PR", kind: "toggle" },
-];
-
-/** The value a preference change should write when its row is activated. */
-export function nextPreferenceValue(item: PrefItem, current: unknown): string | boolean {
-  if (item.kind === "toggle") return !(current === true);
-  const choices = item.choices ?? [];
-  const index = choices.indexOf(String(current));
-  return choices[(index + 1) % choices.length] ?? String(current);
+  /** These two are replaced after a change: loading all again waits for programs that start. */
+  preferences: Preferences;
+  devices: readonly Device[];
 }
 
 function backendRows(backends: readonly BackendCliOverview[]): PanelRow[] {
@@ -79,6 +38,10 @@ function backendRows(backends: readonly BackendCliOverview[]): PanelRow[] {
     }
   }
   return rows;
+}
+
+function findBackend(data: SettingsData, rowId: string | null) {
+  return data.backends.flatMap((cli) => cli.backends).find(({ id }) => rowId === `backend:${id}`);
 }
 
 function detail(data: SettingsData, rowId: string | null): string[] {
@@ -124,7 +87,7 @@ function detail(data: SettingsData, rowId: string | null): string[] {
         `Model ${backend.modelName} · token ${backend.hasAuthToken ? backend.authTokenMasked : "none"}`,
         `Settings file ${cli.configPath}`,
         "",
-        "t test · u use everywhere · c clone · v reveal token · x remove",
+        "t test · u use everywhere · v reveal token · x remove",
       ];
     }
     return [];
@@ -140,7 +103,7 @@ function detail(data: SettingsData, rowId: string | null): string[] {
       cli.externalOverride === null ? "" : `External override: ${cli.externalOverride}`,
       "",
       ...cli.envConflicts.map((conflict) => `Environment ${conflict.name}: ${conflict.detail}`),
-      "u use everywhere with the selected backend · i import from Switchboard",
+      "i import from Switchboard",
     ].filter((line) => line !== "");
   }
   if (rowId.startsWith("pref:")) {
@@ -150,40 +113,11 @@ function detail(data: SettingsData, rowId: string | null): string[] {
     return [
       item.label,
       `Currently ${String(value)}.`,
+      ...(item.note === undefined ? [] : [item.note]),
       "",
       item.kind === "toggle"
         ? "Enter toggles it."
         : `Enter cycles: ${(item.choices ?? []).join(" → ")}.`,
-    ];
-  }
-  if (rowId === "m:diagnostics") {
-    const diagnostics = data.diagnostics;
-    if (diagnostics === null) return ["Press r to load diagnostics."];
-    return [
-      "Diagnostics",
-      `Up ${Math.round(diagnostics.uptimeSeconds)}s · memory ${Math.round(diagnostics.memoryRssBytes / 1048576)} MB`,
-      `Database ${Math.round(diagnostics.dbSizeBytes / 1048576)} MB · ${grouped(diagnostics.eventCount)} events · ${grouped(diagnostics.usageRecordCount)} usage records`,
-      "",
-      "Active children:",
-      ...(diagnostics.activeChildren.length === 0
-        ? ["  none"]
-        : diagnostics.activeChildren.map(
-            (child) =>
-              `  ${child.kind} ${child.label}${child.profileId === null ? "" : ` (${child.profileId})`}`,
-          )),
-      "",
-      "k stop the first active child",
-    ];
-  }
-  if (rowId === "m:reclaim") {
-    const diagnostics = data.diagnostics;
-    return [
-      "Reclaim space",
-      diagnostics === null
-        ? "Press r to measure the database first."
-        : `Database ${Math.round(diagnostics.dbSizeBytes / 1048576)} MB · ${Math.round(diagnostics.dbReclaimableBytes / 1048576)} MB reclaimable`,
-      "",
-      "d dry run · k reclaim now (prunes events older than 30 days)",
     ];
   }
   if (rowId === "x:pairing") {
@@ -203,21 +137,49 @@ function detail(data: SettingsData, rowId: string | null): string[] {
   return [];
 }
 
+/**
+ * Gives or takes the right the list shows, unless that was changed elsewhere since. Answers with
+ * the devices as they are then.
+ */
+async function toggleFileWrites(host: ScreenHost, shown: Device): Promise<readonly Device[]> {
+  const devices = await host.client.request("devices.list", {});
+  const device = devices.find(({ id }) => id === shown.id);
+  if (device === undefined) {
+    host.toast("info", `${shown.name} is not paired any more.`);
+    return devices;
+  }
+  const { filesystemWrite: mayWrite } = device.permissions;
+  if (mayWrite !== shown.permissions.filesystemWrite) {
+    const can = mayWrite ? "can" : "cannot";
+    host.toast("info", `${device.name} ${can} edit files now. Press w to change it.`);
+    return devices;
+  }
+  const changed = await host.client.request("devices.updatePermissions", {
+    deviceId: device.id,
+    permissions: { filesystemWrite: !mayWrite },
+  });
+  host.toast("success", `${device.name} can ${mayWrite ? "no longer" : "now"} edit files.`);
+  return devices.map((each) => (each.id === changed.id ? changed : each));
+}
+
 export function createSettingsScreen(host: ScreenHost): Screen {
-  let selectedId: string | null = null;
+  const dialogs = createDialogs(host, "settings");
+  const maintenance = createMaintenance(host, dialogs);
 
   async function load(): Promise<SettingsData> {
-    const [backends, preferences, devices] = await Promise.all([
-      host.client.request("backends.list", {}),
+    const backends = await host.client.request("backends.list", {});
+    // Read last, so that a change made while the backends were looked up is among them.
+    const [preferences, devices] = await Promise.all([
       host.client.request("preferences.get", {}),
       host.client.request("devices.list", {}),
     ]);
     return {
-      providers: host.state().shell.providers,
+      get providers() {
+        return host.state().shell.providers;
+      },
       backends: backends.clis,
       preferences,
       devices,
-      diagnostics: null,
     };
   }
 
@@ -252,20 +214,7 @@ export function createSettingsScreen(host: ScreenHost): Screen {
         },
         {
           title: "Maintenance",
-          rows: [
-            {
-              id: "m:diagnostics",
-              label: "Diagnostics",
-              meta: "memory, database, children",
-              tone: "muted" as const,
-            },
-            {
-              id: "m:reclaim",
-              label: "Reclaim space",
-              meta: "prune old events",
-              tone: "muted" as const,
-            },
-          ],
+          rows: MAINTENANCE_ROWS,
         },
         {
           title: "Phone and devices",
@@ -288,7 +237,6 @@ export function createSettingsScreen(host: ScreenHost): Screen {
     },
 
     detail(_host, data, rowId) {
-      selectedId = rowId;
       if (rowId?.startsWith("d:")) {
         const device = data.devices.find((candidate) => candidate.id === rowId.slice(2));
         if (device === undefined) return [];
@@ -300,17 +248,15 @@ export function createSettingsScreen(host: ScreenHost): Screen {
           "w toggle file writes · v revoke",
         ];
       }
-      return detail(data, rowId);
+      return (rowId === null ? null : maintenance.detail(rowId)) ?? detail(data, rowId);
     },
 
     actions: [
       {
         key: "p",
         label: "Probe the provider",
-        async run(screenHost, data) {
-          const entry = data.providers.find(
-            (candidate) => `p:${candidate.profile.id}` === selectedId,
-          );
+        async run(screenHost, data, rowId) {
+          const entry = data.providers.find((candidate) => `p:${candidate.profile.id}` === rowId);
           if (entry === undefined) {
             screenHost.toast("info", "Select a provider first.");
             return;
@@ -323,10 +269,8 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "q",
         label: "Refresh quota",
-        async run(screenHost, data) {
-          const entry = data.providers.find(
-            (candidate) => `p:${candidate.profile.id}` === selectedId,
-          );
+        async run(screenHost, data, rowId) {
+          const entry = data.providers.find((candidate) => `p:${candidate.profile.id}` === rowId);
           if (entry === undefined) return;
           await screenHost.client.request("providers.refreshQuota", {
             profileId: entry.profile.id,
@@ -338,10 +282,8 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "e",
         label: "Enable or disable the provider",
-        async run(screenHost, data) {
-          const entry = data.providers.find(
-            (candidate) => `p:${candidate.profile.id}` === selectedId,
-          );
+        async run(screenHost, data, rowId) {
+          const entry = data.providers.find((candidate) => `p:${candidate.profile.id}` === rowId);
           if (entry === undefined) return;
           await screenHost.client.request("providers.saveProfile", {
             profile: { ...entry.profile, enabled: !entry.profile.enabled },
@@ -356,34 +298,52 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "x",
         label: "Remove the provider or backend",
-        async run(screenHost, data) {
-          if (selectedId?.startsWith("backend:")) {
-            await screenHost.client.request("backends.remove", { id: selectedId.slice(8) });
-            screenHost.toast("success", "Backend removed.");
-            return "refresh";
-          }
-          if (selectedId?.startsWith("p:")) {
-            await screenHost.client.request("providers.removeProfile", {
-              profileId: selectedId.slice(2),
+        async run(screenHost, data, rowId) {
+          const backend = findBackend(data, rowId);
+          if (backend !== undefined) {
+            dialogs.confirm({
+              title: "Remove this backend?",
+              body: `${backend.name}\n\nUriel forgets its address, its model and its token.`,
+              label: "Remove",
+              command: "remove",
+              run: async () => {
+                await screenHost.client.request("backends.remove", { id: backend.id });
+                screenHost.toast("success", "Backend removed.");
+                await screen.reload();
+              },
             });
-            screenHost.toast("success", "Provider removed.");
-            return "refresh";
+            return;
           }
-          screenHost.toast("info", "Select a provider or a backend first.");
-          void data;
-          return;
+          const profile = data.providers.find(
+            (candidate) => rowId === `p:${candidate.profile.id}`,
+          )?.profile;
+          if (profile === undefined) {
+            screenHost.toast("info", "Select a provider or a backend first.");
+            return;
+          }
+          dialogs.confirm({
+            title: "Remove this provider?",
+            body: `${profile.label}\n\nUriel stops using this profile. Existing threads stay in your history.`,
+            label: "Remove",
+            command: "remove",
+            run: async () => {
+              await screenHost.client.request("providers.removeProfile", { profileId: profile.id });
+              screenHost.toast("success", "Provider removed.");
+              await screen.reload();
+            },
+          });
         },
       },
       {
         key: "t",
         label: "Test the backend",
-        async run(screenHost) {
-          if (selectedId?.startsWith("backend:") !== true) {
+        async run(screenHost, _data, rowId) {
+          if (rowId?.startsWith("backend:") !== true) {
             screenHost.toast("info", "Select a backend first.");
             return;
           }
           const result = await screenHost.client.request("backends.test", {
-            id: selectedId.slice(8),
+            id: rowId.slice(8),
           });
           screenHost.toast(
             result.ok ? "success" : "danger",
@@ -394,18 +354,18 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "u",
         label: "Use everywhere",
-        async run(screenHost, data) {
-          if (selectedId?.startsWith("backend:") !== true) {
+        async run(screenHost, data, rowId) {
+          if (rowId?.startsWith("backend:") !== true) {
             screenHost.toast("info", "Select a backend first.");
             return;
           }
           const cli = data.backends.find((candidate) =>
-            candidate.backends.some((backend) => backend.id === selectedId?.slice(8)),
+            candidate.backends.some((backend) => backend.id === rowId?.slice(8)),
           );
           if (cli === undefined) return;
           await screenHost.client.request("backends.useEverywhere", {
             cli: cli.cli,
-            backendId: selectedId.slice(8),
+            backendId: rowId.slice(8),
           });
           screenHost.toast("success", `${cli.displayName} now uses this backend everywhere.`);
           return "refresh";
@@ -414,20 +374,32 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "v",
         label: "Reveal token or revoke the device",
-        async run(screenHost, data) {
-          if (selectedId?.startsWith("backend:")) {
-            const result = await screenHost.client.request("backends.reveal", {
-              id: selectedId.slice(8),
-            });
-            screenHost.openModal({ kind: "notice", title: "Auth token", rows: [result.authToken] });
+        async run(screenHost, data, rowId) {
+          const backend = findBackend(data, rowId);
+          if (backend !== undefined) {
+            const { id, name } = backend;
+            const { authToken } = await screenHost.client.request("backends.reveal", { id });
+            dialogs.tell(
+              { kind: "notice", title: `Auth token of ${name}`, rows: [authToken] },
+              { kind: "info", text: `Token not shown: press v on ${name} in Settings again.` },
+            );
             return;
           }
-          if (selectedId?.startsWith("d:")) {
-            const device = data.devices.find((candidate) => `d:${candidate.id}` === selectedId);
+          if (rowId?.startsWith("d:")) {
+            const device = data.devices.find((candidate) => `d:${candidate.id}` === rowId);
             if (device === undefined) return;
-            await screenHost.client.request("devices.revoke", { deviceId: device.id });
-            screenHost.toast("success", `${device.name} revoked.`);
-            return "refresh";
+            dialogs.confirm({
+              title: "Revoke this device?",
+              body: `${device.name}\n\nIt loses access immediately and needs a new pairing code to connect again.`,
+              label: "Revoke",
+              command: "revoke",
+              run: async () => {
+                await screenHost.client.request("devices.revoke", { deviceId: device.id });
+                screenHost.toast("success", `${device.name} revoked.`);
+                await screen.reload();
+              },
+            });
+            return;
           }
           screenHost.toast("info", "Select a backend or a device first.");
           return;
@@ -437,33 +409,32 @@ export function createSettingsScreen(host: ScreenHost): Screen {
         key: "n",
         label: "Create a pairing code",
         async run(screenHost) {
-          const code = await screenHost.client.request("devices.createPairingCode", {});
-          screenHost.openModal({
-            kind: "notice",
+          dialogs.ask({
             title: "Pair a device",
-            rows: [
-              `Code: ${code.code}`,
-              `Expires ${code.expiresAt.slice(11, 16)}`,
-              "",
-              ...code.urls.map((url) => url),
-              "",
-              "Open one on the phone and enter the code.",
-            ],
+            command: "pair",
+            about: "new",
+            fields: PAIRING_FIELDS,
+            refusal: "Not paired",
+            later: "No pairing code, press n to try again",
+            async send({ values }) {
+              const code = await screenHost.client.request("devices.createPairingCode", {
+                permissions: { filesystemWrite: mayEdit(values) },
+              });
+              dialogs.tell(pairingNotice(code), {
+                kind: "info",
+                text: "Pairing code not shown: press n in Settings for a new one.",
+              });
+            },
           });
         },
       },
       {
         key: "w",
         label: "Toggle a device's file writes",
-        async run(screenHost, data) {
-          const device = data.devices.find((candidate) => `d:${candidate.id}` === selectedId);
+        async run(screenHost, data, rowId) {
+          const device = data.devices.find((candidate) => `d:${candidate.id}` === rowId);
           if (device === undefined) return;
-          await screenHost.client.request("devices.updatePermissions", {
-            deviceId: device.id,
-            permissions: { filesystemWrite: !device.permissions.filesystemWrite },
-          });
-          screenHost.toast("success", "Device permission updated.");
-          return "refresh";
+          data.devices = await toggleFileWrites(screenHost, device);
         },
       },
       {
@@ -475,47 +446,7 @@ export function createSettingsScreen(host: ScreenHost): Screen {
           return "refresh";
         },
       },
-      {
-        key: "d",
-        label: "Dry-run the reclaim",
-        async run(screenHost) {
-          const result = await screenHost.client.request("maintenance.reclaim", {
-            dryRun: true,
-            pruneEventsOlderThanDays: 30,
-          });
-          screenHost.toast(
-            "info",
-            `Dry run: ${result.prunedEvents} events, ${Math.round(result.reclaimedBytes / 1048576)} MB reclaimable.`,
-          );
-        },
-      },
-      {
-        key: "k",
-        label: "Reclaim now",
-        async run(screenHost, data) {
-          if (selectedId === "m:diagnostics") {
-            const child = data.diagnostics?.activeChildren[0];
-            if (child === undefined) {
-              screenHost.toast("info", "No active child to stop.");
-              return;
-            }
-            await screenHost.client.request("maintenance.stopChild", {
-              kind: child.kind,
-              id: child.id,
-            });
-            screenHost.toast("success", `Stopped ${child.label}.`);
-            return;
-          }
-          const result = await screenHost.client.request("maintenance.reclaim", {
-            dryRun: false,
-            pruneEventsOlderThanDays: 30,
-          });
-          screenHost.toast(
-            "success",
-            `Reclaimed ${Math.round(result.reclaimedBytes / 1048576)} MB (${result.prunedEvents} events).`,
-          );
-        },
-      },
+      ...maintenance.actions,
     ],
 
     async extra(screenHost, data, command, _key, rowId) {
@@ -524,30 +455,10 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       if (rowId.startsWith("pref:")) {
         const item = PREF_ITEMS.find((candidate) => `pref:${String(candidate.key)}` === rowId);
         if (item === undefined) return false;
-        const current = data.preferences[item.key];
-        const next = nextPreferenceValue(item, current);
-        await screenHost.client.request("preferences.update", {
-          patch: { [item.key]: next },
-        });
-        screenHost.toast("success", `${item.label}: ${String(next)}.`);
-        return "refresh";
-      }
-      if (rowId === "m:diagnostics") {
-        const diagnostics = await screenHost.client.request("maintenance.diagnostics", {});
-        screenHost.openModal({
-          kind: "notice",
-          title: "Diagnostics",
-          rows: [
-            `Up ${Math.round(diagnostics.uptimeSeconds)}s · memory ${Math.round(diagnostics.memoryRssBytes / 1048576)} MB`,
-            `Database ${Math.round(diagnostics.dbSizeBytes / 1048576)} MB`,
-            `${diagnostics.eventCount} events · ${diagnostics.usageRecordCount} usage records`,
-            "",
-            ...diagnostics.recentLogs.slice(-8).map((log) => `${log.t} ${log.level} ${log.msg}`),
-          ],
-        });
+        data.preferences = await changePreference(screenHost, item, data.preferences);
         return true;
       }
-      return false;
+      return maintenance.open(rowId);
     },
   };
 
@@ -557,6 +468,9 @@ export function createSettingsScreen(host: ScreenHost): Screen {
     async enter() {
       await screen.enter();
       void load;
+    },
+    async submit(command, value, values) {
+      await dialogs.submit(command, value, values);
     },
   };
 }
