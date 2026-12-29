@@ -229,8 +229,10 @@ const EDIT_KEYS: Record<string, EditOp> = {
  * Turns a key press into a command. Modal and dock keys are resolved first, then the global
  * chords, then the region that holds focus. Anything printable falls through to the composer.
  */
-export function resolveKey(key: KeyStroke, context: KeyContext): Command {
-  const keyName = name(key);
+export function resolveKey(stroke: KeyStroke, context: KeyContext): Command {
+  const keyName = name(stroke);
+  // Node reports a lone Esc as if Alt were held.
+  const key = keyName === "escape" ? { ...stroke, meta: false } : stroke;
 
   if (key.ctrl === true && (keyName === "c" || keyName === "q")) return { kind: "quit" };
 
@@ -322,6 +324,7 @@ export function resolveKey(key: KeyStroke, context: KeyContext): Command {
 
   // A waiting request owns its keys wherever focus sits: the answer is what the thread needs.
   // Words being typed are the exception: an "a" inside a sentence must never grant a permission.
+  // Esc is no part of a sentence, and only refuses.
   const typedDigit =
     typing &&
     context.dockKind === "question" &&
@@ -330,7 +333,7 @@ export function resolveKey(key: KeyStroke, context: KeyContext): Command {
   const sendsMessage = isMessage && (keyName === "return" || keyName === "enter");
   if (
     context.dockKind !== null &&
-    !(typing && context.dockKind === "approval") &&
+    !(typing && context.dockKind === "approval" && keyName !== "escape") &&
     !typedDigit &&
     !sendsMessage
   ) {
