@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { platform } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
@@ -31,7 +31,7 @@ export function codexEnv(env: Environment): Environment {
   return { ...env, [key]: join(home, codexHome.slice(1)) };
 }
 
-function codexHome(env: Environment): string {
+export function codexHome(env: Environment): string {
   return readEnv(codexEnv(env), "CODEX_HOME") ?? join(userHome(env) ?? "", ".codex");
 }
 
@@ -67,17 +67,6 @@ export function configurationKey(env: Environment, cwd: string): string {
     .filter((stamp) => stamp !== null);
   const parts = [fileStamp(join(home, "config.toml")), ...(own.length === 0 ? [] : [cwd, ...own])];
   return JSON.stringify(parts);
-}
-
-/**
- * Whether the owner's or the project's files name a hook that Codex asks before a tool. Yes as well
- * for one that is off or not trusted: that only leaves hooks on which could have been off.
- */
-export function mayHaveGuardHook(env: Environment, cwd: string): boolean {
-  const folders = [codexHome(env), ...projectFolders(cwd).map((folder) => join(folder, ".codex"))];
-  return folders
-    .flatMap((folder) => [join(folder, "hooks.json"), join(folder, "config.toml")])
-    .some((path) => existsSync(path) && readFileSync(path, "utf8").includes("PreToolUse"));
 }
 
 function fileStamp(path: string): string | null {

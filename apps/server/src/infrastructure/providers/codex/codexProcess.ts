@@ -21,6 +21,7 @@ import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
 import { redactText } from "./codexFailure.js";
 import { codexEnv, hasOnlyClaudeRules, readEnv } from "./codexFolders.js";
+import { onlyOwnerGuardHooks } from "./codexGuardHooks.js";
 import { modelSettings, permissionSettings } from "./codexOptions.js";
 
 const STARTUP_TIMEOUT_MS = 30_000;
@@ -32,7 +33,15 @@ const SHUTDOWN_GRACE_MS = 1_500;
 const STDERR_TAIL_BYTES = 8192;
 const NON_NATIVE = /\.(?:cmd|bat|ps1|js|cjs|mjs|sh)$/i;
 /** Plugins bring MCP servers of their own, which `config/read` does not name. */
-const LEAN_FEATURES = ["hooks", "plugins", "apps", "computer_use", "browser_use", "in_app_browser"];
+const LEAN_FEATURES = [
+  "hooks",
+  "plugins",
+  "apps",
+  "computer_use",
+  "browser_use",
+  "in_app_browser",
+] as const;
+export type CodexFeature = (typeof LEAN_FEATURES)[number];
 
 type Environment = AdapterDeps["env"];
 type PeerHandlers = Pick<JsonRpcPeerOptions, "onRequest" | "onNotification">;
@@ -41,8 +50,8 @@ interface CodexProcessOptions {
   /** Start without the owner's hooks, plugins, apps and MCP servers. */
   lean?: boolean;
   userMcpNames?: readonly string[];
-  /** With `lean`: leave the hooks on, because one of them can stop a tool. */
-  keepHooks?: boolean;
+  /** What stays on although the session is lean or was asked to run no hooks. */
+  keepFeatures?: readonly CodexFeature[];
   requestTimeoutMs?: number;
 }
 
@@ -88,12 +97,12 @@ export function canDisableMcpServer(name: string): boolean {
 export function codexArgs(
   lean: boolean,
   userMcpNames: readonly string[] = [],
-  keepHooks = false,
+  keepFeatures: readonly CodexFeature[] = [],
 ): string[] {
   const args = ["app-server", "-c", "notify=[]"];
   if (!lean) return args;
   for (const feature of LEAN_FEATURES) {
-    if (feature !== "hooks" || !keepHooks) args.push("--disable", feature);
+    if (!keepFeatures.includes(feature)) args.push("--disable", feature);
   }
   for (const name of userMcpNames) {
     // Codex splits override paths on dots and does not interpret quoted keys.
@@ -146,6 +155,7 @@ export class CodexProcess {
   private readonly child: CliProcess;
   private closing?: Promise<void>;
   private retirementCause?: string;
+  private readonly keepFeatures: readonly CodexFeature[];
 
   constructor(
     binary: string,
@@ -156,13 +166,14 @@ export class CodexProcess {
       handlers,
       lean = profile.lean,
       userMcpNames,
-      keepHooks,
+      keepFeatures = [],
       requestTimeoutMs = REQUEST_TIMEOUT_MS,
     }: CodexProcessOptions = {},
   ) {
+    this.keepFeatures = keepFeatures;
     this.child = deps.spawn({
       command: binary,
-      args: codexArgs(lean, userMcpNames, keepHooks),
+      args: codexArgs(lean, userMcpNames, keepFeatures),
       cwd,
       env: codexEnv(deps.env),
       stderrTailBytes: STDERR_TAIL_BYTES,
@@ -236,7 +247,7 @@ export class CodexProcess {
         config: {
           model_reasoning_effort: effort,
           ...(options.disableMemory === true ? NO_MEMORY : {}),
-          ...(options.disableHooks === true ? NO_HOOKS : {}),
+          ...(options.disableHooks === true ? await this.hooksOff(cwd, logger) : {}),
           ...(await this.ruleFiles(cwd)),
         },
       };
@@ -255,6 +266,22 @@ export class CodexProcess {
       logger.info("Codex opened a thread", { cwd, instructionSources });
       return { version, model: response.data.model, threadId: response.data.thread.id };
     });
+  }
+
+  /** The owner's hooks that can stop a tool limit their exec rules, which cannot be left out. */
+  private async hooksOff(
+    cwd: string,
+    logger: AdapterDeps["logger"],
+  ): Promise<Record<string, unknown>> {
+    if (!this.keepFeatures.includes("hooks")) return NO_HOOKS;
+    const answer = await this.peer.request("hooks/list", { cwds: [cwd] }).catch(() => undefined);
+    const settings = onlyOwnerGuardHooks(answer);
+    if (settings === null) {
+      logger.warn("Codex did not name its hooks, so this session also runs without the owner's", {
+        cwd,
+      });
+    }
+    return settings ?? NO_HOOKS;
   }
 
   /**

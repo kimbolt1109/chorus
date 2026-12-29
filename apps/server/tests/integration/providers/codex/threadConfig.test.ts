@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import process from "node:process";
 
 import type { OpenSessionOptions, ProviderProfile } from "@chorus/core";
@@ -18,7 +18,10 @@ interface Request {
   params?: Record<string, unknown>;
 }
 
-/** An app-server that opens any thread. It answers `config/read` with `config`, or refuses it. */
+/**
+ * An app-server that opens any thread. It answers `config/read` with `config` and `hooks/list` with
+ * `hooks`, or refuses them.
+ */
 class ScriptedCodex implements CliProcess {
   readonly pid = -1;
   readonly received: Request[] = [];
@@ -29,7 +32,10 @@ class ScriptedCodex implements CliProcess {
     this.markExited = resolve;
   });
 
-  constructor(private readonly config: Record<string, unknown> | null) {}
+  constructor(
+    private readonly config: Record<string, unknown> | null,
+    private readonly hooks: object[] | null = null,
+  ) {}
 
   write(line: string): void {
     const request = JSON.parse(line) as Request;
@@ -40,6 +46,11 @@ class ScriptedCodex implements CliProcess {
 
   private reply({ method }: Request): Record<string, unknown> {
     if (method === "initialize") return { result: { userAgent: "chorus/0.180.0 (test)" } };
+    if (method === "hooks/list") {
+      return this.hooks === null
+        ? { error: { code: -32601, message: "unknown method" } }
+        : { result: { data: [{ hooks: this.hooks }] } };
+    }
     if (method !== "config/read") {
       return { result: { thread: { id: "thread-1" }, instructionSources: ["C:\\repo\\RULES.md"] } };
     }
@@ -179,50 +190,119 @@ it.each([
   }
 });
 
-describe("the hooks of a lean session", () => {
+describe("the hooks of a session that leaves some out", () => {
   const LEAN = { lean: true, keepUserSettings: true };
   const GUARD = "[[hooks.PreToolUse]]\n";
+  const OWN = { key: "own", source: "user", eventName: "preToolUse" };
+  const THEIRS = { key: "theirs", source: "project", eventName: "preToolUse" };
+  const EFFORT = { model_reasoning_effort: "low" };
+  const PLUGIN = join("plugins", "cache", "shop", "guard", "1.0.0", "hooks", "hooks.json");
 
-  /** Whether Codex started a session with its hooks on. */
-  async function runsHooks(options: Partial<OpenSessionOptions>, config: string): Promise<boolean> {
+  interface Setup {
+    /** What the owner's files hold, by their path in the folder of Codex. */
+    owner?: Record<string, string>;
+    /** The project's own `.codex/config.toml`. */
+    project?: string;
+    hooks?: object[] | null;
+    leanProfile?: boolean;
+  }
+
+  /** Which features Codex was started without, and what the thread was told about hooks. */
+  async function start(
+    options: Partial<OpenSessionOptions>,
+    { owner = {}, project, hooks = [OWN, THEIRS], leanProfile = false }: Setup,
+  ) {
     const home = createTempDir("chorus-codex-");
-    writeFileSync(join(home, "config.toml"), config);
-    const starts: string[][] = [];
+    const cwd = repository();
+    const files = Object.entries(owner).map(([name, text]) => [join(home, name), text] as const);
+    if (project !== undefined) files.push([join(cwd, ".codex", "config.toml"), project]);
+    for (const [path, text] of files) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, text);
+    }
+    const starts: { args: string[]; cli: ScriptedCodex }[] = [];
+    const { logger, entries } = recordingLogger();
     const adapter = createCodexAdapter(
-      profile,
+      { ...profile, lean: leanProfile },
       depsStub({
         env: { CODEX_HOME: home },
+        logger,
         spawn: ({ args }) => {
-          starts.push(args);
-          return new ScriptedCodex({});
+          const cli = new ScriptedCodex({}, hooks);
+          starts.push({ args, cli });
+          return cli;
         },
       }),
     );
     const session = await adapter.open({
-      cwd: repository(),
-      model: { model: "gpt-6.2-sol" },
+      cwd,
+      model: { model: "gpt-6.2-sol", effort: "low" },
       mode: "plan",
       ...options,
     });
     await session.close();
-    const args = starts.at(-1) ?? [];
-    expect(args).toContain("plugins");
-    return !args.includes("hooks");
+    const { args = [], cli } = starts.at(-1) ?? {};
+    const off = args.filter((_arg, index) => args[index - 1] === "--disable");
+    const thread = cli?.received.find(({ method }) => method === "thread/start");
+    const config = thread?.params?.["config"];
+    return { off, config, warnings: entries.filter(({ level }) => level === "warn") };
   }
 
   // The owner's exec rules let a command out of the sandbox, and Codex cannot leave them out.
-  it.each([
-    ["a council seat", { ...LEAN, keepGuardHooks: true }],
-    ["a team's worker", LEAN],
-  ])("stay on for %s when one can stop a tool, and only then", async (_who, options) => {
-    expect(await runsHooks(options, GUARD)).toBe(true);
-    expect(await runsHooks(options, "[[hooks.Stop]]\n")).toBe(false);
+  describe.each<[string, Partial<OpenSessionOptions>, boolean]>([
+    ["a council seat", { ...LEAN, keepGuardHooks: true }, false],
+    ["a team's worker", LEAN, false],
+    ["a light thread", { ...LEAN, keepProjectServers: true }, false],
+    ["a lean profile", {}, true],
+  ])("%s", (_who, options, leanProfile) => {
+    it("keeps them when one can stop a tool, and only then", async () => {
+      const off = async (setup: Setup) => (await start(options, { ...setup, leanProfile })).off;
+
+      expect(await off({ owner: { "config.toml": "[[hooks.Stop]]\n" } })).toContain("hooks");
+      for (const setup of [{ owner: { "config.toml": GUARD } }, { project: GUARD }]) {
+        expect(await off(setup)).not.toContain("hooks");
+        expect(await off(setup)).toContain("plugins");
+      }
+    });
+
+    it("keeps the plugins too when one of them brings it", async () => {
+      const { off } = await start(options, { owner: { [PLUGIN]: "PreToolUse" }, leanProfile });
+
+      expect(off).toContain("apps");
+      expect(off).not.toContain("hooks");
+      expect(off).not.toContain("plugins");
+    });
   });
 
-  it.each([
-    ["a light thread, as the owner chose", { ...LEAN, keepProjectServers: true }],
-    ["a reviewer, whose folder another agent wrote to", { ...LEAN, disableHooks: true }],
-  ])("are off for %s", async (_who, options) => {
-    expect(await runsHooks(options, GUARD)).toBe(false);
+  // Another agent wrote to its folder, and the project's hooks may run a script from there.
+  describe.each<[string, Partial<OpenSessionOptions>]>([
+    ["a reviewer", { ...LEAN, disableHooks: true }],
+    ["a reviewer that is not lean", { disableHooks: true }],
+  ])("%s", (_who, options) => {
+    it("runs only the owner's hook that can stop a tool", async () => {
+      const { off, config } = await start(options, { owner: { "config.toml": GUARD } });
+
+      expect(off).not.toContain("hooks");
+      expect(config).toEqual({ ...EFFORT, hooks: { state: { theirs: { enabled: false } } } });
+    });
+
+    it("runs none without such a hook of the owner's, whatever the project has", async () => {
+      const owner = { "config.toml": "[[hooks.Stop]]\n" };
+
+      expect((await start(options, { owner, project: GUARD })).config).toEqual({
+        ...EFFORT,
+        "features.hooks": false,
+      });
+    });
+
+    it("runs none and logs it when Codex does not name them", async () => {
+      const owner = { "config.toml": GUARD };
+      const { config, warnings } = await start(options, { owner, hooks: null });
+
+      expect(config).toEqual({ ...EFFORT, "features.hooks": false });
+      expect(warnings).toMatchObject([
+        { message: expect.stringContaining("did not name its hooks") },
+      ]);
+    });
   });
 });

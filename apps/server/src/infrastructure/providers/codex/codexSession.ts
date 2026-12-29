@@ -20,7 +20,7 @@ import { CodexBackground } from "./codexBackground.js";
 import { CodexEvents, isTurnNotification, turnResult, type WireTurn } from "./codexEvents.js";
 import { codexFailure } from "./codexFailure.js";
 import { codexCapabilities, modelSettings, permissionSettings, turnInput } from "./codexOptions.js";
-import { CodexProcess } from "./codexProcess.js";
+import { CodexProcess, type CodexFeature } from "./codexProcess.js";
 import { CodexSubagents } from "./codexSubagents.js";
 import { CodexTerminals, stillRunningNotice } from "./codexTerminals.js";
 import { CodexTurn, type TerminalStatus } from "./codexTurn.js";
@@ -32,6 +32,12 @@ export interface CodexTimeouts {
   requestTimeoutMs?: number;
   interruptCompletionTimeoutMs?: number;
   commandEndTimeoutMs?: number;
+}
+
+export interface CodexStart {
+  /** The MCP servers a lean session turns off by name; undefined for one that is not lean. */
+  userMcpNames: readonly string[] | undefined;
+  keepFeatures: readonly CodexFeature[];
 }
 
 export class CodexSession implements ProviderSession {
@@ -53,7 +59,7 @@ export class CodexSession implements ProviderSession {
     private readonly profile: ProviderProfile,
     private readonly deps: AdapterDeps,
     private readonly options: OpenSessionOptions,
-    lean: { userMcpNames: readonly string[]; keepHooks: boolean } | undefined,
+    start: CodexStart,
     private readonly timeouts: CodexTimeouts,
   ) {
     this.model = modelSettings(options.model);
@@ -61,9 +67,9 @@ export class CodexSession implements ProviderSession {
     this.output = new CodexEvents(profile.id, deps, options);
     this.events = this.output.stream;
     this.appServer = new CodexProcess(binary, options.cwd, profile, deps, {
-      lean: lean !== undefined,
-      userMcpNames: lean?.userMcpNames,
-      keepHooks: lean?.keepHooks,
+      lean: start.userMcpNames !== undefined,
+      userMcpNames: start.userMcpNames,
+      keepFeatures: start.keepFeatures,
       requestTimeoutMs: timeouts.requestTimeoutMs,
       handlers: {
         onNotification: (method, params) => this.notify(method, params),
