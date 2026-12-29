@@ -97,6 +97,7 @@ export function AutomationView({ tab }: { tab?: WorkflowsTabId }) {
                 <SchedulesTab
                   schedules={data.schedules}
                   deliveries={data.deliveries}
+                  threads={shell?.threads ?? []}
                   projects={shell?.projects ?? []}
                   providers={shell?.providers ?? []}
                   client={client}

@@ -16,10 +16,9 @@ import { Switch } from "@/ui/controls/Switch";
 import { Dialog } from "@/ui/overlays/Dialog";
 import { useToast } from "@/ui/overlays/useToast";
 
-import { defaultModelRef, newWebhookToken } from "./automationModel";
+import { agentOn, modeChoices, newWebhookToken, startingAgent } from "./automationModel";
 
 type Notify = ReturnType<typeof useToast>;
-const MODES: readonly PermissionMode[] = ["plan", "ask", "edits", "auto", "full"];
 
 export function ScheduleEditorDialog({
   task,
@@ -36,13 +35,13 @@ export function ScheduleEditorDialog({
   toast: Notify;
   close(): void;
 }) {
-  const model = task?.modelRef ?? defaultModelRef(providers) ?? { profileId: "", model: "default" };
+  const start = task ?? startingAgent(providers);
   const [name, setName] = useState(task?.name ?? "");
   const [projectId, setProjectId] = useState(task?.projectId ?? projects[0]?.id ?? "");
   const [prompt, setPrompt] = useState(task?.prompt ?? "");
-  const [profileId, setProfileId] = useState(model.profileId);
-  const [modelId, setModelId] = useState(model.model);
-  const [mode, setMode] = useState<PermissionMode>(task?.mode ?? "plan");
+  const [profileId, setProfileId] = useState(start.modelRef.profileId);
+  const [modelId, setModelId] = useState(start.modelRef.model);
+  const [mode, setMode] = useState<PermissionMode>(start.mode);
   const [schedule, setSchedule] = useState<ScheduleSpec>(
     task?.schedule ?? { kind: "interval", everyMinutes: 60 },
   );
@@ -156,7 +155,12 @@ export function ScheduleEditorDialog({
         <Select
           label="Provider"
           value={profileId}
-          onChange={(event) => setProfileId(event.target.value)}
+          onChange={(event) => {
+            const moved = agentOn(event.target.value, mode, providers);
+            setProfileId(moved.modelRef.profileId);
+            setModelId(moved.modelRef.model);
+            setMode(moved.mode);
+          }}
         >
           {providers
             .filter((entry) => entry.profile.enabled)
@@ -177,7 +181,7 @@ export function ScheduleEditorDialog({
           value={mode}
           onChange={(event) => setMode(event.target.value as PermissionMode)}
         >
-          {MODES.map((option) => (
+          {modeChoices(profileId, mode, providers).map((option) => (
             <option key={option} value={option}>
               {option}
             </option>

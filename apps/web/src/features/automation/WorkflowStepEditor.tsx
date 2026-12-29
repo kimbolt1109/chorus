@@ -6,9 +6,7 @@ import { Input } from "@/ui/controls/Input";
 import { Select } from "@/ui/controls/Select";
 import { Switch } from "@/ui/controls/Switch";
 
-import { defaultModelRef } from "./automationModel";
-
-const MODES: readonly PermissionMode[] = ["plan", "ask", "edits", "auto", "full"];
+import { agentOn, modeChoices, startingAgent } from "./automationModel";
 
 function newStepOfKind(
   kind: WorkflowStep["kind"],
@@ -16,17 +14,14 @@ function newStepOfKind(
   providers: readonly ProviderEntry[],
 ): WorkflowStep {
   switch (kind) {
-    case "agent": {
-      const model = defaultModelRef(providers) ?? { profileId: "", model: "default" };
+    case "agent":
       return {
         ...step,
         kind: "agent",
-        modelRef: model,
-        mode: "plan",
+        ...startingAgent(providers),
         prompt: "",
         useWorktree: false,
       };
-    }
     case "command":
       return {
         ...step,
@@ -160,10 +155,7 @@ export function WorkflowStepEditor({
               label="Provider"
               value={step.modelRef.profileId}
               onChange={(event) =>
-                onChange({
-                  ...step,
-                  modelRef: { ...step.modelRef, profileId: event.target.value },
-                })
+                onChange({ ...step, ...agentOn(event.target.value, step.mode, providers) })
               }
             >
               {providers
@@ -190,7 +182,7 @@ export function WorkflowStepEditor({
                 onChange({ ...step, mode: event.target.value as PermissionMode })
               }
             >
-              {MODES.map((mode) => (
+              {modeChoices(step.modelRef.profileId, step.mode, providers).map((mode) => (
                 <option key={mode} value={mode}>
                   {mode}
                 </option>

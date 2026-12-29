@@ -1,4 +1,4 @@
-import type { ScheduledTask } from "@chorus/core";
+import type { ProviderEntry, ScheduledTask } from "@chorus/core";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -29,7 +29,10 @@ const TASK: ScheduledTask = {
   updatedAt: AT,
 };
 
-function mount(task: ScheduledTask) {
+function mount(
+  task: ScheduledTask | null,
+  change: (providers: ProviderEntry[]) => ProviderEntry[] = (providers) => providers,
+) {
   const rig = rpcFixture();
   const { shell } = createDemoData();
   act(() => rig.socket().open());
@@ -37,7 +40,7 @@ function mount(task: ScheduledTask) {
     <ScheduleEditorDialog
       task={task}
       projects={shell.projects}
-      providers={shell.providers}
+      providers={change(shell.providers)}
       client={rig.client}
       toast={vi.fn()}
       close={vi.fn()}
@@ -66,5 +69,35 @@ describe("ScheduleEditorDialog", () => {
     await userEvent.selectOptions(screen.getByLabelText("Provider"), "agy");
     expect(lightSwitch()).toBeNull();
     expect(await save()).toMatchObject({ params: { task: { light: true } } });
+  });
+
+  /** Antigravity as it is on a PC without it: first in the list, not installed, no Plan mode. */
+  const withoutAntigravity = (providers: ProviderEntry[]): ProviderEntry[] => {
+    const isAntigravity = ({ profile }: ProviderEntry) => profile.id === "agy";
+    const missing = providers.filter(isAntigravity).map((entry): ProviderEntry => ({
+      ...entry,
+      capabilities: { ...entry.capabilities, permissionModes: ["ask", "full"] },
+      status: entry.status && { ...entry.status, installed: false, models: [] },
+    }));
+    return [...missing, ...providers.filter((entry) => !isAntigravity(entry))];
+  };
+
+  it("starts a new task on a tool that is installed", async () => {
+    const { save } = mount(null, withoutAntigravity);
+    await userEvent.type(screen.getByLabelText("Name"), "Nightly");
+    await userEvent.type(screen.getByLabelText("Prompt"), "Check the build");
+    expect(await save()).toMatchObject({
+      params: { task: { modelRef: { profileId: "claude" }, mode: "plan" } },
+    });
+  });
+
+  it("offers only the modes of the chosen tool, and its model", async () => {
+    const { save } = mount(TASK, withoutAntigravity);
+    await userEvent.selectOptions(screen.getByLabelText("Provider"), "agy");
+    const mode = screen.getByLabelText<HTMLSelectElement>("Mode");
+    expect([...mode.options].map(({ value }) => value)).toEqual(["ask", "full"]);
+    expect(await save()).toMatchObject({
+      params: { task: { modelRef: { profileId: "agy", model: "default" }, mode: "ask" } },
+    });
   });
 });
