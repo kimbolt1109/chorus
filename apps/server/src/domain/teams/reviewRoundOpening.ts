@@ -98,16 +98,18 @@ export async function openReviewRound(
   const commit =
     worktree === null
       ? undefined
-      : ((await noteReviewedCommit(deps, run.id, task.id, worktree.path)) ?? undefined);
+      : ((await noteReviewedCommit(deps, task, worktree.path, signal)) ?? undefined);
   const scope =
     worktree === null
       ? { changed: null, sinceLastRound: null }
       : await reviewScope(deps, task, worktree, round);
   if (signal.aborted) return null;
-  deps.persistence.updateTask(run.id, task.id, (current) => ({
+  const { persistence } = deps;
+  const noteChanged = (current: TeamTask): TeamTask => ({
     ...current,
     changed: scope.changed ?? undefined,
-  }));
+  });
+  await persistence.insist(() => persistence.updateTask(run.id, task.id, noteChanged), signal);
   return {
     kind: "ready",
     material: {
@@ -140,13 +142,14 @@ function reviewWorktreeOf(
  */
 async function noteReviewedCommit(
   { git, persistence }: RoundOpeningDeps,
-  runId: string,
-  taskId: string,
+  { runId, id }: TeamTask,
   folder: string,
+  signal: AbortSignal,
 ): Promise<string | null> {
   const commit = await git.headCommit(folder);
   if (commit === null) return null;
-  persistence.updateTask(runId, taskId, (current) => ({ ...current, reviewedCommit: commit }));
+  const note = (current: TeamTask): TeamTask => ({ ...current, reviewedCommit: commit });
+  await persistence.insist(() => persistence.updateTask(runId, id, note), signal);
   return commit;
 }
 
@@ -183,7 +186,7 @@ async function runCheck(
   if (result === null) return nothing;
   const { passed, tail, cut, stderrStart, durationMs, output } = result;
   const check: TaskCheck = { command, passed, tail, cut, stderrStart, durationMs, round };
-  keepCheck(persistence, run.id, task.id, check);
+  await keepCheck(persistence, task, check, signal);
   const compared = passed
     ? null
     : await checks.compareWithBase(
@@ -193,7 +196,7 @@ async function runCheck(
         signal,
       );
   const alreadyFailing = compared?.sameFailure === true;
-  if (alreadyFailing) keepCheck(persistence, run.id, task.id, { ...check, alreadyFailing });
+  if (alreadyFailing) await keepCheck(persistence, task, { ...check, alreadyFailing }, signal);
   const leftovers = await pathsChangedSince(git, cwd, "HEAD").catch((error: unknown) => {
     logger.warn("could not list what the check left behind", { cwd, error });
     return [];
@@ -204,12 +207,13 @@ async function runCheck(
 /** Puts a round's check on the task, in place of any earlier one for that round. */
 function keepCheck(
   persistence: TeamPersistence,
-  runId: string,
-  taskId: string,
+  { runId, id }: TeamTask,
   check: TaskCheck,
-): void {
-  persistence.updateTask(runId, taskId, (current) => ({
+  signal: AbortSignal,
+): Promise<unknown> {
+  const note = (current: TeamTask): TeamTask => ({
     ...current,
     checks: [...(current.checks ?? []).filter((entry) => entry.round !== check.round), check],
-  }));
+  });
+  return persistence.insist(() => persistence.updateTask(runId, id, note), signal);
 }

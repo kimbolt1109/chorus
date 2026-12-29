@@ -35,7 +35,8 @@ export interface ReviewerTurnRequest {
   reviewer: ReviewSeat;
   material: RoundMaterial;
   signal: AbortSignal;
-  onVerdict: (verdict: ReviewVerdict) => void;
+  /** Resolves once the verdict is saved. */
+  onVerdict: (verdict: ReviewVerdict) => Promise<unknown>;
   /** Called as soon as the reviewer's session is closed, before its folder is looked at. */
   onClosed: () => void;
 }
@@ -104,7 +105,7 @@ export async function askReviewer(
       const { reason } = outcome;
       throw isOutOfQuota(outcome) ? new ReviewerOutOfQuotaError(reason) : new Error(reason);
     }
-    request.onVerdict({
+    await request.onVerdict({
       id: persistence.idGenerator(),
       taskId: task.id,
       round,

@@ -49,6 +49,7 @@ async function setUp(base: string[], task: string[]) {
 
   let run: TeamRun = aTeamRun({ baseRef });
   const persistence = {
+    insist: async (write: () => unknown) => write(),
     getRun: () => run,
     updateRun: (_id: string, mutate: (current: TeamRun) => TeamRun) => (run = mutate(run)),
     postSystem: () => undefined,

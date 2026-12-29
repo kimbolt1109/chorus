@@ -158,10 +158,12 @@ export class TeamService implements TeamServicePort {
       turnStarts: turnStartsOn(this.persistence),
       blames: mergeBlamesOn(this.persistence),
       onHeld: (runId, reason) => {
-        this.persistence.updateRun(runId, (run) => ({
-          ...run,
-          heldForOwner: [...(run.heldForOwner ?? []), reason],
-        }));
+        this.persistence.note(() =>
+          this.persistence.updateRun(runId, (run) => ({
+            ...run,
+            heldForOwner: [...(run.heldForOwner ?? []), reason],
+          })),
+        );
       },
     });
     this.taskActions = new TaskActions({
@@ -365,7 +367,8 @@ export class TeamService implements TeamServicePort {
     const task = (async (): Promise<{ ok: true }> => {
       try {
         await this.stopDriver(run.id);
-        this.persistence.cancelRunAndTasks(run.id);
+        // Nobody works on the run any more, so a write that is refused now has to come later.
+        await this.persistence.insist(() => this.persistence.cancelRunAndTasks(run.id));
         // A retry in the middle of saving its folder sees the cancelled run and stops.
         await this.claims.released(run.id);
         const project = this.deps.store.getProject(run.projectId);
@@ -424,10 +427,12 @@ export class TeamService implements TeamServicePort {
     const { runId, taskId } = team;
     const task = this.persistence.listTasks(runId).find(({ id }) => id === taskId);
     if (task?.parkCount === undefined) return;
-    this.persistence.updateTask(runId, taskId, (current) => ({
-      ...current,
-      parkCount: undefined,
-    }));
+    this.persistence.note(() =>
+      this.persistence.updateTask(runId, taskId, (current) => ({
+        ...current,
+        parkCount: undefined,
+      })),
+    );
   }
 
   private kickAll(): void {
@@ -447,6 +452,7 @@ export class TeamService implements TeamServicePort {
       this.claims.released(),
       ...active.map((driver) => driver.stop()),
     ]);
+    this.persistence.close();
     this.deps.bridge.revokeAll();
   }
 
@@ -518,6 +524,7 @@ export class TeamService implements TeamServicePort {
   }
 
   private postUserMessage(runId: string, to: string, text: string): void {
-    this.persistence.postMessage(runId, { role: "user", label: "User", threadId: null }, to, text);
+    const from = { role: "user" as const, label: "User", threadId: null };
+    this.persistence.note(() => this.persistence.postMessage(runId, from, to, text));
   }
 }

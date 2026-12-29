@@ -14,6 +14,7 @@ const TURN: AuthorTurn = {
   cwd: "/wt",
   freshBranch: false,
   measure: "files",
+  signal: new AbortController().signal,
 };
 
 function setup(branchAuthors: string[]) {
@@ -23,12 +24,13 @@ function setup(branchAuthors: string[]) {
     snapshot: async () => tree,
     headCommit: async () => "head",
   } as unknown as WorkspaceGit;
-  const persistence = {
-    updateTask: (_run: string, _task: string, mutate: (current: TeamTask) => TeamTask) => {
+  const persistence: Pick<TeamPersistence, "insist" | "updateTask"> = {
+    insist: async (write) => write(),
+    updateTask: (_run, _task, mutate) => {
       task = mutate(task);
       return task;
     },
-  } as unknown as TeamPersistence;
+  };
   return {
     deps: { git, persistence },
     authors: () => task.branchAuthors,

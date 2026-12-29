@@ -281,10 +281,13 @@ export class TeamVariantRunner {
 
   /** An attempt that something other than its own reply ended is no contestant in a trial. */
   private forgetExposure(runId: string, taskId: string, threadId: string): void {
-    this.deps.persistence.updateTask(runId, taskId, (current) => ({
-      ...current,
-      lessons: current.lessons?.filter((entry) => entry.threadId !== threadId),
-    }));
+    const { persistence } = this.deps;
+    persistence.note(() =>
+      persistence.updateTask(runId, taskId, (current) => ({
+        ...current,
+        lessons: current.lessons?.filter((entry) => entry.threadId !== threadId),
+      })),
+    );
   }
 
   private finish({ run, task, signal }: VariantGroup, tracker: VariantTracker): void {
@@ -302,10 +305,7 @@ export class TeamVariantRunner {
           runId,
           `Every attempt at "${task.planned.id}" ended (${tracker.errors.join("; ")}). They start again when their accounts have quota.`,
         );
-        this.deps.persistence.updateTask(runId, taskId, (current) => ({
-          ...current,
-          status: "ready",
-        }));
+        this.deps.pool.endPhase(runId, taskId, (current) => ({ ...current, status: "ready" }));
         return;
       }
       this.deps.pool.escalateTask(
@@ -322,7 +322,7 @@ export class TeamVariantRunner {
         runId,
         `Only attempt ${sole.label} completed for task "${taskId}"; sending it directly to review.`,
       );
-      this.deps.persistence.updateTask(runId, taskId, (current) => ({
+      this.deps.pool.endPhase(runId, taskId, (current) => ({
         ...current,
         activeThreadId: sole.threadId,
         branch: sole.branch,
@@ -332,7 +332,7 @@ export class TeamVariantRunner {
       }));
       return;
     }
-    this.deps.persistence.updateTask(runId, taskId, (current) => ({
+    this.deps.pool.endPhase(runId, taskId, (current) => ({
       ...current,
       status: "awaiting_judge",
       candidateProfileIds: [...new Set(tracker.candidates.map((c) => c.assignee.profileId))],

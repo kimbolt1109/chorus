@@ -11,7 +11,7 @@ import type { TeamPersistence } from "./teamPersistence.js";
 export interface OutageNoticesDeps {
   store: Pick<Store, "getThread">;
   providers: Pick<ProviderRegistryPort, "getEntry">;
-  persistence: Pick<TeamPersistence, "postSystem" | "updateTask">;
+  persistence: Pick<TeamPersistence, "note" | "postSystem" | "updateTask">;
 }
 
 /**
@@ -95,6 +95,7 @@ export class OutageNotices implements OutageRetryHooks {
     taskId: string,
     outage: { profileId: string; nextTryAt: string } | undefined,
   ): void {
-    this.deps.persistence.updateTask(runId, taskId, (task) => ({ ...task, outage }));
+    const { persistence } = this.deps;
+    persistence.note(() => persistence.updateTask(runId, taskId, (task) => ({ ...task, outage })));
   }
 }

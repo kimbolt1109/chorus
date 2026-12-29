@@ -162,7 +162,7 @@ export class TaskActions {
     const task = await this.withoutOutage(run.id, params.taskId);
     const isInFlight =
       IN_FLIGHT_TASK_STATUSES.has(task.status) &&
-      (task.parked === undefined || this.deps.driverOf(run.id)?.leaveReview(task.id) !== true);
+      (task.parked === undefined || this.deps.driverOf(run.id)?.canLeaveReview(task.id) !== true);
     if (task.status === "merged" || task.status === "cancelled" || isInFlight) {
       throw new ConflictError(`Task "${task.id}" cannot be skipped from status "${task.status}"`);
     }
@@ -176,6 +176,7 @@ export class TaskActions {
         escalation: null,
         reviewPanel: undefined,
       }));
+      this.deps.driverOf(run.id)?.leaveReview(task.id);
       if (run.status === "running") this.deps.startRunning(run.id);
       await this.teardown(run, task);
     });
@@ -290,7 +291,8 @@ export class TaskActions {
     }
     if (note !== "") {
       const user = { role: "user" as const, label: "User", threadId: null };
-      persistence.postMessage(run.id, user, "all", `Retrying "${task.planned.id}": ${note}`);
+      const text = `Retrying "${task.planned.id}": ${note}`;
+      persistence.note(() => persistence.postMessage(run.id, user, "all", text));
     }
     this.deps.startRunning(run.id);
   }

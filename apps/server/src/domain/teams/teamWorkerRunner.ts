@@ -259,6 +259,7 @@ export class TeamWorkerRunner {
         cwd: worktree.path,
         freshBranch: !continued,
         measure: "files",
+        signal: opts.signal,
       });
       const brief = withApproach(task.planned.brief, opts.approach);
       const outcome = await this.runResultTurn(
@@ -297,7 +298,7 @@ export class TeamWorkerRunner {
       }
       await commitIfDirty(this.deps.git, worktree.path, `team(${run.id}): ${task.planned.id}`);
       if (opts.signal.aborted) return;
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      this.deps.pool.endPhase(run.id, task.id, (current) => ({
         ...current,
         result: outcome.value,
         status: "awaiting_review",

@@ -14,9 +14,9 @@ export const GO_ON =
   "Your account ran out of quota, so you were cut off. It has quota again. What you had done is in this folder and committed. Go on from where you stopped. This is the task again:";
 
 export interface QuotaStopDeps {
-  persistence: Pick<TeamPersistence, "updateTask" | "postSystem">;
+  persistence: Pick<TeamPersistence, "postSystem">;
   git: WorkspaceGit;
-  pool: Pick<TeamSessionPool, "restThread">;
+  pool: Pick<TeamSessionPool, "restThread" | "endPhase">;
 }
 
 /**
@@ -72,7 +72,7 @@ export async function putDownForQuota(
   }
   await onCommitted?.();
   sayOutOfQuota(deps.persistence, run.id, thread.title, reason);
-  deps.persistence.updateTask(run.id, task.id, (current) => ({
+  deps.pool.endPhase(run.id, task.id, (current) => ({
     ...current,
     escalation: null,
     ...as,

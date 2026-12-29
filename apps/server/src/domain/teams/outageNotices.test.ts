@@ -24,6 +24,7 @@ function setup() {
     },
     providers: { getEntry: () => null },
     persistence: {
+      note: (write: () => unknown) => void write(),
       postSystem: (_: string, text: string) => void posts.push(text),
       updateTask: (_: string, __: string, change: (current: TeamTask) => TeamTask) =>
         (task = change(task)),

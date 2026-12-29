@@ -64,7 +64,7 @@ export class TeamReviewMergeRunner {
     const threadId = task.activeThreadId;
     const assignee = task.assignee;
     if (threadId === null || assignee === null) {
-      this.deps.pool.escalateTask(
+      this.deps.pool.escalateInPass(
         run.id,
         task.id,
         "Cannot send review feedback back: missing worker thread",
@@ -96,13 +96,13 @@ export class TeamReviewMergeRunner {
     signal: AbortSignal,
     onSettled: () => void,
   ): void {
-    this.deps.pool.active.merging = true;
     this.deps.persistence.updateTask(run.id, task.id, (current) => ({
       ...current,
       status: "merging",
       escalation: null,
       mergeGap: undefined,
     }));
+    this.deps.pool.active.merging = true;
 
     this.deps.pool.track(
       this.runMerge(run, project, task, signal, onSettled).finally(() => {
@@ -168,6 +168,7 @@ export class TeamReviewMergeRunner {
               cwd: workerThread.worktree.path,
               freshBranch: false,
               measure: "files",
+              signal,
             });
       await assertSafeToOpen(
         this.deps.git,
@@ -217,7 +218,7 @@ export class TeamReviewMergeRunner {
         );
       }
       if (signal.aborted) return;
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      this.deps.pool.endPhase(run.id, task.id, (current) => ({
         ...current,
         result: outcome.value,
         status: "awaiting_review",
@@ -252,7 +253,7 @@ export class TeamReviewMergeRunner {
         task.workerThreadIds.map((threadId) => this.deps.pool.closeThread(threadId)),
       );
       await this.deps.pool.cleanupTaskWorktrees(project.path, task.workerThreadIds);
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      this.deps.pool.endPhase(run.id, task.id, (current) => ({
         ...current,
         status: "merged",
         // A merge that weakened tests stays marked on the task until the owner approves the run.

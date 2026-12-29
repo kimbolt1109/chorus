@@ -24,6 +24,9 @@ import {
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import { getLogger, type Logger } from "@/lib/logger.js";
+
+import { LateTeamWrites } from "./lateTeamWrites.js";
 
 export interface ActiveRoleCounts {
   workers: Record<string, number>;
@@ -102,21 +105,45 @@ export function buildRoutingContext(facts: RoutingFacts): RoutingContext {
   };
 }
 
-/** Transactional persistence and stream emission helpers for team runs, tasks and messages. */
 /** What stays on a task that starts over without the owner having asked for it. */
 export type KeptOnRetry = Pick<TeamTask, "restarts" | "cutOffRound" | "approach">;
 
+/** Transactional persistence and stream emission helpers for team runs, tasks and messages. */
 export class TeamPersistence {
   readonly clock: () => string;
   readonly idGenerator: () => string;
+  private readonly logger: Logger;
+  private readonly late: LateTeamWrites;
 
   constructor(
     private readonly store: Store,
     private readonly unitOfWork: UnitOfWork,
-    options: { clock?: () => string; idGenerator?: () => string } = {},
+    options: { clock?: () => string; idGenerator?: () => string; logger?: Logger } = {},
   ) {
     this.clock = options.clock ?? (() => new Date().toISOString());
     this.idGenerator = options.idGenerator ?? (() => randomUUID());
+    this.logger = options.logger ?? getLogger("teams.persistence");
+    this.late = new LateTeamWrites(this.logger);
+  }
+
+  /**
+   * Makes a write that nobody would make again: at once, or as soon as a store that refuses it takes
+   * it, unless `signal` aborts first. See `LateTeamWrites`.
+   */
+  insist<T>(write: () => T, signal?: AbortSignal): Promise<T> {
+    return this.late.make(write, signal);
+  }
+
+  /** The same for a write that nobody waits for, and that is not worth ending anything for. */
+  note(write: () => unknown): void {
+    this.late.make(write).catch((error: unknown) => {
+      this.logger.warn("could not note something about a team run", { error });
+    });
+  }
+
+  /** Makes the writes that are still kept one last time. */
+  close(): void {
+    this.late.stop();
   }
 
   /** The time in milliseconds since 1970. */
@@ -208,8 +235,9 @@ export class TeamPersistence {
     });
   }
 
-  postSystem(runId: string, text: string, to = "all"): TeamMessage {
-    return this.postMessage(runId, { role: "system", label: "Uriel", threadId: null }, to, text);
+  postSystem(runId: string, text: string, to = "all"): void {
+    const from = { role: "system" as const, label: "Uriel", threadId: null };
+    this.note(() => this.postMessage(runId, from, to, text));
   }
 
   /**

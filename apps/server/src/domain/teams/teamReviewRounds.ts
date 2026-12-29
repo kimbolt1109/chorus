@@ -97,11 +97,13 @@ export class TeamReviewRounds {
     onSettled: () => void,
   ): void {
     const { pool, persistence } = this.deps;
+    const { reviewers, waiting = [] } = action;
+    // All of it in one write, before anybody is at work: a pass that cannot save it is made again.
     persistence.updateTask(run.id, task.id, (current) => ({
       ...current,
       status: "in_review",
       reviewRound: action.round,
-      reviewPanel: { round: action.round, seats: [] },
+      reviewPanel: { round: action.round, seats: seatsFor(reviewers, waiting) },
       ...restartsAtRound(current, action.round),
       escalation: null,
       mergeGap: undefined,
@@ -125,13 +127,13 @@ export class TeamReviewRounds {
       refusal: null,
     };
     this.rounds.set(task.id, round);
-    const panel = [...action.reviewers, ...(action.waiting ?? [])];
+    const panel = [...reviewers, ...waiting];
     if (this.answeredBefore(round) + panel.length < run.options.reviewersPerTask) {
       this.sayFewerReviewers(round, panel.length);
     }
     pool.active.checkingReview = true;
     round.material = this.prepare(round, panel);
-    this.seatPanel(round, action.reviewers, action.waiting ?? [], action.sharedAuthorship === true);
+    this.startReviewers(round, reviewers, action.sharedAuthorship === true);
     pool.track(
       round.material.then(() => {
         round.isOpening = false;
@@ -160,13 +162,16 @@ export class TeamReviewRounds {
     if (round.isOver) round.onSettled();
   }
 
-  /** Ends a round in which nobody is at work; false when somebody is. */
-  leave(taskId: string): boolean {
+  /** Whether nobody is at work in the round of a task. */
+  canLeave(taskId: string): boolean {
     const round = this.rounds.get(taskId);
-    if (round === undefined) return true;
-    if (round.isOpening || round.reviewing > 0) return false;
-    this.end(round);
-    return true;
+    return round === undefined || !(round.isOpening || round.reviewing > 0);
+  }
+
+  /** Ends such a round. */
+  leave(taskId: string): void {
+    const round = this.rounds.get(taskId);
+    if (round !== undefined) this.end(round);
   }
 
   /** `waiting` replaces those who have waited until now. */
@@ -177,22 +182,28 @@ export class TeamReviewRounds {
     sharedAuthorship: boolean,
   ): void {
     const { run, task, number } = round;
-    const owed = round.cutOff.length > reviewers.length ? { isOwed: true } : {};
     const seats = [
       ...this.seatsOf(round).filter((seat) => seat.seated),
-      ...reviewers.map((seat) => ({ ...seat, seated: true })),
-      ...waiting.map((seat) => ({ ...seat, seated: false, ...owed })),
+      ...seatsFor(reviewers, waiting, round.cutOff.length > reviewers.length),
     ];
     this.deps.persistence.updateTask(run.id, task.id, (current) => ({
       ...current,
       reviewPanel: { round: number, seats },
       parked: reviewers.length > 0 ? undefined : current.parked,
     }));
+    this.startReviewers(round, reviewers, sharedAuthorship);
+  }
+
+  private startReviewers(
+    round: OpenRound,
+    reviewers: readonly ReviewSeat[],
+    sharedAuthorship: boolean,
+  ): void {
     if (sharedAuthorship && reviewers.length > 0) {
       const names = reviewers.map((reviewer) => reviewer.ref.profileId).join(", ");
       this.say(
         round,
-        `no other provider is left to review round ${number}, so ${names} reviews it although its provider wrote part of this branch.`,
+        `no other provider is left to review round ${round.number}, so ${names} reviews it although its provider wrote part of this branch.`,
       );
     }
     for (const reviewer of reviewers) this.startReviewer(round, reviewer);
@@ -256,29 +267,28 @@ export class TeamReviewRounds {
       });
     } catch (error) {
       if (signal.aborted) return;
-      if (error instanceof ReviewerOutOfQuotaError) this.unseat(round, reviewer, error.message);
+      if (error instanceof ReviewerOutOfQuotaError)
+        await this.unseat(round, reviewer, error.message);
       else if (error instanceof FolderRefusedError) round.refusal = error.message;
       else round.errors.push(`${reviewer.ref.profileId}: ${describeError(error)}`);
     }
   }
 
   /** The round is not closed without the answer of this reviewer, or of one in its place. */
-  private unseat(round: OpenRound, { ref }: ReviewSeat, reason: string): void {
-    const { run, task, number } = round;
-    round.cutOff.push(`${ref.profileId}: ${reason}`);
-    sayOutOfQuota(
-      this.deps.persistence,
-      run.id,
-      `Reviewer R${number}: ${task.planned.title}`,
-      reason,
-    );
-    const seats = this.seatsOf(round).map((seat) =>
-      isSameModelRef(seat.ref, ref) ? { ...seat, seated: false, isOwed: true } : seat,
-    );
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-      ...current,
-      reviewPanel: { round: number, seats },
-    }));
+  private async unseat(round: OpenRound, { ref }: ReviewSeat, reason: string): Promise<void> {
+    const { run, task, number, signal } = round;
+    const { persistence } = this.deps;
+    sayOutOfQuota(persistence, run.id, `Reviewer R${number}: ${task.planned.title}`, reason);
+    await persistence.insist(() => {
+      const seats = this.seatsOf(round).map((seat) =>
+        isSameModelRef(seat.ref, ref) ? { ...seat, seated: false, isOwed: true } : seat,
+      );
+      persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        reviewPanel: { round: number, seats },
+      }));
+      round.cutOff.push(`${ref.profileId}: ${reason}`);
+    }, signal);
   }
 
   /** Checks the work once for the whole round, and ends the round when there is nothing to judge. */
@@ -307,7 +317,7 @@ export class TeamReviewRounds {
       if (opening === null || signal.aborted) return null;
       if (opening.kind === "ready") return opening.material;
       if (opening.kind === "unchanged") {
-        this.failUnchanged(round);
+        await this.failUnchanged(round);
         return null;
       }
       if (opening.freshRetry) this.refuse(round, opening.reason);
@@ -361,11 +371,7 @@ export class TeamReviewRounds {
     const reason = `Review round ${number} incomplete (${verdicts.length}/${expected} verdicts): ${detail}`;
     this.logger.warn("review round failed or lost reviewer coverage", facts);
     this.say(round, reason);
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-      ...current,
-      reviewGap: true,
-    }));
-    this.giveUp(round, reason);
+    this.giveUp(round, reason, { reviewGap: true });
   }
 
   /** Scores the first round and hands the task back to the scheduler. */
@@ -376,7 +382,7 @@ export class TeamReviewRounds {
       scoreFirstReview(lessons, this.deps.persistence, run, task.id);
     }
     this.end(round);
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+    this.deps.pool.endPhase(run.id, task.id, (current) => ({
       ...current,
       status: "reviewed",
       reviewPanel: undefined,
@@ -384,10 +390,10 @@ export class TeamReviewRounds {
   }
 
   /** An implementation with no change fails its round on that fact alone, so no reviewer is paid. */
-  private failUnchanged(round: OpenRound): void {
+  private async failUnchanged(round: OpenRound): Promise<void> {
     const { task, number } = round;
     const { idGenerator, clock } = this.deps.persistence;
-    this.addVerdict(
+    await this.addVerdict(
       round,
       noChangeVerdict({
         id: idGenerator(),
@@ -416,15 +422,15 @@ export class TeamReviewRounds {
     this.deps.pool.refuseFolder(round.run.id, round.task, reason);
   }
 
-  private giveUp(round: OpenRound, reason: string): void {
+  private giveUp(round: OpenRound, reason: string, marks: Pick<TeamTask, "reviewGap"> = {}): void {
     this.end(round);
-    const { run, task } = round;
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-      ...current,
+    const { run, task, isOutOfQuota } = round;
+    const escalationCode = isOutOfQuota ? "no_quota" : undefined;
+    this.deps.pool.escalateTask(run.id, task.id, reason, {
+      ...marks,
+      escalationCode,
       reviewPanel: undefined,
-    }));
-    const escalationCode = round.isOutOfQuota ? "no_quota" : undefined;
-    this.deps.pool.escalateTask(run.id, task.id, reason, { escalationCode });
+    });
   }
 
   private end(round: OpenRound): void {
@@ -432,11 +438,13 @@ export class TeamReviewRounds {
     this.rounds.delete(round.task.id);
   }
 
-  private addVerdict({ run, task }: OpenRound, verdict: ReviewVerdict): void {
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+  private addVerdict({ run, task, signal }: OpenRound, verdict: ReviewVerdict): Promise<unknown> {
+    const { persistence } = this.deps;
+    const add = (current: TeamTask): TeamTask => ({
       ...current,
       verdicts: [...current.verdicts, verdict],
-    }));
+    });
+    return persistence.insist(() => persistence.updateTask(run.id, task.id, add), signal);
   }
 
   private answeredBefore({ task, number }: OpenRound): number {
@@ -463,4 +471,16 @@ export class TeamReviewRounds {
   private say({ run, task }: OpenRound, text: string): void {
     this.deps.persistence.postSystem(run.id, `Task "${task.planned.id}": ${text}`);
   }
+}
+
+/** Seats for those who start now and those who wait. `isOwed`: an earlier reviewer was cut off. */
+function seatsFor(
+  reviewers: readonly ReviewSeat[],
+  waiting: readonly ReviewSeat[],
+  isOwed = false,
+): NonNullable<TeamTask["reviewPanel"]>["seats"] {
+  return [
+    ...reviewers.map((seat) => ({ ...seat, seated: true })),
+    ...waiting.map((seat) => ({ ...seat, seated: false, ...(isOwed ? { isOwed } : {}) })),
+  ];
 }

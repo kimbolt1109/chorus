@@ -1,4 +1,4 @@
-import { branchWriters } from "@chorus/core";
+import { branchWriters, type TeamTask } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 
@@ -14,6 +14,7 @@ export interface AuthorTurn {
   freshBranch: boolean;
   /** What a turn must change to count: any file, or only the commit where the rest is reset. */
   measure: "files" | "commit";
+  signal: AbortSignal;
 }
 
 /**
@@ -22,24 +23,27 @@ export interface AuthorTurn {
  * not make its provider an author.
  */
 export async function noteBranchAuthor(
-  deps: { git: WorkspaceGit; persistence: TeamPersistence },
+  deps: { git: WorkspaceGit; persistence: Pick<TeamPersistence, "insist" | "updateTask"> },
   turn: AuthorTurn,
 ): Promise<() => Promise<void>> {
-  const { runId, taskId, profileId, cwd, measure } = turn;
+  const { runId, taskId, profileId, cwd, measure, signal } = turn;
+  const { persistence } = deps;
   const read = (): Promise<string | null> =>
     (measure === "files" ? deps.git.snapshot(cwd) : deps.git.headCommit(cwd)).catch(() => null);
   const before = await read();
   let added = false;
-  deps.persistence.updateTask(runId, taskId, (current) => {
+  const noteWriter = (current: TeamTask): TeamTask => {
     const authors = turn.freshBranch ? [] : branchWriters(current);
     added = !authors.includes(profileId);
     return { ...current, branchAuthors: added ? [...authors, profileId] : authors };
-  });
+  };
+  await persistence.insist(() => persistence.updateTask(runId, taskId, noteWriter), signal);
   return async () => {
     if (!added || before === null || (await read()) !== before) return;
-    deps.persistence.updateTask(runId, taskId, (current) => ({
+    const takeBack = (current: TeamTask): TeamTask => ({
       ...current,
       branchAuthors: current.branchAuthors?.filter((id) => id !== profileId),
-    }));
+    });
+    await persistence.insist(() => persistence.updateTask(runId, taskId, takeBack), signal);
   };
 }

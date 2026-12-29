@@ -200,12 +200,12 @@ export class TeamRecovery {
   }
 
   private giveUp(run: TeamRun, error: unknown): void {
-    this.deps.logger.error("could not pick a team run up again", { runId: run.id, error });
-    this.deps.persistence.updateRun(run.id, (current) =>
-      asFailed(
-        current,
-        `Could not pick this run up again: ${describeError(error)}`,
-        causeOf(error),
+    const { logger, persistence } = this.deps;
+    logger.error("could not pick a team run up again", { runId: run.id, error });
+    const reason = `Could not pick this run up again: ${describeError(error)}`;
+    persistence.note(() =>
+      persistence.updateRun(run.id, (current) =>
+        current.status === run.status ? asFailed(current, reason, causeOf(error)) : current,
       ),
     );
   }
