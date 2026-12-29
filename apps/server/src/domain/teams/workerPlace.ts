@@ -28,13 +28,18 @@ export interface WorkerPlaceDeps {
   pool: TeamSessionPool;
 }
 
+/** Whether the session a usage limit cut off is still there. Its owner may have deleted it. */
+export function canReopen(store: Pick<Store, "getThread">, task: TeamTask): boolean {
+  return cutOffThread(store, task)?.worktree != null;
+}
+
 /** The session a usage limit cut off, for the same account to go on in; null when there is none. */
 export function reopenCutOff(
   { store, pool }: Pick<WorkerPlaceDeps, "store" | "pool">,
   run: TeamRun,
   task: TeamTask,
 ): WorkerPlace | null {
-  const thread = task.cutOffThreadId === undefined ? null : store.getThread(task.cutOffThreadId);
+  const thread = cutOffThread(store, task);
   if (thread === null || thread.worktree === null) return null;
   const mcp = pool.mcpForThread({
     runId: run.id,
@@ -45,6 +50,10 @@ export function reopenCutOff(
   });
   const { worktree } = thread;
   return { opened: { thread, ...mcp }, worktree, continued: true, resumed: true };
+}
+
+function cutOffThread(store: Pick<Store, "getThread">, task: TeamTask) {
+  return task.cutOffThreadId === undefined ? null : store.getThread(task.cutOffThreadId);
 }
 
 /** A folder and a session for a task's only worker; null when the run was stopped meanwhile. */

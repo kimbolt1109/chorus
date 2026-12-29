@@ -355,6 +355,12 @@ export class TaskActions {
         `Task "${task.planned.id}": the failed attempt's uncommitted work was not committed (${unsaved.error}), so its folder was kept: ${unsaved.path}`,
       );
     }
+    if (work?.lostBranch !== undefined) {
+      persistence.postSystem(
+        run.id,
+        `Task "${task.planned.id}" starts over: its branch ${work.lostBranch} is gone, and the work so far with it.`,
+      );
+    }
     const keepWorktrees = canKeepPipelineStages(task) || unsaved !== null;
     await this.teardown(run, task, { keepWorktrees });
     options.still?.();

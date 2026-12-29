@@ -49,7 +49,7 @@ export async function listCommits(
 export async function baseBranchRef(git: ToolRunner, cwd: string): Promise<string | null> {
   if ((await headCommit(git, cwd)) === null) return null;
   for (const candidate of await baseCandidates(git, cwd)) {
-    const base = await mergeBase(git, cwd, candidate);
+    const base = await mergeBase(git, cwd, "HEAD", candidate);
     if (base !== null) return base;
   }
   return null;
@@ -85,9 +85,14 @@ async function refExists(git: ToolRunner, cwd: string, ref: string): Promise<boo
   return result.code === 0;
 }
 
-async function mergeBase(git: ToolRunner, cwd: string, ref: string): Promise<string | null> {
-  if (ref === "" || ref.startsWith("-")) return null;
-  const result = await git.run(["merge-base", "HEAD", ref], { cwd, okCodes: "any" });
+export async function mergeBase(
+  git: ToolRunner,
+  cwd: string,
+  one: string,
+  other: string,
+): Promise<string | null> {
+  if ([one, other].some((ref) => ref === "" || ref.startsWith("-"))) return null;
+  const result = await git.run(["merge-base", one, other], { cwd, okCodes: "any" });
   const sha = result.stdout.trim();
   return result.code === 0 && sha !== "" ? sha : null;
 }

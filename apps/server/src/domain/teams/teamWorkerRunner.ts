@@ -46,7 +46,7 @@ import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessio
 import { isOutOfQuota, runStructuredTurn } from "./teamStructuredTurn.js";
 import { TeamVariantRunner } from "./teamVariantRunner.js";
 import { resolveSoloAssignee, resolveVariantActions } from "./workerAssignment.js";
-import { openWorkerPlace } from "./workerPlace.js";
+import { canReopen, openWorkerPlace } from "./workerPlace.js";
 
 export interface TeamWorkerRunnerDeps {
   store: Store;
@@ -149,7 +149,7 @@ export class TeamWorkerRunner {
 
       const assignee = choice.assignee;
       const isOwn = task.assignee !== null && isSameModelRef(task.assignee, assignee);
-      if (task.cutOffThreadId !== undefined && !isOwn) {
+      if (task.cutOffThreadId !== undefined && !(isOwn && canReopen(this.deps.store, task))) {
         this.deps.handOver(run, task);
         return;
       }

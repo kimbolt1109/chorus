@@ -29,6 +29,8 @@ export interface KeptWork {
   prior: PriorAttempt;
   /** A folder holding work that was not committed, typically refused by a hook; it must stay. */
   unsaved: { path: string; error: string } | null;
+  /** The branch that held the work, when it is gone. */
+  lostBranch?: string;
 }
 
 /**
@@ -49,12 +51,19 @@ export async function keepFailedWork(
   const { branch } = task;
   const worktree = workerWorktree(deps, task);
   if (!isAlone || task.unmergeable || task.freshRetry) return startOver;
-  if (branch === null || worktree === null) {
+  if (branch === null) {
     // The last retry never got a worker into a folder, so what it kept is still what to continue.
     const { branch: keptName, baseRef } = task.priorAttempt ?? {};
     if (keptName === undefined || baseRef === undefined) return startOver;
     const { uncommittedLeft } = task.priorAttempt ?? {};
     return { prior: { ...prior, branch: keptName, baseRef, uncommittedLeft }, unsaved: null };
+  }
+  if (worktree === null) {
+    // The owner deleted the thread. Its branch is still there, unless that was deleted too.
+    const tip = run.integrationBranch ?? "HEAD";
+    const baseRef = await deps.git.mergeBase(project.path, branch, tip);
+    if (baseRef === null) return { ...startOver, lostBranch: branch };
+    return { prior: { ...prior, branch, baseRef }, unsaved: null };
   }
   const kept = { prior: { ...prior, branch, baseRef: worktree.baseRef }, unsaved: null };
   try {

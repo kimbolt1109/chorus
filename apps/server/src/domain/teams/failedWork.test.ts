@@ -19,6 +19,10 @@ interface Setup {
   edited?: string[];
   /** The run's only agent loads the project .env. */
   readsEnv?: boolean;
+  /** The worker's thread was deleted. */
+  isDeleted?: boolean;
+  /** Where the task's branch left the run's; null when the branch is gone. */
+  parted?: string | null;
 }
 
 function setup(options: Setup = {}) {
@@ -36,10 +40,14 @@ function setup(options: Setup = {}) {
       ),
     commitAll,
     headCommit: async () => options.head ?? "seen",
+    mergeBase: async () => options.parted ?? null,
     diff: async () => ({ files: (options.edited ?? []).map((path) => ({ path })) }),
   } as unknown as WorkspaceGit;
   const thread = aThread({ id: "th", worktree: WORKTREE });
-  const store = { getThread: () => thread, listRuns: () => [] } as unknown as Store;
+  const store = {
+    getThread: () => (options.isDeleted === true ? null : thread),
+    listRuns: () => [],
+  } as unknown as Store;
   const entry = aProviderEntry();
   const capabilities = { ...entry.capabilities, readsProjectEnvFile: options.readsEnv === true };
   const providers = { getEntry: () => ({ ...entry, capabilities }) };
@@ -111,6 +119,19 @@ describe("keepFailedWork", () => {
 
     expect(prior).toMatchObject({ reason: "broke", branch: "old", baseRef: "base" });
     expect(commitAll).not.toHaveBeenCalled();
+  });
+
+  it("keeps the branch of a worker whose thread was deleted, and says when that is gone too", async () => {
+    const keep = (parted: string | null) =>
+      keepFailedWork(setup({ isDeleted: true, parted }).deps, run, project, failedTask());
+
+    const kept = await keep("fork");
+    expect(kept.prior).toMatchObject({ branch: WORKTREE.branch, baseRef: "fork" });
+    expect(kept.lostBranch).toBeUndefined();
+
+    const lost = await keep(null);
+    expect(lost.prior.branch).toBeUndefined();
+    expect(lost.lostBranch).toBe(WORKTREE.branch);
   });
 
   it("keeps the branch after a changed .env that no agent of the run loads", async () => {

@@ -245,6 +245,21 @@ describe("merge", () => {
   });
 });
 
+describe("mergeBase", () => {
+  it("is where two branches parted, and null when one is gone or no name at all", async () => {
+    const repo = createRepo();
+    const base = repo.git("rev-parse", "HEAD");
+    repo.git("checkout", "-q", "-b", "feature");
+    repo.git("commit", "-q", "--allow-empty", "-m", "on feature");
+    repo.git("checkout", "-q", "-");
+    repo.git("commit", "-q", "--allow-empty", "-m", "next");
+
+    expect(await git.mergeBase(repo.dir, "feature", "HEAD")).toBe(base);
+    expect(await git.mergeBase(repo.dir, "gone", "HEAD")).toBeNull();
+    expect(await git.mergeBase(repo.dir, "--all", "HEAD")).toBeNull();
+  });
+});
+
 describe("isAncestor", () => {
   it("answers for commits, branches and checkpoints, and no for what is not there", async () => {
     const repo = divergedRepo();
