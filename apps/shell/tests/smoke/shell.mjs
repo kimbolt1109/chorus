@@ -226,7 +226,10 @@ async function main() {
       await trayPage.getByRole("button", { name: "New scratch thread" }).click();
       const dialog = trayPage.getByRole("dialog", { name: "New thread" });
       await dialog.getByLabel("Project").selectOption({ label: "Scratch (no project)" });
-      await dialog.getByLabel("Provider").selectOption("replay");
+      await dialog.getByRole("button", { name: /^Model/ }).click();
+      await trayPage.getByRole("combobox", { name: "Search models" }).fill("replay-fast");
+      await trayPage.keyboard.press("Enter");
+      await dialog.getByRole("button", { name: /^Model Replay fast/ }).waitFor();
       await dialog.getByLabel("Title").fill("After tray");
       await dialog.getByRole("button", { name: "Create thread" }).click();
       await dialog.waitFor({ state: "detached", timeout: 15_000 });
