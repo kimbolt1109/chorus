@@ -119,6 +119,8 @@ export type Modal =
   | { readonly kind: "switcher"; readonly index: number }
   | { readonly kind: "resume"; readonly query: TextInput; readonly index: number };
 
+export type Notice = Extract<Modal, { readonly kind: "notice" }>;
+
 export interface Toast {
   readonly kind: "info" | "success" | "danger";
   readonly text: string;
@@ -133,6 +135,15 @@ export interface PartAnswer {
   readonly typed: string;
   /** What the paste chips in those words stand for: the prompt counts its chips from one again. */
   readonly pastes: readonly PasteEntry[];
+}
+
+/** A message as the server is given it. */
+export interface SentMessage {
+  /** Its own: the server takes a message only once under the same id. */
+  readonly id: string;
+  /** With the pasted text in place of its chips. */
+  readonly text: string;
+  readonly attachments: readonly Attachment[];
 }
 
 export interface AppState {
@@ -154,6 +165,8 @@ export interface AppState {
   readonly attachments: readonly Attachment[];
   /** Long pastes folded into placeholder chips in the draft. */
   readonly pastes: readonly PasteEntry[];
+  /** What was put back in the prompt after it was sent, until the prompt is sent or emptied. */
+  readonly returnedMessages: readonly SentMessage[];
   /** Rows scrolled away from the newest line; 0 follows the tail. */
   readonly scrollFromBottom: number;
   readonly modal: Modal | null;
@@ -210,6 +223,7 @@ export function createAppState(options: {
     draft: createTextInput(),
     attachments: [],
     pastes: [],
+    returnedMessages: [],
     scrollFromBottom: 0,
     modal: null,
     toast: null,
@@ -342,6 +356,19 @@ export function threadBusy(state: AppState): boolean {
   const thread = state.thread?.thread;
   if (thread === undefined) return false;
   return thread.status === "running" || thread.status === "starting" || thread.status === "waiting";
+}
+
+/**
+ * How many agents of the open thread work in the background. They can go on after their turn, and
+ * only Stop ends them then. A server that does not count them leaves it to their cards.
+ */
+export function agentsAtWork(state: AppState): number {
+  if (state.thread === null) return 0;
+  const { thread, items } = state.thread;
+  return (
+    thread.agentsAtWork ??
+    items.filter(({ item }) => item.type === "subagent" && item.status === "running").length
+  );
 }
 
 export function withShell(state: AppState, shell: ShellSnapshot): AppState {

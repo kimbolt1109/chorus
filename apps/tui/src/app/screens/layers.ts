@@ -12,6 +12,22 @@ const CONNECTOR = "connector:";
 const HANDOFF = "handoff:";
 const SCORE = "score:";
 
+/** Whether the list shows GrokBot as on. A server that does not say means on. */
+function isShownOn({ topology }: LayersData): boolean {
+  return topology.enabled !== false;
+}
+
+/** Turns GrokBot from what the list shows, unless that was changed elsewhere since. */
+async function toggleGrokBot(host: ScreenHost, data: LayersData): Promise<void> {
+  const { grokBotEnabled: isOn } = await host.client.request("preferences.get", {});
+  if (isOn !== isShownOn(data)) {
+    host.toast("info", `GrokBot is ${isOn ? "on" : "off"} now. Press g to change it.`);
+    return;
+  }
+  await host.client.request("preferences.update", { patch: { grokBotEnabled: !isOn } });
+  host.toast("success", `GrokBot ${isOn ? "off" : "on"}.`);
+}
+
 function detail(data: LayersData, rowId: string | null): string[] {
   const topology = data.topology;
   if (rowId?.startsWith("layer:")) {
@@ -63,7 +79,7 @@ function detail(data: LayersData, rowId: string | null): string[] {
     ];
   }
   return [
-    `GrokBot ${topology.enabled === true ? "on" : "off"}`,
+    `GrokBot ${isShownOn(data) ? "on" : "off"}`,
     `${topology.layers.length} layers · ${topology.connectedConnectors.length} connectors · ${topology.activeHandoffs.length} active handoff(s)`,
     "",
     "j/k select · g toggle GrokBot · r refresh",
@@ -139,12 +155,8 @@ export function createLayersScreen(host: ScreenHost): Screen {
       {
         key: "g",
         label: "Toggle GrokBot",
-        async run(screenHost) {
-          const preferences = await screenHost.client.request("preferences.get", {});
-          await screenHost.client.request("preferences.update", {
-            patch: { grokBotEnabled: !preferences.grokBotEnabled },
-          });
-          screenHost.toast("success", preferences.grokBotEnabled ? "GrokBot off." : "GrokBot on.");
+        async run(screenHost, data) {
+          await toggleGrokBot(screenHost, data);
           return "refresh";
         },
       },

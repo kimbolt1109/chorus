@@ -175,6 +175,22 @@ describe("playbook screen", () => {
     expect(fake.calls).toContainEqual({ method: "playbook.reflect", params: { runId: "run-9" } });
   });
 
+  it("shows the mode as it is now before it changes one that was changed elsewhere", async () => {
+    let data = snapshot();
+    const { fake, type, text } = await open(data, { "playbook.get": () => data });
+    data = { ...data, mode: "off" };
+    await type("m");
+    const updates = () => fake.calls.filter(({ method }) => method === "preferences.update");
+    expect(updates()).toEqual([]);
+    expect(text()).toContain("Off. Agents get no lessons");
+    expect(fake.toasts.at(-1)).toEqual({
+      kind: "info",
+      text: "Playbook is now: off. Press again to change it.",
+    });
+    await type("m");
+    expect(updates()).toMatchObject([{ params: { patch: { playbookMode: "suggest" } } }]);
+  });
+
   it("saves an edited lesson with its id, and asks for a project before a project lesson", async () => {
     const { fake, screen, type, down } = await open();
     await down();

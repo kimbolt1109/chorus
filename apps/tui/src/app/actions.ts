@@ -34,6 +34,7 @@ import {
 import { countImages, createPromptDraft, type OutgoingMessage } from "./promptDraft.js";
 import { createQuestions, type Questions } from "./questions.js";
 import {
+  agentsAtWork,
   createAppState,
   openRequest,
   selectedThread,
@@ -83,18 +84,21 @@ export interface NewThread {
   readonly light?: boolean;
 }
 
+type Delivery = "queue" | "steer" | "interrupt";
+
 /** The controller the keymap and the loop call: every network effect lives here. */
 export interface Actions {
   start(): Promise<StartOutcome>;
   close(): void;
   openThread(threadId: string): Promise<void>;
   refreshShell(): Promise<void>;
-  send(delivery: "queue" | "steer" | "interrupt"): Promise<void>;
+  send(delivery: Delivery): Promise<void>;
+  /** Stops the turn at work, or the agents that go on when there is none. */
   interrupt(): Promise<void>;
   /** Answers a request once. False when this decision was not taken; a refusal is shown. */
   decide(request: RequestState, decision: RequestDecision): Promise<boolean>;
   readonly questions: Questions;
-  /** Makes a thread and opens it. What stands in the prompt goes along as its first message. */
+  /** Makes a thread and opens it. What stands in the prompt is sent to it as its first message. */
   createThread(options: NewThread): Promise<Thread | null>;
   forkThread(): Promise<void>;
   setMode(mode: PermissionMode): Promise<void>;
@@ -504,7 +508,7 @@ export function createActions(deps: ActionDeps): Actions {
       return null;
     }
     const options = { ...starter, projectId: get().launchProjectId, worktree: false };
-    return requestThread(options, null, choice);
+    return requestThread(options, choice);
   }
 
   /** Every message waits for the same promise, so they go out in the order they were sent. */
@@ -527,10 +531,12 @@ export function createActions(deps: ActionDeps): Actions {
     return thread?.id ?? null;
   }
 
-  async function send(delivery: "queue" | "steer" | "interrupt"): Promise<void> {
-    const message = prompt.take();
-    if (message === null) return;
-    const threadId = await targetThread();
+  /** Sends a message under its id. It is back in the prompt when there is no thread or no answer. */
+  async function deliver(
+    message: OutgoingMessage,
+    threadId: string | null,
+    delivery: Delivery,
+  ): Promise<void> {
     if (threadId === null) {
       message.putBack();
       return;
@@ -541,6 +547,7 @@ export function createActions(deps: ActionDeps): Actions {
         text: message.text,
         attachments: message.attachments,
         delivery,
+        clientMessageId: message.id,
       });
       set((previous) => ({ ...previous, scrollFromBottom: 0 }));
     } catch (error) {
@@ -549,13 +556,21 @@ export function createActions(deps: ActionDeps): Actions {
     }
   }
 
+  async function send(delivery: Delivery): Promise<void> {
+    const message = prompt.take();
+    if (message !== null) await deliver(message, await targetThread(), delivery);
+  }
+
   async function interrupt(): Promise<void> {
     const shown = get().thread;
     if (shown === null) return;
     const threadId = shown.thread.id;
+    const runId = runAtWork(shown.runs)?.id;
+    const agents = runId === undefined ? agentsAtWork(get()) : 0;
     try {
-      await client.request("threads.interrupt", { threadId, runId: runAtWork(shown.runs)?.id });
-      notify("info", "Stopped the running turn.");
+      await client.request("threads.interrupt", { threadId, runId });
+      const agent = agents === 1 ? "agent that was" : `${agents} agents`;
+      notify("info", agents === 0 ? "Stopped the running turn." : `Stopped the ${agent} at work.`);
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
     }
@@ -575,15 +590,23 @@ export function createActions(deps: ActionDeps): Actions {
     }
   }
 
-  /**
-   * Makes a thread and opens it, unless the owner has chosen another since `choice`. Null when the
-   * server refuses, which is shown.
-   */
-  async function requestThread(
-    options: NewThread,
-    message: OutgoingMessage | null,
+  /** Opens a thread the owner asked for, unless they have chosen another since `choice`. */
+  async function arrive(
+    thread: Thread,
     choice: number,
-  ): Promise<Thread | null> {
+    { made, opened = made }: { readonly made: string; readonly opened?: string },
+  ): Promise<void> {
+    if (choice !== choices) {
+      notify("success", `${made} Ctrl+O lists the threads.`);
+      return;
+    }
+    set((previous) => ({ ...previous, sidebarIndex: 0 }));
+    await openThread(thread.id);
+    notify("success", opened);
+  }
+
+  /** Makes a thread and opens it. Null when the server refuses, which is shown. */
+  async function requestThread(options: NewThread, choice: number): Promise<Thread | null> {
     let thread: Thread;
     try {
       thread = await client.request("threads.create", {
@@ -593,42 +616,40 @@ export function createActions(deps: ActionDeps): Actions {
         mode: options.mode,
         worktree: options.projectId === null || !options.worktree ? null : {},
         ...(options.light === true ? { light: true } : {}),
-        ...(message === null
-          ? {}
-          : { message: { text: message.text, attachments: message.attachments } }),
       });
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
       return null;
     }
     const name = thread.title || "a new thread";
-    if (choice !== choices) {
-      notify("success", `Started ${name}. Ctrl+O lists the threads.`);
-      return thread;
-    }
-    set((previous) => ({ ...previous, sidebarIndex: 0 }));
-    await openThread(thread.id);
-    notify("success", `Opened ${name}.`);
+    await arrive(thread, choice, { made: `Started ${name}.`, opened: `Opened ${name}.` });
     return thread;
   }
 
+  /**
+   * The message goes on its own, as only `threads.send` takes its id: along with a thread whose
+   * answer is lost, it would be back in the prompt while the server already runs it.
+   */
   async function createThread(options: NewThread): Promise<Thread | null> {
     const message = prompt.take();
-    const thread = await track((choice) => requestThread(options, message, choice));
-    if (thread === null) message?.putBack();
+    const thread = await track((choice) => requestThread(options, choice));
+    if (message !== null) await deliver(message, thread?.id ?? null, "queue");
     return thread;
   }
 
   async function forkThread(): Promise<void> {
     const threadId = get().thread?.thread.id;
     if (threadId === undefined) return;
-    try {
-      const thread = (await client.request("threads.fork", { threadId })) as Thread;
-      await openThread(thread.id);
-      notify("success", `Forked into ${thread.title || "a new thread"}.`);
-    } catch (error) {
-      notify("danger", error instanceof Error ? error.message : String(error));
-    }
+    await track(async (choice) => {
+      try {
+        const thread = await client.request("threads.fork", { threadId });
+        await arrive(thread, choice, { made: `Forked into ${thread.title || "a new thread"}.` });
+        return thread;
+      } catch (error) {
+        notify("danger", error instanceof Error ? error.message : String(error));
+        return null;
+      }
+    });
   }
 
   async function setMode(mode: PermissionMode): Promise<void> {

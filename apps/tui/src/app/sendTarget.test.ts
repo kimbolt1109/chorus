@@ -63,6 +63,21 @@ describe("messages sent while their thread is being made", () => {
     expect(app.sent("threads.send")).toMatchObject([{ threadId: "t9", text: "two" }]);
   });
 
+  it("come after the message that was in the prompt when the dialog was opened", async () => {
+    const { app, make } = await openHome();
+    await app.type("one");
+    await app.press("n", { ctrl: true });
+    await enter(app);
+    await app.type("two");
+    await enter(app);
+    await make();
+    expect(app.sent("threads.create")).toHaveLength(1);
+    expect(app.sent("threads.send").map(({ threadId, text }) => [threadId, text])).toEqual([
+      ["t9", "one"],
+      ["t9", "two"],
+    ]);
+  });
+
   it("are all back in the prompt when the thread cannot be made", async () => {
     const { app, refuse } = await openHome();
     for (const text of ["one", "two"]) {
@@ -156,6 +171,73 @@ describe("messages sent while the dialog makes a thread next to the open one", (
     expect(app.workbench.state().draft.text).toBe("go on");
     await enter(app);
     expect(app.sent("threads.send")).toMatchObject([{ threadId: "t1", text: "go on" }]);
+  });
+});
+
+describe("a fork", () => {
+  /** With t1 open and /fork sent; the server makes t9 when `make` is called. */
+  async function askForFork() {
+    const forked = heldAnswer<object>();
+    const app = await openWorkbench({
+      answer: (method) => (method === "threads.fork" ? forked.promise : undefined),
+      shell: { threads: [threadNamed("t1"), threadNamed("t2")] },
+    });
+    await app.workbench.actions.openThread("t1");
+    await app.type("/fork");
+    await enter(app);
+    expect(app.sent("threads.fork")).toEqual([{ threadId: "t1" }]);
+    const make = async () => {
+      forked.give(threadNamed("t9"));
+      await app.settle();
+    };
+    const refuse = async () => {
+      forked.refuse("Nothing to fork");
+      await app.settle();
+    };
+    return { app, make, refuse };
+  }
+
+  it("is opened when the owner waited for it", async () => {
+    const { app, make } = await askForFork();
+    await make();
+    expect(app.workbench.state().thread?.thread.id).toBe("t9");
+    expect(app.toastText()).toBe("Forked into t9.");
+  });
+
+  it("does not pull the owner out of a thread opened since", async () => {
+    const { app, make } = await askForFork();
+    await app.workbench.actions.openThread("t2");
+    await app.type("stop the deploy");
+    await make();
+    expect(app.workbench.state().thread?.thread.id).toBe("t2");
+    expect(app.toastText()).toBe("Forked into t9. Ctrl+O lists the threads.");
+    await enter(app);
+    expect(app.sent("threads.send")).toMatchObject([{ threadId: "t2", text: "stop the deploy" }]);
+  });
+
+  it("gets a message that is sent while it is being made", async () => {
+    const { app, make } = await askForFork();
+    expect(app.toastText()).toBe("Starting a thread…");
+    await app.type("try it the other way");
+    await enter(app);
+    expect(app.sent("threads.send")).toEqual([]);
+    await make();
+    expect(app.sent("threads.send")).toMatchObject([
+      { threadId: "t9", text: "try it the other way" },
+    ]);
+  });
+
+  it("leaves such a message in the prompt when it cannot be made", async () => {
+    const { app, refuse } = await askForFork();
+    await app.type("try it the other way");
+    await enter(app);
+    await refuse();
+    expect(app.toastText()).toBe("Nothing to fork");
+    expect(app.workbench.state()).toMatchObject({
+      draft: { text: "try it the other way" },
+      thread: { thread: { id: "t1" } },
+    });
+    expect(app.sent("threads.send")).toEqual([]);
   });
 });
 

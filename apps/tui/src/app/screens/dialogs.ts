@@ -1,3 +1,5 @@
+import type { Notice, Toast } from "@/app/state.js";
+
 import type { FormFieldSpec, ScreenHost, ScreenId } from "./types.js";
 
 /** An Enter this soon after the dialog appeared was meant for what was there before. */
@@ -42,6 +44,11 @@ export interface Question {
 export interface Dialogs {
   /** Asks before something that cannot be taken back. */
   confirm(question: Confirmation): void;
+  /**
+   * Shows what the server was asked for. When the owner has gone on by then, only `later` is said,
+   * and the answer is false.
+   */
+  tell(notice: Notice, later: Omit<Toast, "at">): boolean;
   /** Asks for words or choices, starting with those that were refused here before. */
   ask(question: Question): void;
   /** Takes the answer of an open dialog. False when it was not one of these. */
@@ -82,6 +89,11 @@ export function createDialogs(
   function hasRoom(): boolean {
     const { screen, modal } = host.state();
     return screen === section && modal === null;
+  }
+
+  function isTelling({ title }: Notice): boolean {
+    const { modal } = host.state();
+    return modal?.kind === "notice" && modal.title === title;
   }
 
   function isAsking({ command }: Confirmation): boolean {
@@ -140,6 +152,15 @@ export function createDialogs(
       }
       confirming = { question, at: host.now() };
       showConfirmation(question);
+    },
+
+    tell(notice, later) {
+      if (hasRoom() || isTelling(notice)) {
+        host.openModal(notice);
+        return true;
+      }
+      host.toast(later.kind, later.text);
+      return false;
     },
 
     ask(question) {

@@ -449,6 +449,47 @@ describe("layers screen", () => {
       params: { patch: { grokBotEnabled: false } },
     });
   });
+
+  it.each([
+    { shown: true, said: "GrokBot is off now. Press g to change it.", done: "GrokBot on." },
+    { shown: false, said: "GrokBot is on now. Press g to change it.", done: "GrokBot off." },
+  ])(
+    "shows GrokBot as it is now before it changes one that was changed elsewhere ($shown)",
+    async ({ shown, said, done }) => {
+      let isOn = shown;
+      const layer = { label: "Chief", healthy: true, activeCount: 1, detail: "Chief of staff" };
+      const fake = fakeHost({
+        answers: {
+          "orchestration.topology": () => ({
+            enabled: isOn,
+            layers: isOn ? [layer] : [],
+            activeHandoffs: [],
+            connectedConnectors: [],
+          }),
+          "orchestration.scorecard": () => ({ entries: [] }),
+          "preferences.get": () => ({ grokBotEnabled: isOn }),
+          "preferences.update": (params) => {
+            isOn = (params as { patch: { grokBotEnabled: boolean } }).patch.grokBotEnabled;
+            return { grokBotEnabled: isOn };
+          },
+        },
+      });
+      const screen = createLayersScreen(fake.host);
+      await screen.enter();
+      const words = (on: boolean) => (on ? "Chief of staff" : "GrokBot off");
+      expect(text(screen.view(120, 20))).toContain(words(shown));
+
+      isOn = !shown;
+      await screen.key({ kind: "insert", text: "g" }, press("g"));
+      expect(isOn).toBe(!shown);
+      expect(fake.toasts.at(-1)?.text).toBe(said);
+      expect(text(screen.view(120, 20))).toContain(words(!shown));
+
+      await screen.key({ kind: "insert", text: "g" }, press("g"));
+      expect(isOn).toBe(shown);
+      expect(fake.toasts.at(-1)?.text).toBe(done);
+    },
+  );
 });
 
 describe("workflows and schedules screens", () => {
@@ -737,6 +778,7 @@ describe("settings screen", () => {
           ...(params as object),
         }),
       },
+      state: { screen: "settings" },
     });
     const screen = createSettingsScreen(fake.host);
     await screen.enter();
@@ -745,6 +787,8 @@ describe("settings screen", () => {
     expect(form?.fields.map((field) => field.choices)).toEqual([["Can edit", "View only"]]);
     expect(fake.calls.map((call) => call.method)).not.toContain("devices.createPairingCode");
 
+    // The workbench closes the form before it hands over the answer.
+    fake.patch({ modal: null });
     await screen.submit?.(form?.command ?? "", "", { access: "View only" });
     expect(fake.calls.at(-1)).toEqual({
       method: "devices.createPairingCode",
@@ -804,7 +848,10 @@ describe("files screen", () => {
         "files.read": () => ({ ...disk }),
         "files.write": write,
       },
-      state: { thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never },
+      state: {
+        screen: "files",
+        thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never,
+      },
     });
     const screen = createFilesScreen(fake.host);
     await screen.enter();

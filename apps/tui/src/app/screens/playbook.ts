@@ -291,12 +291,20 @@ export function createPlaybookScreen(host: ScreenHost): Screen {
     });
   }
 
-  const changeMode = (data: PlaybookSnapshot) =>
-    attempt(async () => {
-      const next = MODES[data.mode].next;
+  /** Goes on from the mode the list shows, unless that was changed elsewhere since. */
+  async function changeMode(shown: PlaybookSnapshot): Promise<"refresh"> {
+    const { mode } = await host.client.request("playbook.get", {});
+    if (mode !== shown.mode) {
+      const label = MODES[mode].label.toLowerCase();
+      host.toast("info", `Playbook is now: ${label}. Press again to change it.`);
+      return "refresh";
+    }
+    return attempt(async () => {
+      const { next } = MODES[mode];
       await host.client.request("preferences.update", { patch: { playbookMode: next } });
       return `Playbook: ${MODES[next].label.toLowerCase()}.`;
     });
+  }
 
   const spec: ListScreenSpec<PlaybookSnapshot> = {
     id: "playbook",
