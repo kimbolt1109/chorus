@@ -14,8 +14,9 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import type { Logger } from "@/lib/logger.js";
 
-import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
+import { settingsChangedReason } from "./agentSettings.js";
 import { renderDiff } from "./candidateEvidence.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { buildRoutingContext, type AccountStates } from "./teamPersistence.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
 
@@ -25,6 +26,7 @@ const NAMED_FINDINGS = 5;
 
 export interface HeldTestChangeDeps {
   git: WorkspaceGit;
+  folderSettings: Pick<FolderSettings, "changed">;
   threads: ThreadServicePort;
   providers: ProviderRegistryPort;
   accounts?: AccountStates;
@@ -113,9 +115,9 @@ async function askSecondOpinion(
       return;
     }
     const { profileId, model, effort } = reviewer.ref;
-    const trusted = run.baseRef ?? change.from;
+    const place = { path: cwd, baseRef: run.baseRef ?? change.from };
     const envFile = deps.providers.getEntry(profileId)?.capabilities.readsProjectEnvFile === true;
-    const edited = await changedAgentSettings(deps.git, cwd, trusted, { envFile });
+    const edited = await deps.folderSettings.changed(run.id, place, envFile);
     if (edited.length > 0) {
       say(`No second opinion on the change to the tests. ${settingsChangedReason(edited)}.`);
       return;

@@ -8,7 +8,7 @@ import type { WorkspaceGit, WorktreeInfo } from "@/domain/git/workspaceGit.js";
 import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 import type { Logger } from "@/lib/logger.js";
 
-import { changedAgentSettings } from "./agentSettings.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { keepCopy } from "./keptCopies.js";
 import { moveAside, nameFiles, removeTaskFolders } from "./taskFolders.js";
 
@@ -17,6 +17,7 @@ const NAME = "integration";
 
 export interface IntegrationFolderDeps {
   git: WorkspaceGit;
+  folderSettings: Pick<FolderSettings, "changed" | "noteFresh">;
   /** Holds one folder per run, with the run's integration folder inside. */
   worktreesDir: string;
   /** Whether a helper is at work in the run's folder, which it may have switched for a while. */
@@ -63,8 +64,9 @@ export class IntegrationFolder {
 
   /**
    * Makes the folder at `path` again when agent settings that are in no commit of the run lie in it,
-   * and ends a merge that was begun there; null when there are none. The owner may have worked in the
-   * folder, or a restart cut a helper off. `envFile` adds the project .env.
+   * or those the project put there are not as they were, and ends a merge that was begun there; null
+   * when there is no need. The owner may have worked in the folder, or a restart cut a helper off.
+   * `envFile` adds the project .env.
    */
   async withoutLeftSettings(
     run: TeamRun,
@@ -72,8 +74,8 @@ export class IntegrationFolder {
     path: string,
     envFile: boolean,
   ): Promise<string | null> {
-    const { git, onNotice } = this.deps;
-    const left = await changedAgentSettings(git, path, "HEAD", { envFile });
+    const { git, folderSettings, onNotice } = this.deps;
+    const left = await folderSettings.changed(run.id, { path, baseRef: "HEAD" }, envFile);
     if (left.length === 0) return null;
     onNotice?.(
       run.id,
@@ -154,7 +156,7 @@ export class IntegrationFolder {
   }
 
   private async make(run: TeamRun, projectPath: string): Promise<string> {
-    const { git, isTurnUnderWay } = this.deps;
+    const { git, folderSettings, isTurnUnderWay } = this.deps;
     const { baseRef, integrationBranch: branch } = run;
     if (baseRef === null || branch === null) {
       throw new ConflictError(`Team run "${run.id}" has no baseRef or integrationBranch`);
@@ -179,10 +181,13 @@ export class IntegrationFolder {
     const path = await this.freePath(run.id);
     // A resumed run has its branch, with all that was merged, but no folder any more.
     const made = await git.isAncestor(projectPath, baseRef, branch);
-    await git.createWorktree(
-      projectPath,
-      made ? { path, branch, baseRef: branch, existingBranch: true } : { path, branch, baseRef },
-    );
+    await folderSettings.noteFresh(run, async () => {
+      await git.createWorktree(
+        projectPath,
+        made ? { path, branch, baseRef: branch, existingBranch: true } : { path, branch, baseRef },
+      );
+      return { path, baseRef: "HEAD" };
+    });
     return path;
   }
 

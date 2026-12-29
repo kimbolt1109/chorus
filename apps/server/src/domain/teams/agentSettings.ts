@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, readFile, readlink } from "node:fs/promises";
+import { lstat, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { TeamRun, TeamTask } from "@chorus/core";
@@ -35,6 +35,12 @@ const SETTINGS_PATHS = [
   ".opencode/tools",
 ];
 
+const ENV_FILE = ".env";
+/** The digest of a file that is not there. */
+const DELETED = "deleted";
+/** A settings folder that is a link to one with more files and links than this counts as changed. */
+const MAX_LINKED_FILES = 1_000;
+
 /** What a CLI writes there while it works and does not load as settings. */
 const WORKING_PATHS = [
   ".claude/worktrees",
@@ -42,6 +48,9 @@ const WORKING_PATHS = [
   ".claude/agent-memory-local",
   ".claude/*.lock",
 ];
+const WORKING_FILE = new RegExp(
+  `^(${WORKING_PATHS.map((path) => path.replaceAll(".", "\\.").replace("*", "[^/]*")).join("|")})(/|$)`,
+);
 
 /**
  * The settings files in `cwd` that differ from `commit`, ignored ones included. `envFile` adds the
@@ -53,7 +62,7 @@ export function changedAgentSettings(
   commit: string,
   options: { envFile?: boolean } = {},
 ): Promise<string[]> {
-  const paths = options.envFile === true ? [...SETTINGS_PATHS, ".env"] : SETTINGS_PATHS;
+  const paths = options.envFile === true ? [...SETTINGS_PATHS, ENV_FILE] : SETTINGS_PATHS;
   return git.changedOnDisk(cwd, commit, paths, WORKING_PATHS);
 }
 
@@ -80,7 +89,7 @@ export async function readAgentSettings(
   options: { envFile?: boolean } = {},
 ): Promise<ReadonlyMap<string, string>> {
   const files = await changedAgentSettings(git, cwd, commit, options);
-  const digests = files.map(async (file) => [file, await digestOf(join(cwd, file))] as const);
+  const digests = files.map(async (file) => [file, await digestOf(cwd, file)] as const);
   return new Map(await Promise.all(digests));
 }
 
@@ -92,18 +101,78 @@ export function touchedSettings(
   return [...after].filter(([file, digest]) => before.get(file) !== digest).map(([file]) => file);
 }
 
-/** What cannot be read is never the same twice. */
-async function digestOf(path: string): Promise<string> {
-  try {
-    const isLink = (await lstat(path)).isSymbolicLink();
-    if (isLink) return `link to ${await readlink(path)}`;
-    return createHash("sha256")
-      .update(await readFile(path))
-      .digest("hex");
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    return code === "ENOENT" || code === "ENOTDIR" ? "deleted" : randomUUID();
+/**
+ * The settings files in `cwd` that somebody wrote or deleted since they were as `before` says. One
+ * that is as in `commit` again does not count.
+ */
+export async function settingsTouchedSince(
+  git: WorkspaceGit,
+  cwd: string,
+  commit: string,
+  before: ReadonlyMap<string, string>,
+  options: { envFile?: boolean } = {},
+): Promise<string[]> {
+  const after = await readAgentSettings(git, cwd, commit, options);
+  const touched = touchedSettings(before, after);
+  for (const file of before.keys()) {
+    if (after.has(file) || (file === ENV_FILE && options.envFile !== true)) continue;
+    if ((await digestOf(cwd, file)) === DELETED) touched.push(file);
   }
+  return touched;
+}
+
+/** What cannot be read is never the same twice. */
+async function digestOf(cwd: string, file: string): Promise<string> {
+  const path = join(cwd, file);
+  try {
+    const entry = await lstat(path).catch(nullWhenGone);
+    if (entry === null) return DELETED;
+    return entry.isSymbolicLink() ? await digestOfLink(cwd, file) : digest(await readFile(path));
+  } catch {
+    return randomUUID();
+  }
+}
+
+/** Of what the link leads to as well: whoever writes through it changes the settings. */
+async function digestOfLink(cwd: string, file: string): Promise<string> {
+  const parts: string[] = [];
+  for await (const part of contentOf(cwd, file, new Set())) {
+    if (parts.length > MAX_LINKED_FILES) return randomUUID();
+    parts.push(part);
+  }
+  return digest(parts.join("\n"));
+}
+
+/**
+ * What is in `file`, or in each file of the folder it is, links followed. A folder that several of
+ * them lead to is read once, so one that leads back to where it lies has an end.
+ */
+async function* contentOf(cwd: string, file: string, read: Set<string>): AsyncGenerator<string> {
+  const path = join(cwd, file);
+  if ((await lstat(path)).isSymbolicLink()) yield `${file} link to ${await readlink(path)}`;
+  const target = await stat(path).catch(nullWhenGone);
+  if (target === null) return;
+  if (target.isFile()) {
+    yield `${file} ${digest(await readFile(path))}`;
+    return;
+  }
+  const folder = await realpath(path);
+  if (read.has(folder)) return;
+  read.add(folder);
+  for (const name of (await readdir(path)).sort()) {
+    const inner = `${file}/${name}`;
+    if (!WORKING_FILE.test(inner)) yield* contentOf(cwd, inner, read);
+  }
+}
+
+function digest(content: string | Buffer): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+function nullWhenGone(error: unknown): null {
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === "ENOENT" || code === "ENOTDIR") return null;
+  throw error;
 }
 
 /** Whether an agent this run can open, for `task` or for another, loads the project .env. */

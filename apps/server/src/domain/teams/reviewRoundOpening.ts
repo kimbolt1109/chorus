@@ -15,6 +15,7 @@ import type { Logger } from "@/lib/logger.js";
 
 import { reviewScope, type ReviewScope } from "./changeLists.js";
 import { refusalOf, type TaskFolder } from "./folderGuard.js";
+import type { FolderSettings } from "./folderSettings.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { pathsChangedSince } from "./teamHandoffs.js";
 import type { TeamPersistence } from "./teamPersistence.js";
@@ -23,6 +24,7 @@ export interface RoundOpeningDeps {
   store: Pick<StoreReader, "getThread">;
   persistence: TeamPersistence;
   git: WorkspaceGit;
+  folderSettings: Pick<FolderSettings, "changed">;
   /** Uriel's own runs of the check command. */
   checks: Pick<TeamChecks, "commandFor" | "runIn" | "compareWithBase">;
   logger: Logger;
@@ -92,7 +94,8 @@ export async function openReviewRound(
   if (worktree !== null) {
     // Without reviewers nobody has read them, and the next tasks start from what is merged.
     const stopped = request.hasReviewers ? "no reviewer was opened" : "the work was not merged";
-    const reason = await refusalOf(deps.git, worktree, request.readsEnvFile, stopped);
+    const { readsEnvFile } = request;
+    const reason = await refusalOf(deps.folderSettings, run.id, worktree, readsEnvFile, stopped);
     if (reason !== null) return { kind: "refused", reason, freshRetry: true };
   }
   const commit =

@@ -14,6 +14,7 @@ import { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import { readSnapshot } from "@/domain/streams/snapshots.js";
 import { StreamHub } from "@/domain/streams/streamHub.js";
 import { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import { FolderRestores } from "@/domain/threads/folderRestores.js";
 import { ThreadService } from "@/domain/threads/threadService.js";
 import { createWorkspaceFiles } from "@/infrastructure/files/workspaceFiles.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
@@ -123,6 +124,7 @@ export function createThreadTestRig(options: ThreadTestRigOptions = {}): ThreadT
     providers,
     projects,
     git,
+    restores: new FolderRestores(git),
     worktreesDir,
     scratchDir,
     clock,

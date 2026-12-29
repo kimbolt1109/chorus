@@ -1,11 +1,17 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDirs } from "@tests/support/gitRepo.js";
 
-import { BRANCH, copyEnvOnCheckout, fixerRig, type FixerFolder } from "./fixerRig.js";
+import {
+  BRANCH,
+  copyEnvOnCheckout,
+  fixerRig,
+  newEnvOnCheckout,
+  type FixerFolder,
+} from "./fixerRig.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
@@ -208,10 +214,13 @@ describe("agent settings that were in the integration folder before the fixer", 
     expect(rig.onBranch()).toContain("fix.txt");
   });
 
-  it("are not held against it when they come with every new folder", async () => {
+  it.each([
+    ["another CLI loads them", "qwen-main"],
+    ["its own CLI loads them", "claude-main"],
+  ] as const)("do not keep it out when a hook puts them there and %s", async (_, envReader) => {
     const rig = await fixerRig({
       prepare: copyEnvOnCheckout,
-      envReader: "qwen-main",
+      envReader,
       fixer: (folder) => {
         expect(existsSync(join(folder.dir, ".env"))).toBe(true);
         fix(folder);
@@ -224,12 +233,33 @@ describe("agent settings that were in the integration folder before the fixer", 
     expect(rig.onBranch()).toContain("fix.txt");
   });
 
-  it("leave the check failing, and the run standing, when they come with every new folder and its CLI loads them", async () => {
+  it("are put there again when it deletes them, and its attempt does not count", async () => {
     const rig = await fixerRig({
       prepare: copyEnvOnCheckout,
       envReader: "claude-main",
+      fixer: (folder) => {
+        rmSync(join(folder.dir, ".env"));
+        fix(folder);
+      },
+    });
+
+    expect(await rig.repair()).toMatchObject({ passed: false });
+
+    expect(rig.notices).toContainEqual(
+      expect.stringMatching(/^Integration fixer 1 changed agent settings \(\.env\)/),
+    );
+    expect(rig.onBranch()).not.toContain("fix.txt");
+    expect(existsSync(join(rig.folder.dir, ".env"))).toBe(true);
+  });
+
+  it("leave the check failing, and the run standing, when a hook puts others there and its CLI loads them", async () => {
+    const rig = await fixerRig({
+      prepare: newEnvOnCheckout,
+      envReader: "claude-main",
       fixer: fix,
     });
+    await rig.merge("one");
+    rig.folder.write(".env", "A=left\n");
 
     expect(await rig.repair()).toMatchObject({ passed: false });
 

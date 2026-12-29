@@ -13,7 +13,7 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamTurnOutcome, ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
-import { readAgentSettings, runLoadsEnvFile, touchedSettings } from "./agentSettings.js";
+import { readAgentSettings, runLoadsEnvFile, settingsTouchedSince } from "./agentSettings.js";
 import { FolderRefusedError } from "./folderGuard.js";
 import { buildRoutingContext, type AccountStates } from "./teamPersistence.js";
 
@@ -109,8 +109,8 @@ export async function runIntegrationAgent(
     mcp?.revoke();
     await deps.threads.closeThreadSession(thread.id).catch(() => undefined);
   }
-  const after = await readAgentSettings(deps.git, worktreePath, from, options);
-  return { outcome, author, settings: touchedSettings(before, after), refused };
+  const settings = await settingsTouchedSince(deps.git, worktreePath, from, before, options);
+  return { outcome, author, settings, refused };
 }
 
 function pickHelperModel(

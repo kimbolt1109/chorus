@@ -4,11 +4,13 @@ import { join } from "node:path";
 import type { TeamTask, Thread } from "@chorus/core";
 
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import { FolderRestores } from "@/domain/threads/folderRestores.js";
 import { guardTaskFolders } from "@/domain/teams/folderGuard.js";
 import { TeamIntegration } from "@/domain/teams/teamIntegration.js";
 import type { CheckRunResult } from "@/domain/teams/teamPorts.js";
 import type { CreateTeamThreadOptions, ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { aProject, aProviderEntry, aTeamRun, aTeamTask, aThread } from "@tests/support/entities.js";
+import { folderSettingsFor } from "@tests/support/folderSettings.js";
 import {
   createRepo,
   createTempDir,
@@ -37,6 +39,12 @@ export interface FixerScript {
 export function copyEnvOnCheckout(repo: TempRepo): void {
   repo.write(".gitignore", ".env\n");
   repo.write(".git/hooks/post-checkout", "#!/bin/sh\necho A=1 > .env\n");
+}
+
+/** As `copyEnvOnCheckout`, with something else in the .env each time. */
+export function newEnvOnCheckout(repo: TempRepo): void {
+  repo.write(".gitignore", ".env\n");
+  repo.write(".git/hooks/post-checkout", '#!/bin/sh\necho "A=$$-$(date +%s%N)" > .env\n');
 }
 
 /** The integration folder of a run whose check fails, with a scripted fixer. */
@@ -72,9 +80,16 @@ export async function fixerRig(script: FixerScript) {
   const held: string[] = [];
   let checks = 0;
   const byFile = (cwd: string) => ({ passed: existsSync(join(cwd, "fix.txt")) });
+  const folderSettings = folderSettingsFor(git);
   const integration = new TeamIntegration({
     git,
-    threads: guardTaskFolders(threads, { git, providers, store: { getThread: () => thread } }),
+    restores: new FolderRestores(git),
+    folderSettings,
+    threads: guardTaskFolders(threads, {
+      folderSettings,
+      providers,
+      store: { getThread: () => thread },
+    }),
     worktreesDir: createTempDir("chorus wt "),
     providers,
     checkRunner: {

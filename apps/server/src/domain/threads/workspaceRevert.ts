@@ -1,6 +1,6 @@
 import { AppError, ConflictError, NotFoundError, type Thread } from "@chorus/core";
 
-import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
+import type { RestoreResult, WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { StoreWrites } from "@/domain/streams/unitOfWork.js";
@@ -59,18 +59,19 @@ export async function revertWorkspace(
       `the files before they were put back to turn ${run.ordinal}`,
       { beforeRestoring: checkpoint },
     );
+    let links: RestoreResult;
     try {
-      await deps.git.restoreCheckpoint(cwd, checkpoint);
+      links = await deps.git.restoreCheckpoint(cwd, checkpoint);
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
-      recordFileRestore(deps, run, last, copy, why);
+      recordFileRestore(deps, run, last, copy, { brokeOff: why });
       throw new AppError(
         error instanceof AppError ? error.code : "internal",
         `${withoutStop(why)}. Some files may have changed. A copy of them as they were is in commit ${copy.slice(0, 12)}.`,
         { cause: error },
       );
     }
-    recordFileRestore(deps, run, last, copy);
+    recordFileRestore(deps, run, last, copy, links);
   });
 }
 

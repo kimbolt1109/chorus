@@ -152,23 +152,25 @@ async function keepForGood(deps: TaskFolderDeps, projectPath: string, path: stri
 
 /**
  * Puts the folder of a branch back where it was when it is gone, by whoever's hand. What is in the
- * way there is moved aside; `onKept` hears where it is when no copy may hold it.
+ * way there is moved aside; `onKept` hears where it is when no copy may hold it. Answers whether it
+ * was made again.
  */
 export async function restoreFolder(
   git: WorkspaceGit,
   projectPath: string,
   { path, branch }: { path: string; branch: string },
   onKept?: (kept: string) => void,
-): Promise<void> {
+): Promise<boolean> {
   const key = worktreePathKey(path);
   const listed = await git.listWorktrees(projectPath);
   const registered = listed.find((entry) => worktreePathKey(entry.path) === key);
-  if (registered !== undefined && registered.missing !== true) return;
+  if (registered !== undefined && registered.missing !== true) return false;
   const kept = await moveAside(path);
   if (kept !== null) onKept?.(kept);
   // Git refuses to make a folder it still has on its list.
   if (registered !== undefined) await git.removeWorktree(projectPath, path);
   await git.createWorktree(projectPath, { path, branch, baseRef: branch, existingBranch: true });
+  return true;
 }
 
 /**

@@ -1,5 +1,6 @@
 import type { Run, Thread, TurnInput } from "@chorus/core";
 
+import type { RestoreResult } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { StoreWrites } from "@/domain/streams/unitOfWork.js";
 import { quotedLength } from "@/lib/commandLine.js";
@@ -15,7 +16,8 @@ const CLI_COMMAND = /^\/[a-z][\w:-]*(\s|$)/i;
 
 /**
  * Says in the thread that its files were put back to where `run` began and that `copy` is the commit
- * with the files as they were, and owes the provider a note. `brokeOff` is why that ended part way.
+ * with the files as they were, and owes the provider a note. `result` is what the restore did about
+ * links to folders, or why it broke off.
  */
 export function recordFileRestore(
   {
@@ -26,32 +28,33 @@ export function recordFileRestore(
   run: Run,
   last: Run,
   copy: string,
-  brokeOff?: string,
+  result: RestoreResult | { brokeOff: string },
 ): void {
+  const isBroken = "brokeOff" in result;
   unitOfWork.run((tx) => {
     const thread = tx.getThread(run.threadId);
     if (thread === null) return;
     const updated: Thread = {
       ...thread,
       // Which changes a restore that broke off took away is not known, so no turn counts as undone.
-      ...(brokeOff === undefined
-        ? {
+      ...(isBroken
+        ? {}
+        : {
             fileRestores: [
               ...(thread.fileRestores ?? []),
               { toOrdinal: run.ordinal, afterOrdinal: last.ordinal },
             ],
-          }
-        : {}),
-      pendingNote: noteFor(run, brokeOff !== undefined),
+          }),
+      pendingNote: noteFor(run, isBroken),
       updatedAt: clock(),
     };
     tx.putThread(updated);
     emitThreadUpsert(tx, updated);
   });
   const notice =
-    brokeOff === undefined
-      ? fileRestoreNotice(newId(), run.ordinal, copy)
-      : brokenRestoreNotice(newId(), run.ordinal, copy, brokeOff);
+    "brokeOff" in result
+      ? brokenRestoreNotice(newId(), run.ordinal, copy, result.brokeOff)
+      : fileRestoreNotice(newId(), run.ordinal, copy, result);
   persistFlushedItem(unitOfWork, run.threadId, last.id, notice);
 }
 

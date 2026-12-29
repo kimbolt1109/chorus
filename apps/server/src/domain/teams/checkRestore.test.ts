@@ -1,15 +1,24 @@
+import { symlinkSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Logger } from "@/lib/logger.js";
 import {
   createRepo,
+  createTempDir,
   createWorkspaceForTests,
   removeTempDirs,
+  repoAt,
   type TempRepo,
 } from "@tests/support/gitRepo.js";
 
+import { readAgentSettings } from "./agentSettings.js";
 import { isCheckCutOff, runAndRestore, undoInterruptedCheck } from "./checkRestore.js";
+
+/** No turn is waiting. */
+const restores = { run: (_folder: string, restore: () => Promise<void>) => restore() };
 
 function setUp(changed: string[], copyFails = false, headAtCheck = true) {
   const steps: string[] = [];
@@ -21,7 +30,10 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
       return "0123456789abcdef";
     }),
     diff: vi.fn(async () => ({ files: changed.map((path) => ({ path })) })),
-    restoreCheckpoint: vi.fn(async () => void steps.push("restore")),
+    restoreCheckpoint: vi.fn(async () => {
+      steps.push("restore");
+      return { left: [], unlinked: [] };
+    }),
     deleteCheckpoints: vi.fn(async () => []),
     isAncestor: vi.fn(async (_cwd: string, commit: string) => {
       return headAtCheck && !commit.endsWith("/check-settings");
@@ -36,6 +48,8 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
       scope: "team/run/task",
       work: async () => "passed",
       onReplaced: (note) => void notes.push(note),
+      given: new Map(),
+      restores,
       logger,
     });
   const undo = () =>
@@ -43,6 +57,8 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
       cwd: "/task",
       scope: "team/run/task",
       onReplaced: (note) => void notes.push(note),
+      given: new Map(),
+      restores,
     });
   return { run, undo, steps, notes, logger, git };
 }
@@ -81,6 +97,8 @@ describe("running a check and putting the files back", () => {
         repo.write(".gitignore", "notes.txt\nsettings.local\n");
       },
       onReplaced: (note) => void notes.push(note),
+      given: new Map(),
+      restores,
       logger: { warn: vi.fn() } as unknown as Logger,
     });
 
@@ -90,6 +108,50 @@ describe("running a check and putting the files back", () => {
     expect(repo.read("settings.local")).toBe("before the check\n");
     expect(repo.git("show", `${copy}:settings.local`)).toBe("edited while the check ran");
   }, 60_000);
+
+  it.runIf(process.platform === "win32")(
+    "never changes what lies behind a link, and says so",
+    async () => {
+      const repo = createRepo();
+      const [older, newer] = [repoAt(createTempDir()), repoAt(createTempDir())];
+      for (const owners of [older, newer]) owners.write("mine.txt", "the owner's\n");
+      symlinkSync(older.dir, join(repo.dir, "older"), "junction");
+      const git = createWorkspaceForTests();
+      const notes: string[] = [];
+      const check = (work: () => void) =>
+        runAndRestore(git, {
+          cwd: repo.dir,
+          scope: "team/run/task",
+          work: async () => work(),
+          onReplaced: (note) => void notes.push(note),
+          given: new Map(),
+          restores,
+          logger: { warn: vi.fn() } as unknown as Logger,
+        });
+
+      await check(() => {
+        symlinkSync(newer.dir, join(repo.dir, "newer"), "junction");
+        repo.write("older/result.txt", "by the check\n");
+        repo.write("coverage.out", "1\n");
+      });
+      await check(() => repo.write("older/more.txt", "by the check\n"));
+
+      expect(newer.read("mine.txt")).toBe("the owner's\n");
+      expect(older.read("mine.txt")).toBe("the owner's\n");
+      expect(older.read("result.txt")).toBe("by the check\n");
+      expect(repo.read("newer/mine.txt")).toBe("the owner's\n");
+      expect(repo.exists("coverage.out")).toBe(false);
+      expect(notes).toEqual([
+        expect.stringMatching(
+          /^files changed while the check ran \(coverage\.out\) and were put back\. Left as they are now, because a link leads to another folder there: newer, older\/result\.txt\. A copy is in commit \w{12}$/,
+        ),
+        expect.stringMatching(
+          /^files changed while the check ran\. Left as they are now, because a link leads to another folder there: older\/more\.txt\. A copy is in commit \w{12}$/,
+        ),
+      ]);
+    },
+    60_000,
+  );
 
   it("removes nothing when the copy cannot be made", async () => {
     const { run, steps, logger } = setUp(["a.log"], true);
@@ -113,7 +175,15 @@ describe("undoing a check that was cut off", () => {
     expect(await isCutOff()).toBe(false);
 
     const work = async () => expect(await isCutOff()).toBe(true);
-    await runAndRestore(git, { cwd: repo.dir, scope, work, onReplaced: vi.fn(), logger });
+    await runAndRestore(git, {
+      cwd: repo.dir,
+      scope,
+      work,
+      onReplaced: vi.fn(),
+      given: new Map(),
+      restores,
+      logger,
+    });
 
     expect(await isCutOff()).toBe(false);
   }, 60_000);
@@ -155,8 +225,20 @@ describe("agent settings that git ignores", () => {
   }
   const git = createWorkspaceForTests();
   const logger = { warn: vi.fn() } as unknown as Logger;
-  const check = (repo: TempRepo, work: () => Promise<void>) =>
-    runAndRestore(git, { cwd: repo.dir, scope: SCOPE, work, onReplaced: vi.fn(), logger });
+  const check = (
+    repo: TempRepo,
+    work: () => Promise<void>,
+    given: ReadonlyMap<string, string> = new Map(),
+  ) =>
+    runAndRestore(git, {
+      cwd: repo.dir,
+      scope: SCOPE,
+      work,
+      onReplaced: vi.fn(),
+      given,
+      restores,
+      logger,
+    });
   const setUpAndTest = (repo: TempRepo) => {
     repo.write(".env", "FROM=check\n");
     repo.write(SETTINGS, "{}\n");
@@ -183,6 +265,58 @@ describe("agent settings that git ignores", () => {
   }, 60_000);
 
   it.each([
+    ["rewrites", (repo: TempRepo) => repo.write(".env", "FROM=check\n")],
+    ["deletes", (repo: TempRepo) => repo.remove(".env")],
+  ])(
+    "are as the project gave them after a check that %s them",
+    async (_, touch) => {
+      const repo = folder({ ".env": "FROM=hook\n" });
+      const given = await readAgentSettings(git, repo.dir, "HEAD", { envFile: true });
+
+      await check(
+        repo,
+        async () => {
+          touch(repo);
+          repo.write(SETTINGS, "{}\n");
+        },
+        given,
+      );
+
+      expect(repo.read(".env")).toBe("FROM=hook\n");
+      expect(repo.exists(SETTINGS)).toBe(false);
+    },
+    60_000,
+  );
+
+  it("that the project gave stay after a cut-off check, and those the check made go", async () => {
+    const repo = folder({ ".env": "FROM=hook\n" });
+    const given = await readAgentSettings(git, repo.dir, "HEAD", { envFile: true });
+    let cutOff = (): void => undefined;
+    const running = check(
+      repo,
+      () => {
+        repo.write(SETTINGS, "{}\n");
+        return new Promise<void>((resolve) => (cutOff = resolve));
+      },
+      given,
+    );
+    await vi.waitFor(() => expect(repo.exists(SETTINGS)).toBe(true), 20_000);
+
+    await undoInterruptedCheck(git, {
+      cwd: repo.dir,
+      scope: SCOPE,
+      onReplaced: vi.fn(),
+      given,
+      restores,
+    });
+
+    expect(repo.read(".env")).toBe("FROM=hook\n");
+    expect(repo.exists(SETTINGS)).toBe(false);
+    cutOff();
+    await running;
+  }, 60_000);
+
+  it.each([
     ["go when a check that was cut off made them", {}, false],
     ["stay after a cut-off check when some were there before it", { ".env": "A=1\n" }, true],
   ])(
@@ -196,7 +330,13 @@ describe("agent settings that git ignores", () => {
       });
       await vi.waitFor(() => expect(repo.exists("node_modules/tool/index.js")).toBe(true), 20_000);
 
-      await undoInterruptedCheck(git, { cwd: repo.dir, scope: SCOPE, onReplaced: vi.fn() });
+      await undoInterruptedCheck(git, {
+        cwd: repo.dir,
+        scope: SCOPE,
+        onReplaced: vi.fn(),
+        given: new Map(),
+        restores,
+      });
 
       expect(repo.exists(".env")).toBe(areThere);
       expect(repo.exists(SETTINGS)).toBe(areThere);

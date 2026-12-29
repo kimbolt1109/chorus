@@ -105,3 +105,25 @@ the load of a busy machine, a snapshot took 2.3 s; with the index of the last on
 - Only a folder with that file is deleted unasked. A folder that git does not know for another
   reason, such as somebody's `git worktree prune`, may hold files that are in no copy. It stays, and
   the run names it.
+
+## 2026-12-28: a restore stops at links
+
+Git takes an NTFS junction for a plain folder. It lists what is behind one as files of the working
+tree, so a restore deleted the owner's files behind a junction made after the checkpoint, and
+`checkout-index -f` empties a junction that stands where a file is due.
+
+- Nothing is written or deleted behind a link in a parent folder, wherever it leads.
+- A link is taken away itself only where the checkpoint has a file, or a folder of its own with
+  files. All that the checkpoint has there is then written, also the files that looked unchanged
+  through the link. The owner is told where every such link led: nothing else keeps that.
+- Any other link stays, also a new one where the checkpoint has nothing: the owner may have made it,
+  such as a linked `node_modules`. It is named when git would list a file behind it, and of a link
+  that was there then the files that differ are named. The price: the files behind a link that a
+  team's check left in a task folder are committed with the next work there, unless git ignores them.
+- The last line of a checkpoint's message lists which of its folders were links
+  (`Linked-Folders`), because its tree holds the files behind them like any others. The time a link
+  was made cannot say it: one that was only made again is newer, but the checkpoint's files there
+  came through a link all the same. With a checkpoint made before this, every link stays.
+- `resetWorktreeClean`, which only ever runs in Uriel's own worktrees, first takes away the links that
+  stand where a file or folder of the commit is due. Git's own reset and clean go through them.
+- Snapshots still go through junctions, as `git add` does.

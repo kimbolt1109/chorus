@@ -13,7 +13,7 @@ function fakeGit() {
     snapshot: async () => state.tree,
     createCheckpoint: async () => "checkpoint",
     changedOnDisk: async () => [],
-    restoreCheckpoint: async () => undefined,
+    restoreCheckpoint: async () => ({ left: [], unlinked: [] }),
     deleteCheckpoints: async () => [],
     diff: async () => ({ baseRef: null, files: [] }),
   } as unknown as WorkspaceGit;
@@ -32,6 +32,8 @@ function setup(passes: () => boolean = () => true, timedOut = false) {
   const check = new IntegrationCheck({
     git,
     checkRunner: { run },
+    folderSettings: { given: () => new Map() },
+    restores: { run: (_folder, restore) => restore() },
     logger: getLogger("test"),
   });
   const request = { runId: "run", cwd: "folder", command: "pnpm test" };
@@ -82,6 +84,8 @@ describe("IntegrationCheck.checkMerge", () => {
           throw new Error("spawn failed");
         },
       },
+      folderSettings: { given: () => new Map() },
+      restores: { run: (_folder, restore) => restore() },
       logger: { ...getLogger("test"), warn: warned },
     });
 

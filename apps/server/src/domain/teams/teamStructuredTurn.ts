@@ -22,12 +22,12 @@ import {
 } from "@chorus/core";
 import type { z } from "zod";
 
-import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ThreadServicePort, TurnSeat } from "@/domain/threads/threadPorts.js";
 
-import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
+import { settingsChangedReason } from "./agentSettings.js";
 import { FolderRefusedError } from "./folderGuard.js";
+import type { FolderSettings } from "./folderSettings.js";
 import type { AskAgentRequest } from "./teamBridge.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import { buildAskAgentPrompt, buildRosterSummary, fallbackSummary } from "./teamPrompts.js";
@@ -272,7 +272,7 @@ export async function executeAskAgentTurn(input: {
   persistence: TeamPersistence;
   threads: ThreadServicePort;
   pool: TeamSessionPool;
-  git: WorkspaceGit;
+  folderSettings: Pick<FolderSettings, "changed">;
   signal: AbortSignal;
 }): Promise<string> {
   const target = input.store.getThread(input.request.targetThreadId);
@@ -343,7 +343,7 @@ async function runReadOnlySideTurn(
     persistence: TeamPersistence;
     threads: ThreadServicePort;
     pool: TeamSessionPool;
-    git: WorkspaceGit;
+    folderSettings: Pick<FolderSettings, "changed">;
     signal: AbortSignal;
   },
 ): Promise<string> {
@@ -357,10 +357,9 @@ async function runReadOnlySideTurn(
   }
   const seat = sideTurnSeat(input.pool, target, asker);
   if (target.worktree !== null) {
-    const { path, baseRef } = target.worktree;
-    const edited = await changedAgentSettings(input.git, path, baseRef, {
-      envFile: input.pool.readsProjectEnvFile(seat.profileId),
-    });
+    const readsEnvFile = input.pool.readsProjectEnvFile(seat.profileId);
+    const { folderSettings, runId } = input;
+    const edited = await folderSettings.changed(runId, target.worktree, readsEnvFile);
     if (edited.length > 0) throw cannotBeAsked(edited);
   }
   const helper = input.threads.createTeamThread({

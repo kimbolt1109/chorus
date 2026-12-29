@@ -6,6 +6,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger } from "@/lib/logger.js";
 import { aProject, aProviderEntry, aTeamRun } from "@tests/support/entities.js";
+import { folderSettingsFor } from "@tests/support/folderSettings.js";
 
 import { holdTestChanges, withApprovalNotes } from "./heldTestChanges.js";
 
@@ -31,8 +32,10 @@ function setup(diff: Diff) {
   const notices: string[] = [];
   const held: string[] = [];
   const createTeamThread = vi.fn();
+  const git = { diff: async () => diff } as unknown as WorkspaceGit;
   const deps = {
-    git: { diff: async () => diff } as unknown as WorkspaceGit,
+    git,
+    folderSettings: folderSettingsFor(git),
     threads: { createTeamThread } as unknown as ThreadServicePort,
     providers: {
       listEntries: () => [entry],

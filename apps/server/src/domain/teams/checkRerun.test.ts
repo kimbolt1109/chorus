@@ -42,7 +42,7 @@ function setUp(outcomes: Outcome[], options: { base?: boolean | null } = {}) {
     headCommit: async () => `commit of ${state.tree}`,
     createCheckpoint: async () => "checkpoint",
     changedOnDisk: async () => [],
-    restoreCheckpoint: async () => undefined,
+    restoreCheckpoint: async () => ({ left: [], unlinked: [] }),
     deleteCheckpoints: async () => [],
     diff: async () => ({ baseRef: null, files: [] }),
   } as unknown as WorkspaceGit;
@@ -51,6 +51,8 @@ function setUp(outcomes: Outcome[], options: { base?: boolean | null } = {}) {
   const check = new IntegrationCheck({
     git,
     checkRunner: { run },
+    folderSettings: { given: () => new Map() },
+    restores: { run: (_folder, restore) => restore() },
     logger: getLogger("test"),
     onNotice: (_runId, text) => notices.push(text),
   });
@@ -174,13 +176,15 @@ describe("the check before a review", () => {
     const git = {
       createCheckpoint: async () => "checkpoint",
       changedOnDisk: async () => [],
-      restoreCheckpoint: async () => undefined,
+      restoreCheckpoint: async () => ({ left: [], unlinked: [] }),
       deleteCheckpoints: async () => [],
       diff: async () => ({ baseRef: null, files: [] }),
     } as unknown as WorkspaceGit;
     const checks = new TeamChecks({
       git,
       worktreesDir: "/worktrees",
+      folderSettings: { given: () => new Map() },
+      restores: { run: (_folder, restore) => restore() },
       checkRunner: { run },
       persistence: { postSystem: (_id: string, text: string) => said.push(text) } as never,
     });

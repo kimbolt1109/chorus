@@ -13,13 +13,15 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 import type { Logger } from "@/lib/logger.js";
 
-import { changedAgentSettings, runLoadsEnvFile, settingsChangedReason } from "./agentSettings.js";
+import { runLoadsEnvFile, settingsChangedReason } from "./agentSettings.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { lastWordsOf } from "./lastWords.js";
 import { pathsChangedSince } from "./teamHandoffs.js";
 import { commitIfDirty, describeError } from "./teamSessionPool.js";
 
 export interface FailedWorkDeps {
   git: WorkspaceGit;
+  folderSettings: Pick<FolderSettings, "changed">;
   store: Pick<Store, "getThread" | "listRuns" | "listItemsOfType">;
   providers: Pick<ProviderRegistryPort, "getEntry">;
   logger: Logger;
@@ -68,9 +70,7 @@ export async function keepFailedWork(
       return holdFolder(deps, project, kept.prior, worktree.path, reason);
     }
     const envFile = runLoadsEnvFile(deps.providers, run, task);
-    const edited = await changedAgentSettings(deps.git, worktree.path, worktree.baseRef, {
-      envFile,
-    });
+    const edited = await deps.folderSettings.changed(run.id, worktree, envFile);
     if (edited.length > 0) {
       const reason = `${settingsChangedReason(edited)}; the retry starts over, and earlier commits stay on ${branch}`;
       return holdFolder(deps, project, prior, worktree.path, reason);

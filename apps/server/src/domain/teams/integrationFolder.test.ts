@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Logger } from "@/lib/logger.js";
 import { aTeamRun } from "@tests/support/entities.js";
+import { folderSettingsFor } from "@tests/support/folderSettings.js";
 import {
   createNestedRepo,
   createRepo,
@@ -30,15 +31,16 @@ function project() {
   const logger = { warn: vi.fn() } as unknown as Logger;
   const helper = { atWork: false };
   const notices: string[] = [];
+  const baseRef = repo.git("rev-parse", "HEAD");
+  const run = aTeamRun({ id: "run-1", baseRef, integrationBranch: BRANCH });
   const folder = new IntegrationFolder({
     git,
+    folderSettings: folderSettingsFor(git, run),
     worktreesDir,
     logger,
     isTurnUnderWay: () => helper.atWork,
     onNotice: (_runId, text) => notices.push(text),
   });
-  const baseRef = repo.git("rev-parse", "HEAD");
-  const run = aTeamRun({ id: "run-1", baseRef, integrationBranch: BRANCH });
   const branchIn = (path: string) => repo.gitIn(path, "branch", "--show-current");
   return { repo, worktreesDir, git, folder, run, branchIn, helper, notices };
 }

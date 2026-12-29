@@ -5,10 +5,12 @@ import type { Thread } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import { FolderRestores } from "@/domain/threads/folderRestores.js";
 import { guardTaskFolders } from "@/domain/teams/folderGuard.js";
 import { TeamIntegration } from "@/domain/teams/teamIntegration.js";
 import type { CreateTeamThreadOptions, ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { aProject, aProviderEntry, aTeamRun, aTeamTask, aThread } from "@tests/support/entities.js";
+import { folderSettingsFor } from "@tests/support/folderSettings.js";
 import {
   createRepo,
   createTempDir,
@@ -18,7 +20,7 @@ import {
   type TempRepo,
 } from "@tests/support/gitRepo.js";
 
-import { copyEnvOnCheckout } from "./fixerRig.js";
+import { copyEnvOnCheckout, newEnvOnCheckout } from "./fixerRig.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
@@ -83,9 +85,16 @@ async function mergeWith(resolver: (folder: Folder) => void, around: Around = {}
   } as unknown as ThreadServicePort;
   const held: string[] = [];
   const notices: string[] = [];
+  const folderSettings = folderSettingsFor(git);
   const integration = new TeamIntegration({
     git,
-    threads: guardTaskFolders(threads, { git, providers, store: { getThread: () => thread } }),
+    restores: new FolderRestores(git),
+    folderSettings,
+    threads: guardTaskFolders(threads, {
+      folderSettings,
+      providers,
+      store: { getThread: () => thread },
+    }),
     worktreesDir,
     providers,
     checkRunner: {
@@ -258,19 +267,38 @@ describe("agent settings that were in the integration folder before the resolver
     expect(merged.notices.join("\n")).not.toContain("kept in commit");
   });
 
-  it("are not held against it when they come with every new folder", async () => {
-    const merged = await mergeWith(resolveAndCommit, {
-      prepare: copyEnvOnCheckout,
-      envReader: "qwen-main",
-    });
+  it.each([
+    ["another CLI loads them", "qwen-main"],
+    ["its own CLI loads them", "claude-main"],
+  ] as const)("do not keep it out when a hook puts them there and %s", async (_, envReader) => {
+    const merged = await mergeWith(resolveAndCommit, { prepare: copyEnvOnCheckout, envReader });
 
     expect(merged.outcome).toEqual({ ok: true, commit: merged.tip });
   });
 
-  it("fail the merge, with the reason, when they come with every new folder and its CLI loads them", async () => {
+  it("fail the merge, and are put there again, when it deletes those of a hook", async () => {
+    const merged = await mergeWith(
+      (folder) => {
+        rmSync(join(folder.dir, ".env"));
+        resolveAndCommit(folder);
+      },
+      { prepare: copyEnvOnCheckout, envReader: "claude-main" },
+    );
+
+    expect(merged.outcome).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/changed agent settings \(\.env\)/),
+    });
+    expect(merged.tip).toBe(merged.before);
+    expect(await merged.mergeThree()).toMatchObject({ ok: true });
+    expect(existsSync(join(merged.folder.dir, ".env"))).toBe(true);
+  });
+
+  it("fail the merge, with the reason, when a hook puts others there and its CLI loads them", async () => {
     const merged = await mergeWith(resolveAndCommit, {
-      prepare: copyEnvOnCheckout,
+      prepare: newEnvOnCheckout,
       envReader: "claude-main",
+      between: (folder) => folder.write(".env", "A=left\n"),
     });
 
     expect(merged.turns).toBe(0);

@@ -14,6 +14,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { noteBranchAuthor } from "./branchAuthorship.js";
 import { assertSafeToOpen, FolderRefusedError } from "./folderGuard.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { putDownForQuota } from "./quotaStops.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamChecks } from "./teamChecks.js";
@@ -34,6 +35,7 @@ export interface TeamReviewMergeRunnerDeps {
   persistence: TeamPersistence;
   threads: ThreadServicePort;
   git: WorkspaceGit;
+  folderSettings: Pick<FolderSettings, "changed">;
   bridge: TeamBridge;
   integration: TeamIntegration;
   pool: TeamSessionPool;
@@ -169,7 +171,8 @@ export class TeamReviewMergeRunner {
               measure: "files",
             });
       await assertSafeToOpen(
-        this.deps.git,
+        this.deps.folderSettings,
+        run.id,
         workerThread?.worktree ?? null,
         workerThread !== null && this.deps.pool.readsProjectEnvFile(workerThread.profileId),
         "the work was not sent back to its worker",

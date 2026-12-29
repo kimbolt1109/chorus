@@ -59,6 +59,8 @@ async function setUp(base: string[], task: string[]) {
       git,
       persistence,
       worktreesDir,
+      folderSettings: { given: () => new Map() },
+      restores: { run: (_folder, restore) => restore() },
       checkRunner: createCheckCommandRunner({ env: { ...process.env } }),
     });
   const project = aProject({ path: repo.dir });

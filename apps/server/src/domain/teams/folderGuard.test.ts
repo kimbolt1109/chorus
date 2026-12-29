@@ -5,8 +5,9 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamTurnOptions, ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { aProviderEntry, aThread } from "@tests/support/entities.js";
+import { folderSettingsFor } from "@tests/support/folderSettings.js";
 
-import { FolderRefusedError, guardTaskFolders, refusalOf } from "./folderGuard.js";
+import { FolderRefusedError, guardTaskFolders, isWorkerOpen, refusalOf } from "./folderGuard.js";
 
 const FOLDER = { path: "C:/wt/alpha", branch: "chorus/task/alpha", baseRef: "base" };
 
@@ -33,7 +34,7 @@ function guarded({ worktree = FOLDER, capabilities, kind = "claude", isLive }: A
   const changedOnDisk = vi.fn<WorkspaceGit["changedOnDisk"]>(async () => []);
   const service = { runTeamTurn, listActiveSessions } as unknown as ThreadServicePort;
   const threads = guardTaskFolders(service, {
-    git: { changedOnDisk } as unknown as WorkspaceGit,
+    folderSettings: folderSettingsFor({ changedOnDisk } as unknown as WorkspaceGit),
     store: { getThread: (id) => (id === thread.id ? thread : null) },
     providers: {
       getEntry: () => ({
@@ -47,6 +48,28 @@ function guarded({ worktree = FOLDER, capabilities, kind = "claude", isLive }: A
     threads.runTeamTurn("worker-1", { text: "go", attachments: [] }, options);
   return { turn, runTeamTurn, changedOnDisk };
 }
+
+describe("isWorkerOpen", () => {
+  it("is so while an agent of that run has its CLI open, but for the conductor", () => {
+    const seats = {
+      conductor: { runId: "run-1", taskId: null, role: "conductor" },
+      worker: { runId: "run-1", taskId: "alpha", role: "worker" },
+      chat: null,
+    } as const;
+    const open: Array<keyof typeof seats> = ["conductor", "chat"];
+    const deps = {
+      threads: {
+        listActiveSessions: () => open.map((id) => ({ id, label: id, profileId: "claude-main" })),
+      },
+      store: { getThread: (id: string) => aThread({ team: seats[id as keyof typeof seats] }) },
+    };
+    expect(isWorkerOpen(deps, "run-1")).toBe(false);
+
+    open.push("worker");
+    expect(isWorkerOpen(deps, "run-1")).toBe(true);
+    expect(isWorkerOpen(deps, "run-2")).toBe(false);
+  });
+});
 
 describe("guardTaskFolders", () => {
   it("looks at the folder before every turn, so a try after a failure is stopped as well", async () => {
@@ -113,10 +136,11 @@ describe("guardTaskFolders", () => {
 
 describe("refusalOf", () => {
   it("says what does not happen and what the owner can do", async () => {
-    const git = (files: string[]) =>
-      ({ changedOnDisk: async () => files }) as unknown as WorkspaceGit;
-    expect(await refusalOf(git([]), FOLDER, false, "it stopped")).toBeNull();
-    expect(await refusalOf(git([".claude/settings.json"]), FOLDER, false, "it stopped")).toMatch(
+    const settings = (files: string[]) => ({ changed: async () => files });
+    expect(await refusalOf(settings([]), "run", FOLDER, false, "it stopped")).toBeNull();
+    expect(
+      await refusalOf(settings([".claude/settings.json"]), "run", FOLDER, false, "it stopped"),
+    ).toMatch(
       /, so it stopped\. Read those files, then merge branch chorus\/task\/alpha yourself, or retry the task to start it over$/,
     );
   });

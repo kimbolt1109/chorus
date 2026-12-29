@@ -1,12 +1,14 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createRepo,
+  createTempDir,
   createWorkspaceForTests,
   removeTempDirs,
+  repoAt,
   type TempRepo,
 } from "@tests/support/gitRepo.js";
 import { SCRIPTED_CLI_CAPABILITIES, ScriptedCli } from "@tests/support/scriptedCli.js";
@@ -113,6 +115,28 @@ describe("putting the files of a chat back", () => {
     );
   });
 
+  it.runIf(process.platform === "win32")(
+    "leaves a link of the owner's and the files behind it alone, and names it",
+    async () => {
+      const { repo, revert, note } = await setUp();
+      const owners = repoAt(createTempDir("chorus owner "));
+      owners.write("photo.jpg", "the only one\n");
+      symlinkSync(owners.dir, join(repo.dir, "photos"), "junction");
+      repo.write("photos/new.jpg", "made in the turn\n");
+      repo.write("draft.txt", "made in the turn\n");
+
+      await revert();
+
+      expect(owners.read("photo.jpg")).toBe("the only one\n");
+      expect(owners.read("new.jpg")).toBe("made in the turn\n");
+      expect(repo.exists("photos/new.jpg")).toBe(true);
+      expect(repo.exists("draft.txt")).toBe(false);
+      expect(note()).toContain(
+        "Left as they are now, because a link leads to another folder there: photos.",
+      );
+    },
+  );
+
   it("changes nothing when the copy cannot be made", async () => {
     const { repo, git, revert, note } = await setUp();
     editFiles(repo);
@@ -163,8 +187,9 @@ describe("putting the files of a chat back", () => {
     vi.spyOn(git, "restoreCheckpoint").mockImplementation(async (...args) => {
       await say(chat.threadId);
       await new Promise((resolve) => setTimeout(resolve, 100));
-      await restoreCheckpoint(...args);
+      const result = await restoreCheckpoint(...args);
       steps.push("the files are back");
+      return result;
     });
 
     await revert();

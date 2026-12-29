@@ -341,7 +341,10 @@ describe("restoreCheckpoint", () => {
   it("does nothing when the working tree already matches", async () => {
     const repo = projectWithIgnoredFile();
     await git.createCheckpoint(repo.dir, "run-1", "before");
-    await expect(git.restoreCheckpoint(repo.dir, "run-1")).resolves.toBeUndefined();
+    await expect(git.restoreCheckpoint(repo.dir, "run-1")).resolves.toEqual({
+      left: [],
+      unlinked: [],
+    });
     expect(repo.git("status", "--porcelain")).toBe("");
   });
 

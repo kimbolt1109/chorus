@@ -15,11 +15,13 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { FolderRestores } from "@/domain/threads/folderRestores.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { needsNewPlan } from "./failedRuns.js";
-import { guardTaskFolders } from "./folderGuard.js";
+import { guardTaskFolders, isWorkerOpen } from "./folderGuard.js";
+import { FolderSettings } from "./folderSettings.js";
 import { turnStartsOn } from "./helperTurns.js";
 import { mergeBlamesOn } from "./mergeBlames.js";
 import type { MemoryProbe } from "./memoryCap.js";
@@ -56,6 +58,8 @@ export interface TeamServiceDeps {
   checkRunner: CheckCommandRunner;
   bridge: TeamBridge;
   worktreesDir: string;
+  /** The same one as the thread service has: a turn waits while the files of its folder are put back. */
+  restores: Pick<FolderRestores, "run">;
   /** Lazy getter for the loopback HTTP MCP base URL (e.g. "http://127.0.0.1:3001"). */
   bridgeBaseUrl?: () => string | null;
   clock?: () => string;
@@ -85,7 +89,10 @@ export class TeamService implements TeamServicePort {
   private readonly cancelInFlight = new Map<string, Promise<{ ok: true }>>();
   private readonly bridgeBaseUrl: () => string | null;
   private readonly logger: Logger;
-  private readonly deps: TeamServiceDeps & { accounts: AccountStates };
+  private readonly deps: TeamServiceDeps & {
+    accounts: AccountStates;
+    folderSettings: FolderSettings;
+  };
   private readonly outages: ProviderOutages;
   private readonly limits: UsageLimits;
 
@@ -102,7 +109,10 @@ export class TeamService implements TeamServicePort {
     });
     // Every team turn goes through this, so a passing provider error needs no user action.
     // Each try reads the owner's messages again: what the one before was told may be lost.
-    const guarded = guardTaskFolders(given.threads, given);
+    const folderSettings = new FolderSettings(given.git, this.persistence, (runId) =>
+      isWorkerOpen(given, runId),
+    );
+    const guarded = guardTaskFolders(given.threads, { ...given, folderSettings });
     const told = this.ownerMessages.tellBeforeTurns(guarded);
     const once = retryTransientTurns(told, {
       sleep: given.sleep,
@@ -133,7 +143,7 @@ export class TeamService implements TeamServicePort {
       unreachable: () => this.outages.unreachable(),
       limits: () => this.limits.known(),
     };
-    const deps = { ...given, threads, accounts };
+    const deps = { ...given, threads, accounts, folderSettings };
     this.deps = deps;
     this.bridgeBaseUrl = deps.bridgeBaseUrl ?? (() => null);
     this.integration = new TeamIntegration({

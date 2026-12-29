@@ -17,8 +17,11 @@ describe("what a chat says of its session", () => {
   });
 
   it("gives the commit with the files as they were, and how to get one back", () => {
-    const { level, text } = fileRestoreNotice("id", 4, "0123456789abcdef");
+    const links = { left: ["shared/a.txt"], unlinked: [{ path: "data", target: "D:\\files" }] };
+    const { level, text } = fileRestoreNotice("id", 4, "0123456789abcdef", links);
     expect(level).toBe("info");
+    expect(text).toContain("a link leads to another folder there: shared/a.txt.");
+    expect(text).toContain("nothing was changed where they led: data (to D:\\files).");
     expect(text).toContain("before turn 4");
     expect(text).toContain("git restore --source=0123456789ab -- <file>");
   });

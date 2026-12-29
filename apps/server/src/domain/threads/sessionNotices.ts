@@ -1,5 +1,8 @@
 import type { TurnItem } from "@chorus/core";
 
+import { tellOfLinks } from "@/domain/git/restoreLinks.js";
+import type { RestoreResult } from "@/domain/git/workspaceGit.js";
+
 import { namesOf, type AgentsAtWork } from "./idleGuard.js";
 
 type NoticeItem = Extract<TurnItem, { type: "notice" }>;
@@ -39,12 +42,15 @@ function counted(count: number, noun: "agent" | "command"): string {
 }
 
 /** `copy` is the commit with the files as they were just before. */
-export function fileRestoreNotice(id: string, ordinal: number, copy: string): NoticeItem {
+export function fileRestoreNotice(
+  id: string,
+  ordinal: number,
+  copy: string,
+  links: RestoreResult,
+): NoticeItem {
+  const told = ["Commits were not undone.", ...tellOfLinks(links), whereCopyIs(copy)].join(" ");
   return {
-    ...warning(
-      id,
-      `Files were put back to their state before turn ${ordinal}. Commits were not undone. ${whereCopyIs(copy)}`,
-    ),
+    ...warning(id, `Files were put back to their state before turn ${ordinal}. ${told}`),
     level: "info",
   };
 }

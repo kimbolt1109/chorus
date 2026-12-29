@@ -13,6 +13,7 @@ import {
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import type { FolderRestores } from "@/domain/threads/folderRestores.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
@@ -25,6 +26,7 @@ import {
   UNKNOWN_CAUSE,
   type FailureCause,
 } from "./failedRuns.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { withApprovalNotes } from "./heldTestChanges.js";
 import type { MemoryProbe } from "./memoryCap.js";
 import { countAgents, RunMemoryCap, waitsForSlot } from "./runMemoryCap.js";
@@ -61,9 +63,12 @@ export interface TeamRunDriverDeps {
   git: WorkspaceGit;
   bridge: TeamBridge;
   integration: TeamIntegration;
+  folderSettings: FolderSettings;
   /** Tasks the owner is changing right now, which are not to be started or merged. */
   claims: TaskClaims;
   worktreesDir: string;
+  /** Turns that would begin in a folder wait while its files are put back. */
+  restores: Pick<FolderRestores, "run">;
   bridgeBaseUrl: () => string | null;
   getGlobalActiveSessions: () => Record<string, number>;
   accounts?: AccountStates;
@@ -583,7 +588,7 @@ export class TeamRunDriver {
         persistence: this.deps.persistence,
         threads: this.deps.threads,
         pool: this.pool,
-        git: this.deps.git,
+        folderSettings: this.deps.folderSettings,
         signal: AbortSignal.any([this.controller.signal, request.signal]),
       });
     })();

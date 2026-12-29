@@ -8,11 +8,13 @@ import {
   type TeamTask,
 } from "@chorus/core";
 
+import type { FolderRestores } from "@/domain/threads/folderRestores.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { runLoadsEnvFile, settingsChangedReason } from "./agentSettings.js";
 import { checkOutputOf, FULL_CHECK_CHARS } from "./checkOutputs.js";
 import { runFixerTurn } from "./fixerTurn.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { holdTestChanges, type HeldTestChange, type HelperChange } from "./heldTestChanges.js";
 import { HelperTurns, type TurnStarts } from "./helperTurns.js";
 import { runIntegrationAgent, type IntegrationAgentDeps } from "./integrationAgent.js";
@@ -30,7 +32,10 @@ import { commitIfDirty } from "./teamSessionPool.js";
 
 export interface TeamIntegrationDeps extends IntegrationAgentDeps {
   checkRunner: CheckCommandRunner;
+  folderSettings: FolderSettings;
   worktreesDir: string;
+  /** Turns that would begin in a folder wait while its files are put back. */
+  restores: Pick<FolderRestores, "run">;
   onNotice?: (runId: string, text: string) => void;
   /** Records why a run now waits for the owner: a helper weakened its tests. */
   onHeld?: (runId: string, reason: string) => void;

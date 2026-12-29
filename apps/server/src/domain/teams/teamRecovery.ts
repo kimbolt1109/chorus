@@ -5,11 +5,13 @@ import type { PriorAttempt, Project, TeamRun, TeamTask } from "@chorus/core";
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import type { FolderRestores } from "@/domain/threads/folderRestores.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { isCheckCutOff, undoInterruptedCheck } from "./checkRestore.js";
 import { asFailed, causeOf, DONE_TASK_STATUSES } from "./failedRuns.js";
 import { reviewStands } from "./failedWork.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { afterRestart, countRestart } from "./interruptedTasks.js";
 import { removeHalfMadeFolders } from "./runFolders.js";
 import { lostGitNotice, restoreFolder } from "./taskFolders.js";
@@ -28,6 +30,9 @@ export interface TeamRecoveryDeps {
   providers: ProviderRegistryPort;
   persistence: TeamPersistence;
   integration: TeamIntegration;
+  folderSettings: FolderSettings;
+  /** Turns that would begin in a folder wait while its files are put back. */
+  restores: Pick<FolderRestores, "run">;
   /** Saves what a cut-off worker left and readies its task for the next one. */
   startOver: (run: TeamRun, task: TeamTask, kept: KeptOnRetry) => Promise<PriorAttempt | undefined>;
   driverFor: (runId: string) => TeamRunDriver;
@@ -141,7 +146,11 @@ export class TeamRecovery {
     const onKept = (kept: string) =>
       this.deps.persistence.postSystem(run.id, lostGitNotice(task, kept));
     try {
-      await this.twice(run, () => restoreFolder(this.deps.git, project.path, worktree, onKept));
+      const { git, folderSettings } = this.deps;
+      const putBack = () => restoreFolder(git, project.path, worktree, onKept);
+      await folderSettings.noteFresh(run, async () =>
+        (await this.twice(run, putBack)) ? worktree : null,
+      );
     } catch (error) {
       const { path } = worktree;
       this.deps.logger.warn("could not put a task folder back", { runId: run.id, path, error });
@@ -231,7 +240,7 @@ export class TeamRecovery {
     project: Project,
     { cwd, scope, label }: { cwd: string; scope: string; label: string },
   ): Promise<void> {
-    const { git, logger, persistence } = this.deps;
+    const { folderSettings, git, logger, persistence, restores } = this.deps;
     if (!existsSync(cwd)) return;
     if (!(await this.twice(run, () => isCheckCutOff(git, project.path, scope)))) return;
     const post = (text: string) =>
@@ -243,7 +252,9 @@ export class TeamRecovery {
       isTold = true;
     };
     try {
-      await this.twice(run, () => undoInterruptedCheck(git, { cwd, scope, onReplaced }));
+      const given = folderSettings.given(run.id, cwd);
+      const input = { cwd, scope, given, onReplaced, restores };
+      await this.twice(run, () => undoInterruptedCheck(git, input));
     } catch (error) {
       if (this.isClosed()) throw error;
       logger.warn("could not undo a check that was cut off", { cwd, error });
