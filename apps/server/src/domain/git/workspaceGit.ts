@@ -46,7 +46,10 @@ export interface RemovedLink {
 
 /** What a restore did about links to folders. */
 export interface RestoreResult {
-  /** Files that stay as they were, because they lie behind a link, or such a link itself. */
+  /**
+   * Files that stay as they were, because they lie behind a link. Where the checkpoint has nothing in
+   * the place of the link, the link is named instead of what is behind it.
+   */
   left: string[];
   unlinked: RemovedLink[];
 }
@@ -145,8 +148,8 @@ export interface WorkspaceGit {
    * written into. Files are written back before the leftovers are deleted.
    *
    * What lies behind a link to a folder, such as an NTFS junction, is somebody else's: it is neither
-   * written nor deleted. A link made since the checkpoint is taken away itself; one that may be as
-   * old stays. The result names both.
+   * written nor deleted. Only a link that stands where the checkpoint has a file, or a folder of its
+   * own with files, is taken away itself; any other stays. The result names both.
    */
   restoreCheckpoint(cwd: string, refName: string): Promise<RestoreResult>;
   /**

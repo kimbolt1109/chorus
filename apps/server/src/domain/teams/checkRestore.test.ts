@@ -139,14 +139,14 @@ describe("running a check and putting the files back", () => {
       expect(newer.read("mine.txt")).toBe("the owner's\n");
       expect(older.read("mine.txt")).toBe("the owner's\n");
       expect(older.read("result.txt")).toBe("by the check\n");
-      expect(repo.exists("newer")).toBe(false);
+      expect(repo.read("newer/mine.txt")).toBe("the owner's\n");
       expect(repo.exists("coverage.out")).toBe(false);
       expect(notes).toEqual([
         expect.stringMatching(
-          /^files changed while the check ran \(coverage\.out, newer\/mine\.txt\) and were put back\. Links made since then were taken away, but nothing was changed where they led: newer \(to .+\)\. Left as they are now, because they lie behind a link to another folder: older\/result\.txt\. A copy is in commit \w{12}$/,
+          /^files changed while the check ran \(coverage\.out\) and were put back\. Left as they are now, because a link leads to another folder there: newer, older\/result\.txt\. A copy is in commit \w{12}$/,
         ),
         expect.stringMatching(
-          /^files changed while the check ran\. Left as they are now, because they lie behind a link to another folder: older\/more\.txt\. A copy is in commit \w{12}$/,
+          /^files changed while the check ran\. Left as they are now, because a link leads to another folder there: older\/more\.txt\. A copy is in commit \w{12}$/,
         ),
       ]);
     },

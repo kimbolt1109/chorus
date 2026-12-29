@@ -12,7 +12,7 @@ const WHOLE_TREE = ":/";
 
 export interface CreatedSince {
   files: string[];
-  /** Folders among them that are links. What is behind one was not looked at. */
+  /** Links to a folder that has such files; none of the checkpoint's files are behind one. */
   links: string[];
 }
 
@@ -21,6 +21,7 @@ export interface CreatedSince {
  * kept out. `env` holds the checkpoint's tree as its index. A file the run ignored afterwards still
  * counts as created since, and a file the checkpoint ignored stays even when the run dropped the
  * rule. A directory that is its own repository (one holding a `.git`) is never entered or listed.
+ * What is behind a link is not listed one by one.
  *
  * Git lists the working tree with each folder that holds nothing of the checkpoint's collapsed to
  * one entry, so an ignored `node_modules` or `.venv` costs one entry however many files it holds.
@@ -58,12 +59,32 @@ export async function filesCreatedSince(
       pending = [];
       for (const folder of folders) {
         const name = folder.slice(0, -1);
-        if (await isLink(join(root, name))) created.links.push(name);
-        else pending.push(...(await entriesIn(root, folder)));
+        if (!(await isLink(join(root, name)))) pending.push(...(await entriesIn(root, folder)));
+        else if (await showsFiles(root, folder, ignoredAmong)) created.links.push(name);
       }
     }
     return created;
   });
+}
+
+/** Whether git would list a file behind the link. One behind it counts as one, so this always ends. */
+async function showsFiles(
+  root: string,
+  link: string,
+  ignoredAmong: IgnoredAmong,
+): Promise<boolean> {
+  // One that leads nowhere has none.
+  let pending = await entriesIn(root, link).catch((): string[] => []);
+  while (pending.length > 0) {
+    const ignored = await ignoredAmong(pending);
+    const folders = pending.filter((entry) => !ignored.has(entry));
+    pending = [];
+    for (const folder of folders) {
+      if (!folder.endsWith("/") || (await isLink(join(root, folder.slice(0, -1))))) return true;
+      pending.push(...(await entriesIn(root, folder)));
+    }
+  }
+  return false;
 }
 
 /** What a folder holds, as paths relative to the root; a subfolder carries a trailing slash. Empty for a repository. */

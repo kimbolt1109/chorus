@@ -1,6 +1,3 @@
-import { lstat } from "node:fs/promises";
-import { join } from "node:path";
-
 import { FolderLinks } from "./folderLinks.js";
 import { ancestorsOf, foldCase } from "./restorePlan.js";
 
@@ -9,15 +6,15 @@ export interface RestoreChanges {
   /** Those of `write` that git does not see in the working tree. */
   lacking: readonly string[];
   remove: readonly string[];
-  /** Links to folders that the checkpoint does not have. */
+  /** Links to folders that show files the checkpoint does not have. */
   links: readonly string[];
 }
 
 export interface CheckpointFacts {
   /** Every file the checkpoint has. */
   files: () => Promise<readonly string[]>;
-  /** What is newer than this was not there yet when the checkpoint was made. */
-  takenAtMs: () => Promise<number>;
+  /** Those of its folders that were links when it was made; null when it does not say. */
+  linkedFolders: () => Promise<readonly string[] | null>;
 }
 
 export interface LinkedRestore {
@@ -25,14 +22,15 @@ export interface LinkedRestore {
   remove: string[];
   /** Links that have to go before anything is written. */
   unlink: string[];
-  /** Files that stay as they are, because they lie behind a link that stays, and such links. */
+  /** What stays as it is because of a link: files behind it, or the link when nothing is due there. */
   left: string[];
 }
 
 /**
- * What of `changes` can be done without writing or deleting behind a link. A link made since the
- * checkpoint goes itself, as a file made since does. All that the checkpoint has in its place is
- * then written, also the files that looked unchanged through the link.
+ * What of `changes` can be done without writing or deleting behind a link. A link goes itself only
+ * where the checkpoint has a file, or a folder of its own with files. All it has there is then
+ * written, also the files that looked unchanged through the link. Any other link stays: the
+ * checkpoint had it too, or has nothing to put in its place.
  */
 export async function restoreAroundLinks(
   root: string,
@@ -52,40 +50,48 @@ export async function restoreAroundLinks(
     behind.set(path, name);
   }
 
-  const newer = names.size === 0 ? [] : await madeAfter(root, names.values(), checkpoint);
-  const unlink = new Set(newer);
+  const found = [...names.values()];
+  const due = found.length === 0 ? [] : filesBelow(found, await checkpoint.files());
+  const inTheWay = linksOver(await ownFiles(due, checkpoint), found);
+  const unlink = new Set(inTheWay);
   // A file is due there, so these were not in the working tree of the checkpoint either.
   for (const path of changes.lacking) {
     if (behind.has(path)) continue;
     for (const link of await links.at(path)) if (!removed.has(link)) unlink.add(link);
   }
 
+  const withFiles = new Set(linksOver(due, found));
+  const left = new Set(changes.links.filter((link) => !unlink.has(link)));
+  for (const [path, link] of behind) {
+    if (!unlink.has(link)) left.add(withFiles.has(link) ? path : link);
+  }
   const isFree = (path: string) => !behind.has(path);
-  const isLeft = (path: string) => !unlink.has(behind.get(path) ?? path);
-  const inPlace = newer.length === 0 ? [] : filesBelow(newer, await checkpoint.files());
-  const left = [...behind.keys(), ...changes.links].filter(isLeft);
   return {
-    write: [...new Set([...changes.write.filter(isFree), ...inPlace])],
+    write: [...new Set([...changes.write.filter(isFree), ...filesBelow(inTheWay, due)])],
     remove: changes.remove.filter(isFree),
     unlink: [...unlink].sort(),
-    left: left.sort(),
+    left: [...left].sort(),
   };
 }
 
-async function madeAfter(
-  root: string,
-  links: Iterable<string>,
-  { takenAtMs }: CheckpointFacts,
+/** Those of `files` that did not come through a link; none when the checkpoint does not say. */
+async function ownFiles(
+  files: readonly string[],
+  { linkedFolders }: CheckpointFacts,
 ): Promise<string[]> {
-  const takenAt = await takenAtMs();
-  const newer: string[] = [];
-  for (const link of links) {
-    if ((await lstat(join(root, link))).birthtimeMs > takenAt) newer.push(link);
-  }
-  return newer;
+  const linked = files.length === 0 ? null : await linkedFolders();
+  if (linked === null) return [];
+  const through = new Set(filesBelow(linked, files));
+  return files.filter((file) => !through.has(file));
 }
 
 function filesBelow(folders: readonly string[], files: readonly string[]): string[] {
   const names = new Set(folders.map(foldCase));
   return files.filter((file) => ancestorsOf(file).some((folder) => names.has(foldCase(folder))));
+}
+
+/** Those of `links` that have one of `files` below them. */
+function linksOver(files: readonly string[], links: readonly string[]): string[] {
+  const folders = new Set(files.flatMap(ancestorsOf).map(foldCase));
+  return links.filter((link) => folders.has(foldCase(link)));
 }

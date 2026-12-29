@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  createNestedRepo,
   createRepo,
   createTempDir,
   createWorkspaceForTests,
@@ -50,7 +51,7 @@ async function putBack(repo: TempRepo) {
 
 // Git takes a junction for a folder; a symbolic link it knows and never goes through.
 describe.runIf(process.platform === "win32")("putting files back around a junction", () => {
-  it("takes away one made since, never what it leads to, and says where that is", async () => {
+  it("leaves one made since where the checkpoint has nothing, and names it", async () => {
     const repo = createRepo();
     const owners = ownersFolder();
     await git.createCheckpoint(repo.dir, "run-1", "before");
@@ -60,11 +61,9 @@ describe.runIf(process.platform === "win32")("putting files back around a juncti
     const { left, unlinked } = await putBack(repo);
 
     expectUntouched(owners);
-    expect(left).toEqual([]);
-    expect(unlinked).toEqual([
-      { path: "shared", target: expect.stringContaining(basename(owners.dir)) as string },
-    ]);
-    expect(repo.exists("shared")).toBe(false);
+    expect(left).toEqual(["shared"]);
+    expect(unlinked).toEqual([]);
+    expect(isLink(repo, "shared")).toBe(true);
     expect(repo.exists("draft.txt")).toBe(false);
   });
 
@@ -80,11 +79,54 @@ describe.runIf(process.platform === "win32")("putting files back around a juncti
     const { copy, left, unlinked } = await putBack(repo);
 
     expectUntouched(owners);
-    expect(left).toEqual([]);
-    expect(paths(unlinked)).toEqual(["new/inner", "shared"]);
-    expect(repo.exists("new")).toBe(false);
+    expect(left).toEqual(["new/inner", "shared"]);
+    expect(unlinked).toEqual([]);
+    expect(isLink(repo, "shared")).toBe(true);
+    expect(isLink(repo, "new/inner")).toBe(true);
+    expect(repo.exists("new/plain.txt")).toBe(false);
     expect(repo.git("show", `${copy}:new/plain.txt`)).toBe("made since");
     expect(repo.exists(".gitignore")).toBe(false);
+  });
+
+  it.each([
+    ["files the checkpoint ignores", "*.bin\n", (to: TempRepo) => to.write("deep/big.bin", "1\n")],
+    ["a folder whose content it ignores", "/data/*\n", (to: TempRepo) => to.write("a.txt", "1\n")],
+    ["another repository", "*.log\n", (to: TempRepo) => createNestedRepo(to, ".")],
+    ["nothing", "*.log\n", () => undefined],
+  ])("says nothing of one to %s, whether or not the rules changed", async (_, rules, fill) => {
+    for (const isChanged of [false, true]) {
+      const repo = createRepo();
+      repo.write(".gitignore", rules);
+      repo.commit("rules");
+      await git.createCheckpoint(repo.dir, "run-1", "before");
+      const owners = repoAt(createTempDir("chorus owner "));
+      fill(owners);
+      link(repo, "data", owners.dir);
+      repo.write("draft.txt", "made since\n");
+      if (isChanged) repo.write(".gitignore", `${rules}*.tmp\n`);
+
+      const { left, unlinked } = await putBack(repo);
+
+      expect({ left, unlinked }).toEqual({ left: [], unlinked: [] });
+      expect(isLink(repo, "data")).toBe(true);
+      expect(repo.exists("draft.txt")).toBe(false);
+    }
+  });
+
+  it("leaves a linked node_modules, also when only the ignore rules of now know it", async () => {
+    const repo = createRepo();
+    await git.createCheckpoint(repo.dir, "run-1", "before");
+    const owners = repoAt(createTempDir("chorus owner "));
+    owners.write("pkg/index.js", "1\n");
+    link(owners, "pkg/loop", owners.dir);
+    link(repo, "node_modules", owners.dir);
+    repo.write(".gitignore", "node_modules\n");
+
+    const { left, unlinked } = await putBack(repo);
+
+    expect(left).toEqual(["node_modules"]);
+    expect(unlinked).toEqual([]);
+    expect(repo.read("node_modules/pkg/index.js")).toBe("1\n");
   });
 
   it("takes away one that stands where the checkpoint has a folder, and writes the files", async () => {
@@ -110,6 +152,27 @@ describe.runIf(process.platform === "win32")("putting files back around a juncti
     expect(repo.git("status", "--porcelain")).toBe("?? data/new.txt");
     expect(left).toEqual([]);
     expect(paths(unlinked)).toEqual(["data"]);
+  });
+
+  it("does so too in the place of a folder that held a link of its own", async () => {
+    const repo = createRepo();
+    const [then, now] = [ownersFolder(), ownersFolder()];
+    repo.write("data/own.txt", "the project's\n");
+    link(repo, "data/linked", then.dir);
+    await git.createCheckpoint(repo.dir, "run-1", "before");
+    rmSync(join(repo.dir, "data/linked"));
+    repo.remove("data");
+    link(repo, "data", now.dir);
+
+    const { left, unlinked } = await putBack(repo);
+
+    expectUntouched(then);
+    expectUntouched(now);
+    expect(repo.read("data/own.txt")).toBe("the project's\n");
+    expect(left).toEqual([]);
+    expect(unlinked).toEqual([
+      { path: "data", target: expect.stringContaining(basename(now.dir)) as string },
+    ]);
   });
 
   it("does so when only files were added behind it, and when it leads nowhere", async () => {
@@ -173,29 +236,66 @@ describe.runIf(process.platform === "win32")("putting files back around a juncti
   });
 
   it.each([
-    ["is left alone, and named, when it can be as old as the checkpoint", 0],
-    ["is taken away when it is newer", -60],
-  ])("with a checkpoint of an earlier Uriel, which holds only the second: %s", async (_, age) => {
+    ["to the same folder", false],
+    ["to another one", true],
+  ])("leaves one that was there then and was only made again since, %s", async (_, isMoved) => {
+    const repo = createRepo();
+    const owners = ownersFolder();
+    link(repo, "data", owners.dir);
+    link(repo, "내 자료/data", owners.dir);
+    await git.createCheckpoint(repo.dir, "run-1", "before");
+    const next = isMoved ? ownersFolder() : owners;
+    for (const path of ["data", "내 자료/data"]) {
+      rmSync(join(repo.dir, path));
+      link(repo, path, next.dir);
+    }
+    next.write("a.txt", "newer\n");
+
+    const { left, unlinked } = await putBack(repo);
+
+    expect(left).toEqual(["data/a.txt", "내 자료/data/a.txt"]);
+    expect(unlinked).toEqual([]);
+    expect(isLink(repo, "data")).toBe(true);
+    expect(isLink(repo, "내 자료/data")).toBe(true);
+    expect(next.read("a.txt")).toBe("newer\n");
+  });
+
+  it("leaves one that came into a folder which was behind a link then", async () => {
+    const repo = createRepo();
+    const [then, now] = [ownersFolder(), ownersFolder()];
+    link(repo, "data", then.dir);
+    await git.createCheckpoint(repo.dir, "run-1", "before");
+    rmSync(join(repo.dir, "data"));
+    link(repo, "data/deep", now.dir);
+    now.write("mine.txt", "other work\n");
+
+    const { unlinked } = await putBack(repo);
+
+    expect(unlinked).toEqual([]);
+    expect(isLink(repo, "data/deep")).toBe(true);
+    expect(now.read("mine.txt")).toBe("other work\n");
+    expect(then.read("deep/mine.txt")).toBe("hours of work\n");
+  });
+
+  it("leaves it with a checkpoint of an earlier Uriel, which does not say what was a link", async () => {
     const repo = createRepo();
     repo.write("data/a.txt", "the project's\n");
     repo.commit("data");
-    const owners = ownersFolder();
-    repo.remove("data");
-    link(repo, "data", owners.dir);
-    const madeAt = Math.floor(lstatSync(join(repo.dir, "data")).birthtimeMs / 1000);
-    const by = `Chorus <chorus@localhost> ${madeAt + age} +0000`;
+    const by = "Chorus <chorus@localhost> 1700000000 +0000";
     const tree = repo.git("rev-parse", "HEAD^{tree}");
     repo.write(".git/old", `tree ${tree}\nauthor ${by}\ncommitter ${by}\n\nbefore\n`);
     const commit = repo.git("hash-object", "-t", "commit", "-w", ".git/old");
     repo.git("update-ref", "refs/chorus/checkpoints/run-1", commit);
+    const owners = ownersFolder();
+    repo.remove("data");
+    link(repo, "data", owners.dir);
 
     const { left, unlinked } = await putBack(repo);
 
     expectUntouched(owners);
-    const isLeft = age === 0;
-    expect(isLink(repo, "data")).toBe(isLeft);
-    expect(left).toEqual(isLeft ? ["data/a.txt", "data/deep/mine.txt"] : []);
-    expect(paths(unlinked)).toEqual(isLeft ? [] : ["data"]);
+    expect(isLink(repo, "data")).toBe(true);
+    expect(left).toEqual(["data/a.txt", "data/deep/mine.txt"]);
+    expect(unlinked).toEqual([]);
   });
 
   it("takes away one that stands where a file is due, or in a folder that does", async () => {

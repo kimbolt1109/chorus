@@ -1,11 +1,11 @@
 import type { CheckpointOptions } from "@/domain/git/workspaceGit.js";
-import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
+import { headCommit, repositoryRoot } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
-import { takenAtLine } from "./checkpointTime.js";
 import { checkpointRef, CHECKPOINT_REF_PREFIX } from "./gitRefs.js";
 import { withFilesAtStake } from "./gitRestore.js";
 import { snapshotTree } from "./gitSnapshots.js";
+import { linkedFoldersIn, linkedFoldersLine } from "./linkedFolders.js";
 
 const CHECKPOINT_IDENTITY = {
   GIT_AUTHOR_NAME: "Chorus",
@@ -23,16 +23,22 @@ export async function createCheckpoint(
 ): Promise<string> {
   const ref = await checkpointRef(git, cwd, refName);
   const found = await snapshotTree(git, cwd);
-  const takenAt = takenAtLine(Date.now());
   const tree =
     beforeRestoring === undefined
       ? found
       : await withFilesAtStake(git, cwd, found, beforeRestoring);
-  const head = await headCommit(git, cwd);
+  const [head, linked] = await Promise.all([
+    headCommit(git, cwd),
+    repositoryRoot(git, cwd).then((root) => linkedFoldersIn(git, root, found)),
+  ]);
   const parents = head === null ? [] : ["-p", head];
   const commit = await git.run(
-    ["-c", "commit.gpgsign=false", "commit-tree", tree, ...parents, "-m", message, "-m", takenAt],
-    { cwd, env: CHECKPOINT_IDENTITY },
+    ["-c", "commit.gpgsign=false", "commit-tree", tree, ...parents, "-F", "-"],
+    {
+      cwd,
+      env: CHECKPOINT_IDENTITY,
+      input: `${message}\n\n${linkedFoldersLine(linked)}\n`,
+    },
   );
   const id = commit.stdout.trim();
   await git.run(["update-ref", ref, id], { cwd });

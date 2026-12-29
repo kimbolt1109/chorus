@@ -10,11 +10,11 @@ import { repositoryRoot } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
 import { filesCreatedSince } from "./checkpointIgnore.js";
-import { checkpointTakenAt } from "./checkpointTime.js";
 import { filesGivingWay } from "./filesGivingWay.js";
 import { FolderLinks, removeLinks } from "./folderLinks.js";
 import { checkpointRef } from "./gitRefs.js";
 import { snapshotTree, withTemporaryIndex } from "./gitSnapshots.js";
+import { linkedFoldersOf } from "./linkedFolders.js";
 import { restoreAroundLinks } from "./restoreAroundLinks.js";
 import { filesListed, orderRemovals, planRestore, type RestorePlan } from "./restorePlan.js";
 
@@ -53,7 +53,7 @@ export async function restoreCheckpoint(
           const listed = await git.run(["ls-files", "--stage", "-z"], { cwd: root, env });
           return filesListed(listed.stdout);
         },
-        takenAtMs: () => checkpointTakenAt(git, root, refName),
+        linkedFolders: () => linkedFoldersOf(git, root, refName),
       },
     );
     const { beforeWrite, afterWrite } = orderRemovals(remove, write);

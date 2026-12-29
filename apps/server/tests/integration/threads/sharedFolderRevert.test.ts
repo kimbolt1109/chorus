@@ -1,5 +1,5 @@
 import { mkdirSync, symlinkSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -116,7 +116,7 @@ describe("putting the files of a chat back", () => {
   });
 
   it.runIf(process.platform === "win32")(
-    "leaves the owner's files behind a link alone, and names the link",
+    "leaves a link of the owner's and the files behind it alone, and names it",
     async () => {
       const { repo, revert, note } = await setUp();
       const owners = repoAt(createTempDir("chorus owner "));
@@ -129,12 +129,11 @@ describe("putting the files of a chat back", () => {
 
       expect(owners.read("photo.jpg")).toBe("the only one\n");
       expect(owners.read("new.jpg")).toBe("made in the turn\n");
-      expect(repo.exists("photos")).toBe(false);
+      expect(repo.exists("photos/new.jpg")).toBe(true);
       expect(repo.exists("draft.txt")).toBe(false);
       expect(note()).toContain(
-        "Links made since then were taken away, but nothing was changed where they led: photos (to ",
+        "Left as they are now, because a link leads to another folder there: photos.",
       );
-      expect(note()).toContain(basename(owners.dir));
     },
   );
 

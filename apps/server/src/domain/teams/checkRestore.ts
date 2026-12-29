@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { tellOfLinks } from "@/domain/git/restoreLinks.js";
+import { isLeftAlone, tellOfLinks } from "@/domain/git/restoreLinks.js";
 import type { RestoreResult, WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { FolderRestores } from "@/domain/threads/folderRestores.js";
 import type { Logger } from "@/lib/logger.js";
@@ -32,7 +32,8 @@ const hadSettings = (scope: string): string => `${scope}/check-settings`;
 /**
  * Runs `work` in `cwd`, then puts the files back as they were before it, so nothing a check writes is
  * ever committed. What the restore removes is first kept in a checkpoint of its own, because someone
- * may have edited a file while the command ran; without that copy nothing is removed.
+ * may have edited a file while the command ran; without that copy nothing is removed. A link to a
+ * folder that the check made stays, and the note names it (see `restoreCheckpoint`).
  *
  * What git ignores stays, but for agent settings, such as a .env the check copies into place. An agent
  * opened there would load them, and whoever worked there would be blamed for them. New ones go, and
@@ -131,8 +132,7 @@ async function putBackNow(
 }
 
 function replacedNote(changed: readonly string[], commit: string, links: RestoreResult): string {
-  const left = new Set(links.left);
-  const back = changed.filter((path) => !left.has(path));
+  const back = changed.filter((path) => !isLeftAlone(links, path));
   const copy = `A copy is in commit ${commit.slice(0, 12)}`;
   const start = "files changed while the check ran";
   if (back.length === 0) return [`${start}.`, ...tellOfLinks(links), copy].join(" ");

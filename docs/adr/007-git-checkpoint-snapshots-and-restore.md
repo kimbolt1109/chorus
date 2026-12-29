@@ -113,14 +113,17 @@ tree, so a restore deleted the owner's files behind a junction made after the ch
 `checkout-index -f` empties a junction that stands where a file is due.
 
 - Nothing is written or deleted behind a link in a parent folder, wherever it leads.
-- A link made since the checkpoint is taken away itself, as everything else made since is. If it
-  stayed, the next `git add -A` would commit what is behind it. All that the checkpoint has in its
-  place is written, also the files that looked unchanged through the link.
-- A link that may be as old as the checkpoint stays. The files behind it that differ are left alone
-  and named to the owner.
-- Its creation time says which of the two it is. Commits are dated to the second, so a checkpoint
-  notes the millisecond in the last line of its message (`Taken-At`). For a checkpoint made before
-  this, a link from the same second stays.
+- A link is taken away itself only where the checkpoint has a file, or a folder of its own with
+  files. All that the checkpoint has there is then written, also the files that looked unchanged
+  through the link. The owner is told where every such link led: nothing else keeps that.
+- Any other link stays, also a new one where the checkpoint has nothing: the owner may have made it,
+  such as a linked `node_modules`. It is named when git would list a file behind it, and of a link
+  that was there then the files that differ are named. The price: the files behind a link that a
+  team's check left in a task folder are committed with the next work there, unless git ignores them.
+- The last line of a checkpoint's message lists which of its folders were links
+  (`Linked-Folders`), because its tree holds the files behind them like any others. The time a link
+  was made cannot say it: one that was only made again is newer, but the checkpoint's files there
+  came through a link all the same. With a checkpoint made before this, every link stays.
 - `resetWorktreeClean`, which only ever runs in Uriel's own worktrees, first takes away the links that
   stand where a file or folder of the commit is due. Git's own reset and clean go through them.
 - Snapshots still go through junctions, as `git add` does.
