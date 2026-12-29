@@ -1,8 +1,9 @@
 import type { ModelRef } from "../provider/models.js";
 import type { ProviderProfile } from "../provider/profiles.js";
-import { isParked } from "./parking.js";
+import { isParked, MAX_PARKS } from "./parking.js";
 import { nextTeamActions } from "./scheduler.js";
 import { areasOverlap } from "./scheduling/areas.js";
+import { isSameModelRef } from "./scheduling/modelRefs.js";
 import type { ReviewSeat, SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
 import type { Random } from "./seededRandom.fixtures.js";
 import { SimulatedQuota } from "./simulatedQuota.fixtures.js";
@@ -58,7 +59,7 @@ export interface SimulatedRun {
   /** How the run ended: checked as a whole, given up, or left with a task for the owner. */
   end: "integration" | "failed" | "owner";
   tasks: TeamTask[];
-  /** Kinds of decision the scheduler took, to show that a test saw them. */
+  /** Kinds of decision the scheduler took and what they were about, to show that a test saw them. */
   seen: Set<string>;
 }
 
@@ -272,6 +273,8 @@ export class RunSimulation {
 
     for (const action of actions) {
       if (action.type === "mark_task" && action.status === "escalated") {
+        const { parkCount = 0 } = this.task(action.taskId);
+        if (action.code === "no_quota" && parkCount >= MAX_PARKS) this.seen.add("worn_out");
         this.assertUnavoidable(input, action);
       }
       const hasBegun = "taskId" in action && this.begun.has(action.taskId);
@@ -336,7 +339,7 @@ export class RunSimulation {
           this.mark(action.taskId, "judging");
           this.session("judges", action.judge, (isCut) => {
             if (isCut) this.mark(action.taskId, "awaiting_judge");
-            else this.mark(action.taskId, "awaiting_review", { assignee: action.judge });
+            else this.takeDecision(action.taskId, action.judge);
           });
           break;
         case "start_reviews":
@@ -359,6 +362,16 @@ export class RunSimulation {
     for (const [taskId, group] of groups) this.startWorkers(taskId, group);
   }
 
+  /** An attempt goes to review as it is. What a debate decided is still to be carried out. */
+  private takeDecision(taskId: string, judge: ModelRef): void {
+    if (this.task(taskId).planned.topology !== "debate") {
+      this.mark(taskId, "awaiting_review", { assignee: judge });
+      return;
+    }
+    this.holding.delete(taskId);
+    this.mark(taskId, "ready", { approach: "decided" });
+  }
+
   /** The task gives up its files until its account has quota again. */
   private park(action: Extract<TeamAction, { type: "park_task" }>): void {
     const { taskId, profileId, canStartAnyway } = action;
@@ -366,6 +379,8 @@ export class RunSimulation {
     this.assert(action.until > this.clock(), `${taskId} waits for a time that has passed`);
     const isRefused = this.handedOverAt.get(taskId) === this.now;
     this.assert(!isRefused, `${taskId} is handed over although nobody else may start it`);
+    const isWorn = (this.task(taskId).parkCount ?? 0) >= MAX_PARKS;
+    this.assert(!isWorn, `${taskId} waits once more after ${MAX_PARKS} waits in vain`);
     const [until, opensAt] = [action.until, action.opensAt].map((at) => new Date(at).toISOString());
     this.change(taskId, (task) => ({
       ...task,
@@ -383,13 +398,26 @@ export class RunSimulation {
   }
 
   private startWorkers(taskId: string, group: StartWorker[]): void {
+    const { approach, assignee: before, attempts, cutOffThreadId, planned } = this.task(taskId);
+    const isOne = group.length === 1 && group[0]?.variant === null;
+    if (approach !== undefined) {
+      this.seen.add("carry_out");
+      this.assert(isOne, `${taskId} is debated again although that was decided`);
+    }
+    const isCutOff = cutOffThreadId !== undefined;
+    if (isCutOff) {
+      this.seen.add("go_on");
+      const isOwn = isOne && before !== null && isSameModelRef(before, group[0]!.assignee);
+      const canChangeHands = planned.topology === "solo";
+      this.assert(isOwn || canChangeHands, `${taskId} leaves the account that has its session`);
+    }
     this.hold(taskId);
     this.begun.add(taskId);
-    const isFix = this.task(taskId).priorAttempt?.keepsReview === true;
-    const attempts = this.task(taskId).attempts + 1;
+    const keepsReview = isCutOff || this.task(taskId).priorAttempt?.keepsReview === true;
     this.mark(taskId, "running", {
-      attempts,
-      ...(isFix ? {} : { reviewRound: 0, verdicts: [] }),
+      attempts: isCutOff ? attempts : attempts + 1,
+      cutOffThreadId: undefined,
+      ...(keepsReview ? {} : { reviewRound: 0, verdicts: [] }),
     });
     let left = group.length;
     let done = 0;
@@ -399,7 +427,7 @@ export class RunSimulation {
       if (left > 0) return;
       if (done === 0) {
         this.holding.delete(taskId);
-        this.mark(taskId, "ready");
+        this.mark(taskId, "ready", isOne ? { assignee, cutOffThreadId: "thread-1" } : {});
         return;
       }
       this.mark(taskId, done === 1 ? "awaiting_review" : "awaiting_judge", { assignee });
@@ -460,6 +488,7 @@ export class RunSimulation {
     const { taskId, round } = action;
     this.assert(this.active.checkingReview !== true, "two rounds are being checked at once");
     this.active.checkingReview = true;
+    const isOwed = this.task(taskId).parked !== undefined;
     this.resume(taskId);
     const checkedAt = this.now + this.random.int(0, 6);
     // After a restart some may have answered this round already.
@@ -467,6 +496,9 @@ export class RunSimulation {
     const asked = new Set(
       answered.map(({ reviewer }) => `${reviewer.profileId}/${reviewer.model}`),
     );
+    const isMissed =
+      isOwed && action.reviewers.length === 0 && asked.size < (this.options.reviewersPerTask ?? 0);
+    this.assert(!isMissed, `${taskId} is reviewed without the reviewer that it waited for`);
     this.rounds.set(taskId, { checkedAt, reviewing: 0, failed: 0, cutOff: 0, asked });
     this.mark(taskId, "in_review", { reviewRound: round, reviewPanel: { round, seats: [] } });
     this.checks += 1;
@@ -498,6 +530,8 @@ export class RunSimulation {
       const model = `${ref.profileId}/${ref.model}`;
       this.assert(!round.asked.has(model), `${taskId} is reviewed twice by ${model} in one round`);
       round.asked.add(model);
+      const isWanted = round.asked.size <= (this.options.reviewersPerTask ?? 0);
+      this.assert(isWanted, `${taskId} is reviewed by more than its run asks for`);
       round.reviewing += 1;
       const from = Math.max(this.now, round.checkedAt);
       this.session(
