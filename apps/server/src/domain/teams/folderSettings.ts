@@ -47,11 +47,11 @@ export class FolderSettings {
     const isQuiet = wasQuiet && !this.isAnyoneAtWork(run.id);
     const hasSome = found.size > 0;
     const areAllOwn = hasSome && isQuiet && (await this.git.headCommit(path)) === run.baseRef;
-    const taken = hasSome ? await this.git.uncommittedPaths(path) : [];
+    const taken = new Set(hasSome ? await this.git.uncommittedPaths(path) : []);
     const known = this.runs.getRun(run.id)?.givenSettings ?? [];
     const own = [...found].filter(
       ([file, digest]) =>
-        !taken.includes(file) && (areAllOwn || known.some(({ files }) => files[file] === digest)),
+        !taken.has(file) && (areAllOwn || known.some(({ files }) => files[file] === digest)),
     );
     const name = basename(path);
     if (own.length === 0 && !known.some(({ folders }) => folders.includes(name))) return folder;

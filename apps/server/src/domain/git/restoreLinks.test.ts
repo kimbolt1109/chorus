@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isLeftAlone, tellOfLinks } from "./restoreLinks.js";
+import { pathsPutBack, tellOfLinks } from "./restoreLinks.js";
 
 describe("what is said of links after files were put back", () => {
   it("is nothing when there were none", () => {
@@ -27,13 +27,11 @@ describe("what is said of links after files were put back", () => {
   });
 });
 
-describe("a file that was left alone", () => {
-  it("is one that is named, or that lies behind a link that is", () => {
+describe("the files that were put back", () => {
+  it("are those that are neither named as left nor behind a link that is", () => {
     const links = { left: ["data/a.txt", "shared"], unlinked: [] };
+    const changed = ["data/a.txt", "data/b.txt", "shared/deep/b.txt", "shared.txt", "top.txt"];
 
-    expect(isLeftAlone(links, "data/a.txt")).toBe(true);
-    expect(isLeftAlone(links, "shared/deep/b.txt")).toBe(true);
-    expect(isLeftAlone(links, "data/b.txt")).toBe(false);
-    expect(isLeftAlone(links, "shared.txt")).toBe(false);
+    expect(pathsPutBack(changed, links)).toEqual(["data/b.txt", "shared.txt", "top.txt"]);
   });
 });

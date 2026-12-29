@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { isLeftAlone, tellOfLinks } from "@/domain/git/restoreLinks.js";
+import { pathsPutBack, tellOfLinks } from "@/domain/git/restoreLinks.js";
 import type { RestoreResult, WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { FolderRestores } from "@/domain/threads/folderRestores.js";
 import type { Logger } from "@/lib/logger.js";
@@ -132,7 +132,7 @@ async function putBackNow(
 }
 
 function replacedNote(changed: readonly string[], commit: string, links: RestoreResult): string {
-  const back = changed.filter((path) => !isLeftAlone(links, path));
+  const back = pathsPutBack(changed, links);
   const copy = `A copy is in commit ${commit.slice(0, 12)}`;
   const start = "files changed while the check ran";
   if (back.length === 0) return [`${start}.`, ...tellOfLinks(links), copy].join(" ");

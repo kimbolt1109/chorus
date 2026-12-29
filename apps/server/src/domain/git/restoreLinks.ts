@@ -25,7 +25,14 @@ export function tellOfLinks({ left, unlinked }: RestoreResult): string[] {
   return told;
 }
 
-/** Whether a restore left the file as it was, by itself or with the link it lies behind. */
-export function isLeftAlone({ left }: RestoreResult, path: string): boolean {
-  return left.some((name) => path === name || path.startsWith(`${name}/`));
+/** Those of `paths` that a restore did not leave as they were, by themselves or with a link above. */
+export function pathsPutBack(paths: readonly string[], { left }: RestoreResult): string[] {
+  const names = new Set(left);
+  const isLeft = (path: string): boolean => {
+    for (let end = path.length; end > 0; end = path.lastIndexOf("/", end - 1)) {
+      if (names.has(path.slice(0, end))) return true;
+    }
+    return false;
+  };
+  return paths.filter((path) => !isLeft(path));
 }
