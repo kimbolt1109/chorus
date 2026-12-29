@@ -66,8 +66,9 @@ Still open:
 - **Hooks that can stop a tool stay (2026-12-28).** With the owner's settings came their allow rules,
   while the hooks that limit those rules were off. In a probe with the real Claude Code, a paired
   device without write access started a council, and a seat ran `git tag` past the owner's
-  `PreToolUse` hook. A seat now keeps all hooks as soon as the owner's settings or the project's name
-  a `PreToolUse` hook, and in a round that such a device asked for no seat is lean.
+  `PreToolUse` hook. A seat now keeps all hooks as soon as the owner's settings, one of their plugins
+  or the project's settings bring a `PreToolUse` hook, and such a plugin stays on. In a round that
+  such a device asked for no seat is lean.
 - **Ranking.** Voices are ordered by points per ballot, so a lost ballot no longer favours its author.
   Ties are shown as ties, and there is no ranking for fewer than three answers. The server, the
   terminal and the web page use the same function (`voiceRanking.ts` in core).

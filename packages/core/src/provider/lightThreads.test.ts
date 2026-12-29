@@ -30,5 +30,9 @@ describe("light threads", () => {
     const leaves = describeLightThread("leavesProjectOut");
     expect(leaves).toContain("yours and the project's");
     expect(leaves).toContain("memory and input tokens");
+
+    for (const text of [keeps, leaves]) {
+      expect(text).toContain("If a hook can stop a tool, all hooks stay.");
+    }
   });
 });

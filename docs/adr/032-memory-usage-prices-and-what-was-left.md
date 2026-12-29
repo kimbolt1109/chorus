@@ -72,22 +72,36 @@ source is named each time.
   any, or cannot be read; the project's hooks then do not run either. An ask rule can stop a worker
   until the owner answers, as it did before this ADR.
 
-  **Allow rules do not count without the hooks that limit them (2026-12-28).** When the owner's
-  settings or the project's name a `PreToolUse` hook, a lean team agent does not read the owner's
-  file. Uriel hands it a copy without allow rules, hooks and plugins in a file of the session's own,
-  and the variables in the environment of the process, so that no token is written down. Deny and ask
-  rules, a rule for a file below the settings folder included, and the backend count as before, and
-  the project's hooks run again (not for a reviewer or a judge, whose folder another agent wrote to).
-  Tried with Claude Code 2.1.358: an allowed `git tag` asks in a worker and is refused in a
-  reviewer. A `PermissionRequest` hook is never asked about an allowed tool, so it does not count
-  here. Not covered: a hook that only a plugin brings, because a lean session turns the plugin off
-  without reading it.
+  **Allow rules do not count without the hooks that limit them (2026-12-29).** What an allow rule
+  lets through may be just what a `PreToolUse` hook stops, whichever file the two are in. So where
+  such a hook of the owner, of one of their plugins or of the project is left out, no allow rule
+  counts. This holds for workers, reviewers and judges, also with the switch off, and for a lean
+  profile. Uriel starts Claude Code with `--managed-settings`, a policy with
+  `allowManagedPermissionRulesOnly`. Claude Code then obeys no rule of any settings file, so the
+  policy repeats the ask and deny rules of the owner and the project; a rule for a file below a
+  settings folder gets its full path. An "always" given in the session still counts.
+
+  A lean team agent does not read the owner's file then. Uriel hands it a copy without allow rules,
+  hooks and plugins in a file of the session's own, and the variables in the environment of the
+  process, so that no token is written down. The backend counts as before, and the project's hooks
+  run again (not for a reviewer or a judge, whose folder another agent wrote to). If only the project
+  has such a hook, a worker runs it and the allow rules stay. Council seats and light threads keep
+  all hooks instead, and the plugin that brings one. Without such a hook nothing changes.
+
+  Tried with Claude Code 2.1.358 and a rule in each settings file: an allowed `git tag` asks in a
+  worker and is refused in a reviewer, and deny rules hold. A `PermissionRequest` hook is never asked
+  about an allowed tool, so it does not count here. Two gaps are left. Claude Code passes over the
+  policy where an organisation manages it, and then the project's allow rules count. A hook that is
+  written only into the list of a marketplace is not seen.
 
   Codex cannot leave the owner's rules (`~/.codex/rules`) out, and one that allows a command runs it
-  outside the sandbox, also in Plan mode. So a lean Codex session of a team or a council keeps the
-  hooks when the owner's or the project's `hooks.json` or `config.toml` names a `PreToolUse` hook.
-  Tried with Codex 0.180.0. A reviewer or a judge runs none there either, and the rules still count
-  for it: that is open.
+  outside the sandbox, also in Plan mode. So every lean or light Codex session keeps the hooks when
+  the owner's or the project's `hooks.json` or `config.toml` names a `PreToolUse` hook, and the
+  plugins too when one of them brings it. For a worktree Codex takes the project's hooks from the
+  main repository, and Uriel looks there as well. In a reviewer or a judge only the owner's own
+  hooks of that kind run: Uriel asks Codex for the list (`hooks/list`) and turns the others off by
+  name for the thread. Tried with Codex 0.180.0. Open: rules that only a hook of the project limits
+  still count for a reviewer, because that hook may run a script the worker changed.
 
   Measured with Claude Code 2.1.358 in an empty home against two loopback stand-ins for the API,
   with a denied file, a file to ask for, one plugin, two MCP servers and a hook in each settings

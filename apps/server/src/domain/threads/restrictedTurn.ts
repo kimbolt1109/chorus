@@ -16,7 +16,7 @@ import type { Store } from "@/domain/persistence/store.js";
 
 const HIGHEST_RESTRICTED_MODE: PermissionMode = "ask";
 
-/** The owner's hooks may be what stops an agent, while their allow rules count there as well. */
+/** The owner's hooks may be what stops an agent, and only those that can stop a tool have to stay. */
 export const LIGHT_REFUSAL = "drive a light thread, which runs without the owner's hooks";
 
 export function isAskModeOrLower(mode: PermissionMode): boolean {
