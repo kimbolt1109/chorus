@@ -277,9 +277,11 @@ export class ThreadSessionRunner {
             replaceable = false;
             this.forgetSession(runtime, thread, run, active);
           }
+          // Its settings can have changed while the message waited.
+          const latest = this.deps.store.getThread(thread.id) ?? thread;
           session = await this.openFreshSession(
             runtime,
-            lost ? { ...thread, nativeSessionId: null } : thread,
+            lost ? { ...latest, nativeSessionId: null } : latest,
             run,
             cwd,
             active,
@@ -465,7 +467,14 @@ export class ThreadSessionRunner {
     for (;;) {
       if (runtime.background !== null) {
         active.idleGuard?.stop();
+        // No CLI has this message yet, so it must not end with the session that turn may end.
+        active.session = null;
         if (!(await this.waitItsTurn(runtime, run.id, active))) return false;
+        if (runtime.session !== session) {
+          await session.close().catch(() => undefined);
+          throw new Error("The session ended before the message could be sent");
+        }
+        active.session = session;
       }
       if (!(await this.matchThreadSettings(runtime, session, active))) return false;
       if (this.shouldCancel(runtime, active)) return false;

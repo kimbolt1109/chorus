@@ -109,6 +109,19 @@ describe("readSnapshot", () => {
       expect(store.listItems(["run-1"])).toHaveLength(1);
     });
 
+    it("shows that notice instead of a stored one with the same id", () => {
+      writeRuns(1);
+      const notice = (level: "info" | "warning") =>
+        ({ id: "n", type: "notice", status: "completed", level, text: level }) as const;
+      write((tx) => tx.putItem("thread-1", "run-1", notice("info")));
+      const unsavedNotice = (): ThreadItem => ({ runId: "run-1", item: notice("warning") });
+      const data = readSnapshot(store, "thread:thread-1", { ...OPTIONS, unsavedNotice })?.data;
+      expect(data).toHaveProperty("items", [
+        expect.objectContaining({ item: expect.objectContaining({ id: "item-1" }) }),
+        { runId: "run-1", item: notice("warning") },
+      ]);
+    });
+
     it("holds the newest runs in ascending order with their items", () => {
       writeRuns(5);
       const { data } = snapshotOf("thread:thread-1");

@@ -84,9 +84,14 @@ function readThread(
   return {
     thread,
     ...window,
-    items: notice === null ? window.items : [...window.items, notice],
+    items: notice === null ? window.items : withNotice(window.items, notice),
     requests: mergeRequests(window.requests, open),
   };
+}
+
+/** A client changes only the first item with an id, so what is said now replaces what was stored. */
+function withNotice(items: ThreadItem[], notice: ThreadItem): ThreadItem[] {
+  return [...items.filter(({ item }) => item.id !== notice.item.id), notice];
 }
 
 function mergeRequests(inWindow: RequestState[], open: RequestState[]): RequestState[] {

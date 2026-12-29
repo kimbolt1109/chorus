@@ -1,4 +1,4 @@
-import type { ProviderAdapter, ProviderSession } from "@chorus/core";
+import type { AdapterEvent, ProviderAdapter, ProviderSession } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
@@ -120,6 +120,66 @@ describe("a message that a client sends", () => {
     expect(rig.store.getRun(waiting.runId)?.status).toBe("interrupted");
 
     expect(await send("deploy it", "queue", "m-1")).not.toEqual(waiting);
+  });
+
+  const outOfUsage: AdapterEvent = {
+    type: "turn.terminal",
+    status: "failed",
+    failure: { class: "usage_limit", message: "Usage limit reached", retryable: true },
+    sessionReusable: true,
+  };
+  const ends: Array<
+    [how: string, end: (rig: ThreadTestRig, cli: ScriptedCli, id: string) => void]
+  > = [
+    ["was stopped", (rig, _cli, threadId) => void rig.threads.interrupt({ threadId })],
+    ["failed", (_rig, cli) => cli.emit(outOfUsage)],
+  ];
+
+  for (const [how, end] of ends) {
+    it(`is a new one when the turn it began ${how}, and is taken once from then on`, async () => {
+      const { rig, cli, threadId, send, until, runs } = await setUp();
+      const first = await send("deploy it", "queue", "m-1");
+      await until(() => cli.sent.length === 1);
+      end(rig, cli, threadId);
+      await until(() => rig.store.getRun(first.runId)?.endedAt != null);
+
+      const again = await send("deploy it", "queue", "m-1");
+      expect(again).not.toEqual(first);
+      await until(() => cli.sent.length === 2);
+      expect(await send("deploy it", "queue", "m-1")).toEqual(again);
+      expect(runs()).toHaveLength(2);
+    });
+
+    it(`is a new one when the turn it joined ${how}`, async () => {
+      const { rig, cli, threadId, send, until } = await setUp();
+      const { runId } = await send("go");
+      await until(() => rig.store.getThread(threadId)?.status === "running");
+      expect(await send("mind the header", "steer", "m-1")).toEqual({ runId });
+      end(rig, cli, threadId);
+      await until(() => rig.store.getRun(runId)?.endedAt != null);
+
+      expect(await send("mind the header", "steer", "m-1")).not.toEqual({ runId });
+      await until(() => cli.sent.length === 2);
+      expect(cli.sent[1]).toBe("mind the header");
+    });
+  }
+
+  it("is a new one after a restart that cut off its turn before a CLI had it", async () => {
+    const { rig, cli, send, until } = await setUp();
+    let open = (): void => {};
+    vi.spyOn(rig.git, "isRepository").mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (open = resolve));
+      return false;
+    });
+    const first = await send("deploy it", "queue", "m-1");
+    await until(() => rig.store.getRun(first.runId)?.startedAt != null);
+    rig.threads.recoverOnStartup();
+    expect(rig.store.getRun(first.runId)?.status).toBe("interrupted");
+    expect(cli.sent).toEqual([]);
+
+    const again = await send("deploy it", "queue", "m-1");
+    open();
+    expect(again).not.toEqual(first);
   });
 
   it("is a new one when its id is another, or when it has none", async () => {

@@ -1,4 +1,11 @@
-import type { AdapterEvent, ProviderAdapter, Thread, ThreadSnapshot } from "@chorus/core";
+import {
+  applyThreadEvent,
+  type AdapterEvent,
+  type ProviderAdapter,
+  type Thread,
+  type ThreadEvent,
+  type ThreadSnapshot,
+} from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { StoreRefusedError } from "@/domain/persistence/storeRefused.js";
@@ -115,6 +122,22 @@ describe("a chat on a full disk", () => {
     expect(rig.store.getThread(thread.id)).toMatchObject({ status: "idle", queuedCount: 0 });
   });
 
+  it("can put the files back to where a turn began that was started on a full disk", async () => {
+    const { rig, disk, cli, thread, send, until, statusOf } = await setUp();
+    vi.spyOn(rig.git, "isRepository").mockResolvedValue(true);
+    vi.spyOn(rig.git, "createCheckpoint").mockImplementationOnce(async () => {
+      disk.fill();
+      return "0123456789abcdef";
+    });
+    const runId = await send(LONG);
+    await until(() => cli.sent.length === 1);
+    disk.makeRoom();
+    cli.emit(done);
+    await until(() => statusOf(runId) === "completed");
+
+    expect(rig.store.getRun(runId)?.checkpointRef).toBe(`${thread.id}/${runId}`);
+  });
+
   it("answers a team at once, though the end of its agent's turn cannot be saved yet", async () => {
     const { rig, disk, cli, projectId, until, statusOf } = await setUp();
     const worker = rig.threads.createTeamThread({
@@ -220,6 +243,36 @@ describe("a chat on a full disk", () => {
       "item.text",
       "For 3 minutes Uriel could not save this chat, because the disk was full. Everything is saved now.",
     );
+  });
+
+  it("says at last that all is saved in an open chat that could not be saved twice in one turn", async () => {
+    const { rig, disk, cli, thread, send, until } = await setUp();
+    await send("go");
+    await until(() => cli.sent.length === 1);
+    /** The chat as an open client has it. */
+    let shown: ThreadSnapshot | null = null;
+    rig.hub.subscribe(`thread:${thread.id}`, null, {
+      send: (frame) => {
+        if (frame.kind === "snapshot") shown = frame.data as ThreadSnapshot;
+        if (frame.kind !== "event" || shown === null) return;
+        shown = applyThreadEvent(shown, frame.event as ThreadEvent);
+      },
+    });
+    const levels = () =>
+      (shown?.items ?? []).flatMap(({ item }) => (item.type === "notice" ? [item.level] : []));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+
+    for (const count of [1, 2]) {
+      const before = refusals(rig);
+      disk.fill();
+      cli.emit(reply(LONG.repeat(count), false));
+      await vi.waitFor(() => expect(refusals(rig)).toBeGreaterThan(before), { timeout: WAIT_MS });
+      await vi.advanceTimersByTimeAsync(70_000);
+      expect(levels()).toEqual(["warning"]);
+      disk.makeRoom();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(levels()).toEqual(["info"]);
+    }
   });
 
   it("saves nothing more of a chat that was deleted before there was room", async () => {

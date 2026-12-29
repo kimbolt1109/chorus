@@ -5,7 +5,7 @@ import type { StoreWrites } from "@/domain/streams/unitOfWork.js";
 import { quotedLength } from "@/lib/commandLine.js";
 import { oneLine } from "@/lib/oneLine.js";
 
-import { fileRestoreNotice } from "./sessionNotices.js";
+import { brokenRestoreNotice, fileRestoreNotice } from "./sessionNotices.js";
 import { emitThreadUpsert } from "./threadRecovery.js";
 import { persistFlushedItem } from "./threadTurnEvents.js";
 
@@ -15,7 +15,7 @@ const CLI_COMMAND = /^\/[a-z][\w:-]*(\s|$)/i;
 
 /**
  * Says in the thread that its files were put back to where `run` began and that `copy` is the commit
- * with the files as they were, and owes the provider a note.
+ * with the files as they were, and owes the provider a note. `brokeOff` is why that ended part way.
  */
 export function recordFileRestore(
   {
@@ -26,30 +26,42 @@ export function recordFileRestore(
   run: Run,
   last: Run,
   copy: string,
+  brokeOff?: string,
 ): void {
   unitOfWork.run((tx) => {
     const thread = tx.getThread(run.threadId);
     if (thread === null) return;
     const updated: Thread = {
       ...thread,
-      fileRestores: [
-        ...(thread.fileRestores ?? []),
-        { toOrdinal: run.ordinal, afterOrdinal: last.ordinal },
-      ],
-      pendingNote: noteFor(run),
+      // Which changes a restore that broke off took away is not known, so no turn counts as undone.
+      ...(brokeOff === undefined
+        ? {
+            fileRestores: [
+              ...(thread.fileRestores ?? []),
+              { toOrdinal: run.ordinal, afterOrdinal: last.ordinal },
+            ],
+          }
+        : {}),
+      pendingNote: noteFor(run, brokeOff !== undefined),
       updatedAt: clock(),
     };
     tx.putThread(updated);
     emitThreadUpsert(tx, updated);
   });
-  const notice = fileRestoreNotice(newId(), run.ordinal, copy);
+  const notice =
+    brokeOff === undefined
+      ? fileRestoreNotice(newId(), run.ordinal, copy)
+      : brokenRestoreNotice(newId(), run.ordinal, copy, brokeOff);
   persistFlushedItem(unitOfWork, run.threadId, last.id, notice);
 }
 
-function noteFor({ ordinal, input }: Run): string {
+function noteFor({ ordinal, input }: Run, brokeOff: boolean): string {
   const start = oneLine(input.text, QUOTE_LIMIT);
   const which = start === "" ? `turn ${ordinal}` : `turn ${ordinal}, which began "${start}"`;
-  return `The owner put the files back to their state before ${which}. Commits were not undone. Check the files before you rely on earlier changes.`;
+  const what = brokeOff
+    ? `The owner tried to put the files back to their state before ${which}, but that broke off, so some of them may have changed.`
+    : `The owner put the files back to their state before ${which}.`;
+  return `${what} Commits were not undone. Check the files before you rely on earlier changes.`;
 }
 
 interface OwedNote {

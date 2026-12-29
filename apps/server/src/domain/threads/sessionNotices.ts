@@ -40,22 +40,38 @@ function counted(count: number, noun: "agent" | "command"): string {
 
 /** `copy` is the commit with the files as they were just before. */
 export function fileRestoreNotice(id: string, ordinal: number, copy: string): NoticeItem {
-  const commit = copy.slice(0, 12);
   return {
     ...warning(
       id,
-      `Files were put back to their state before turn ${ordinal}. Commits were not undone. A copy of the files as they were is in commit ${commit}. To get one of them back, run: git restore --source=${commit} -- <file>`,
+      `Files were put back to their state before turn ${ordinal}. Commits were not undone. ${whereCopyIs(copy)}`,
     ),
     level: "info",
   };
 }
 
+/** Says that putting the files back broke off, after which they can be of either state. */
+export function brokenRestoreNotice(
+  id: string,
+  ordinal: number,
+  copy: string,
+  why: string,
+): NoticeItem {
+  return warning(
+    id,
+    `Putting the files back to their state before turn ${ordinal} broke off: ${withoutStop(why)}. Some files may have changed. Commits were not undone. ${whereCopyIs(copy)}`,
+  );
+}
+
+function whereCopyIs(copy: string): string {
+  const commit = copy.slice(0, 12);
+  return `A copy of the files as they were is in commit ${commit}. To get one of them back, run: git restore --source=${commit} -- <file>`;
+}
+
 /** Says that a message meant to stop the turn at work has to wait for it after all. */
 export function unstoppedTurnNotice(messageRunId: string, why: string): NoticeItem {
-  const reason = why.replace(/[.\s]+$/, "");
   return warning(
     `not-stopped-for-${messageRunId}`,
-    `The turn at work could not be stopped: ${reason}. The message sent after it runs once that turn has ended.`,
+    `The turn at work could not be stopped: ${withoutStop(why)}. The message sent after it runs once that turn has ended.`,
   );
 }
 
@@ -77,6 +93,11 @@ export function savedAgainNotice(runId: string, because: string, lateMs: number)
     ),
     level: "info",
   };
+}
+
+/** What went wrong, for a sentence that goes on after it. */
+export function withoutStop(why: string): string {
+  return why.replace(/[.\s]+$/, "");
 }
 
 function notSavedId(runId: string): string {
