@@ -142,6 +142,38 @@ describe("OpenAI-compatible gateway over the HTTP server", () => {
     );
   });
 
+  // Its agents read the project, so all of the owner's hooks have to run, as over councils.start.
+  it.each([
+    ["whole", false],
+    ["streamed", true],
+  ])("tells the council that a device may not write, for a %s answer", async (_how, stream) => {
+    const council = aCouncilService();
+    harness = await startApiTestHarness({ council });
+    const { auth, baseUrl, sessionToken } = harness;
+    const { code } = auth.createPairingCode({ filesystemWrite: false });
+    const { device, token } = auth.redeemPairingCode(code, "Phone");
+    const optionsFor = async (bearer: string) => {
+      const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "uriel/council",
+          messages: [{ role: "user", content: "Which?" }],
+          stream,
+        }),
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+      return vi.mocked(council.run).mock.lastCall?.[1];
+    };
+
+    expect(await optionsFor(token)).toMatchObject({ withoutWriteAccess: true });
+    expect(await optionsFor(sessionToken)).not.toHaveProperty("withoutWriteAccess");
+
+    auth.updateDevicePermissions(device.id, { filesystemWrite: true });
+    expect(await optionsFor(token)).not.toHaveProperty("withoutWriteAccess");
+  });
+
   it("answers 404 for the gateway paths when no council service is mounted", async () => {
     harness = await startApiTestHarness({ withStaticSite: false });
 
