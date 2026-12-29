@@ -150,6 +150,27 @@ describe("PreferencesCouncilModelResolver available models", () => {
     ]);
   });
 
+  it("offers the Replay test tool only when no real tool can answer", () => {
+    const ready = aReadyEntry("replay", [aModel("replay-fast")]);
+    const replay: ProviderEntry = { ...ready, profile: { ...ready.profile, kind: "replay" } };
+    const profilesOf = (...entries: ProviderEntry[]) =>
+      resolverFor({ entries })
+        .listAvailableModels()
+        .map((ref) => ref.profileId);
+    const claude = aReadyEntry("claude", [aModel("opus"), aModel("sonnet")]);
+    const codex = aReadyEntry("codex", [aModel("sol")]);
+
+    expect(profilesOf(claude, codex, replay)).toEqual(["claude", "codex", "claude"]);
+    expect(profilesOf(replay)).toEqual(["replay"]);
+    expect(
+      profilesOf(
+        aReadyEntry("out", [aModel("m")], { signedIn: "no" }),
+        aReadyEntry("empty", []),
+        replay,
+      ),
+    ).toEqual(["replay"]);
+  });
+
   it("offers nothing when there are no profiles", () => {
     expect(resolverFor().listAvailableModels()).toEqual([]);
   });
