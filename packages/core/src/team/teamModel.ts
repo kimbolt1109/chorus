@@ -338,6 +338,7 @@ export const TeamRunSchema = z.object({
   /**
    * The agent settings that were in folders of the run as soon as git had made them, as a hook of the
    * project's own puts them there. Whatever else is in such a file was written by somebody since.
+   * The server keeps this to itself: it is not on a run that clients are sent.
    */
   givenSettings: z.array(GivenSettingsSchema).optional(),
   /** Why this run's result waits for the owner even when it asks for no final approval. */

@@ -11,6 +11,7 @@ import type {
 
 import type { StoreReader, StreamKey } from "@/domain/persistence/store.js";
 
+import { teamRunForClients } from "./sentTeamRuns.js";
 import { parseStreamKey } from "./streamKey.js";
 import { readThreadWindow } from "./threadWindow.js";
 
@@ -64,7 +65,7 @@ function readShell(store: StoreReader, options: SnapshotOptions): ShellSnapshot 
   return {
     projects: store.listProjects(),
     threads: store.listThreads({ includeArchived: false }),
-    teamRuns: store.listTeamRuns({ limit: SHELL_TEAM_RUNS }),
+    teamRuns: store.listTeamRuns({ limit: SHELL_TEAM_RUNS }).map(teamRunForClients),
     providers: options.providers(),
   };
 }
@@ -102,7 +103,7 @@ function readTeam(
   const run = store.getTeamRun(runId);
   if (run === null) return null;
   return {
-    run,
+    run: teamRunForClients(run),
     tasks: store.listTeamTasks(runId),
     messages: store.listTeamMessages(runId, { limit: options.teamMessages }),
   };

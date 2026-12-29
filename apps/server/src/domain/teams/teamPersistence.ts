@@ -23,6 +23,7 @@ import {
 } from "@chorus/core";
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
+import { teamRunForClients } from "@/domain/streams/sentTeamRuns.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 
 export interface ActiveRoleCounts {
@@ -476,7 +477,8 @@ export function deriveDefaultOptions(entries: readonly ProviderEntry[]): TeamOpt
   };
 }
 
-function emitRunUpsert(tx: StoreWriter, run: TeamRun): void {
+function emitRunUpsert(tx: StoreWriter, stored: TeamRun): void {
+  const run = teamRunForClients(stored);
   const shellEvent: ShellEvent = { type: "team.upserted", run };
   const teamEvent: TeamEvent = { type: "team.upserted", run };
   tx.appendEvent("shell", shellEvent);

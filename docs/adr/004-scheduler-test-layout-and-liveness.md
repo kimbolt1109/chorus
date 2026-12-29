@@ -117,7 +117,7 @@ slots stood empty, and a slot came free only when the last reviewer had answered
     up, and git merges no such work into the integration folder, which got the file as well. The task
     is refused before its first turn; the project has to ignore the file.
   - The run keeps paths and digests (`givenSettings`), never contents. One stored without them goes
-    by the old rule.
+    by the old rule. A hook that copies 400 files makes 49 KB of it, so clients are not sent it.
   - Uriel's own check leaves such a file as it was. Its contents are held in memory meanwhile, so
     when a restart cuts off a check that had changed it, the task stops for the owner.
 - A resolver or fixer answers only for settings files that it wrote itself. The integration folder is

@@ -1,6 +1,7 @@
 import { DEFAULT_PREFERENCES, type TeamOptions } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
+import { readSnapshot } from "@/domain/streams/snapshots.js";
 import { aProject, aProviderEntry, aTeamRun, aTeamTask } from "@tests/support/entities.js";
 import { createStreamRig } from "@tests/support/streams.js";
 
@@ -142,6 +143,33 @@ describe("the usage limit of a new run", () => {
     expect(named.usageReserve).toBeUndefined();
     const both = { usageCutoffPercent: 90, usageReserve: "auto" as const };
     expect(withDefaults().resolveTeamOptions(both, entries)).toMatchObject(both);
+  });
+});
+
+describe("the settings that the folders of a run were given", () => {
+  it("are kept with the run, and in nothing that clients are sent", () => {
+    const { store, unitOfWork } = createStreamRig();
+    const persistence = new TeamPersistence(store, unitOfWork);
+    const files = { ".claude/skills/one/SKILL.md": "0123abcd" };
+    persistence.saveRun(aTeamRun({ id: "run-1" }));
+    persistence.updateRun("run-1", (run) => ({
+      ...run,
+      givenSettings: [{ folders: ["integration"], files }],
+    }));
+    persistence.cancelRunAndTasks("run-1");
+
+    expect(store.getTeamRun("run-1")?.givenSettings).toEqual([{ folders: ["integration"], files }]);
+    for (const stream of ["shell", "team:run-1"] as const) {
+      const limits = { maxEvents: 100, maxBytes: 1_000_000 };
+      const sent = [
+        store.readEvents(stream, 0, limits),
+        readSnapshot(store, stream, { threadRuns: 5, teamMessages: 5, providers: () => [] }),
+      ].map((one) => JSON.stringify(one));
+      for (const text of sent) {
+        expect(text).toContain('"status":"cancelled"');
+        expect(text).not.toContain("SKILL.md");
+      }
+    }
   });
 });
 
