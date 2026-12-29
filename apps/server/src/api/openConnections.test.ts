@@ -76,6 +76,15 @@ describe("followConnections", () => {
     expect(server.listening).toBe(false);
   });
 
+  it("leaves a socket that asked for an upgrade the time to say goodbye", async () => {
+    client.write("GET / HTTP/1.1\r\nhost: a\r\nconnection: upgrade\r\nupgrade: websocket\r\n\r\n");
+    await once(client, "data");
+    const closed = connections.close(LONG_GRACE_MS).then(() => "closed");
+    expect(await Promise.race([closed, wait(200, "still open")])).toBe("still open");
+    client.end();
+    expect(await closed).toBe("closed");
+  });
+
   it("does not use up the grace when nothing is in flight", async () => {
     client.write(REQUEST);
     await once(client, "data");
