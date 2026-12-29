@@ -194,12 +194,21 @@ export class ProviderOutages {
     return this.schedule(profileId, series);
   }
 
+  /** Whether a turn of this thread waits now. One that has begun its next try does not. */
+  isWaiting(threadId: string): boolean {
+    return this.waiting().some(([waiter]) => waiter.threadId === threadId);
+  }
+
   /** Lets these threads wait no longer: the owner wants their tasks for something else. */
   giveUp(threadIds: readonly string[]): void {
-    const lines = [this.alone, ...[...this.series.values()].map(({ line }) => line)];
-    for (const [waiter, answer] of lines.flatMap((line) => [...line])) {
+    for (const [waiter, answer] of this.waiting()) {
       if (threadIds.includes(waiter.threadId)) answer("stop");
     }
+  }
+
+  private waiting(): Array<[OutageWaiter, (answer: OutageAnswer) => void]> {
+    const lines = [this.alone, ...[...this.series.values()].map(({ line }) => line)];
+    return lines.flatMap((line) => [...line]);
   }
 
   private answersOf(profileId: string): number {

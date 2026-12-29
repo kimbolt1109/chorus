@@ -20,6 +20,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { canMergeAgain, canResumeReview, keepFailedWork } from "./failedWork.js";
+import type { ProviderOutages } from "./providerOutages.js";
 import { OUT_OF_QUOTA } from "./quotaStops.js";
 import { canChangeHands } from "./quotaWaits.js";
 import type { TaskClaims } from "./taskClaims.js";
@@ -49,8 +50,8 @@ export interface TaskActionsDeps {
   /** The run's driver when it has one; the task's threads are then closed through it. */
   driverOf: (runId: string) => TeamRunDriver | undefined;
   startRunning: (runId: string) => void;
-  /** Has these threads stop waiting for a provider that does not answer. */
-  stopWaiting: (threadIds: readonly string[]) => void;
+  /** The agents that wait for a provider that does not answer. */
+  outages: Pick<ProviderOutages, "isWaiting" | "giveUp">;
   /** Has these accounts tried again, and all whose usage limit nobody knows the end of. */
   forgetLimits: (profileIds: readonly string[]) => void;
   /** Throws while the run is being finished or cancelled. */
@@ -76,6 +77,15 @@ const IN_FLIGHT_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([
   "merging",
 ]);
 
+/** What the scheduler takes up by itself, with the work that is there. */
+const GOES_ON_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([
+  "awaiting_judge",
+  "awaiting_review",
+  "reviewed",
+  "passed",
+  "merged",
+]);
+
 /** How long an agent may take to put its task down: it saves what is in the folder first. */
 const PUT_DOWN_MS = 10_000;
 
@@ -90,15 +100,15 @@ export class TaskActions {
     if (TERMINAL_RUN_STATUSES.has(run.status)) {
       throw new ConflictError(`Team run "${run.id}" is already ${run.status}`);
     }
-    const task = await this.withoutOutage(run.id, params.taskId);
     if (params.assignee !== null) {
+      const { planned } = persistence.requireTask(run.id, params.taskId);
       const provider = providers.getEntry(params.assignee.profileId);
       if (provider === null) throw new NotFoundError("Provider profile", params.assignee.profileId);
       if (!provider.profile.enabled) {
         throw new ValidationError(`Provider profile "${params.assignee.profileId}" is disabled`);
       }
       const project = this.deps.store.getProject(run.projectId);
-      const mode = startingMode(task.planned, project?.defaultMode);
+      const mode = startingMode(planned, project?.defaultMode);
       if (mode !== undefined && !provider.capabilities.permissionModes.includes(mode)) {
         const needs = mode === "plan" ? "this task needs" : "this project uses";
         throw new ValidationError(
@@ -106,6 +116,8 @@ export class TaskActions {
         );
       }
     }
+    // An agent that waits is only stopped once the account can take the task.
+    const task = await this.withoutOutage(run, params.taskId);
     const isWaiting = task.parked !== undefined && canChangeHands(task);
     if (!ASSIGNABLE_TASK_STATUSES.has(task.status) && !isWaiting) {
       throw new ConflictError(`Cannot reassign task "${task.id}" while status is "${task.status}"`);
@@ -138,7 +150,11 @@ export class TaskActions {
     this.deps.assertRunUnlocked(params.runId);
     const run = this.deps.persistence.requireRun(params.runId);
     if (run.status !== "running") throw new ConflictError(`Team run "${run.id}" is not running`);
-    const task = await this.withoutOutage(run.id, params.taskId);
+    const before = this.deps.persistence.requireTask(run.id, params.taskId);
+    const task = await this.withoutOutage(run, params.taskId);
+    // Without the agent that waited, the task goes on with what the others have done.
+    const goesOn = before.outage !== undefined && GOES_ON_TASK_STATUSES.has(task.status);
+    if (goesOn) return { ok: true };
     // A resolver may be of any account, so for a merge one that is without quota is still avoided.
     const note = params.note?.trim() ?? "";
     if (!canMergeAgain(task, note)) this.deps.forgetLimits(accountsOf(run, task));
@@ -159,7 +175,7 @@ export class TaskActions {
     if (TERMINAL_RUN_STATUSES.has(run.status)) {
       throw new ConflictError(`Team run "${run.id}" is already ${run.status}`);
     }
-    const task = await this.withoutOutage(run.id, params.taskId);
+    const task = await this.withoutOutage(run, params.taskId);
     const isInFlight =
       IN_FLIGHT_TASK_STATUSES.has(task.status) &&
       (task.parked === undefined || this.deps.driverOf(run.id)?.canLeaveReview(task.id) !== true);
@@ -185,26 +201,40 @@ export class TaskActions {
 
   /**
    * The task, taken from an agent that only waits for its provider to answer: the owner wants
-   * something else done with it. It is then as any task whose agent failed.
+   * something else done with it. It is then as any task whose agent failed. While another agent is
+   * at work on it, nothing is stopped.
    */
-  private async withoutOutage(runId: string, taskId: string): Promise<TeamTask> {
-    const { persistence, stopWaiting } = this.deps;
-    const task = persistence.requireTask(runId, taskId);
+  private async withoutOutage(run: TeamRun, taskId: string): Promise<TeamTask> {
+    const { persistence, claims, outages } = this.deps;
+    const task = persistence.requireTask(run.id, taskId);
     if (task.outage === undefined || !IN_FLIGHT_TASK_STATUSES.has(task.status)) return task;
-    const threads = this.deps.store
-      .listThreads({ projectId: persistence.requireRun(runId).projectId, includeArchived: true })
-      .filter(({ team }) => team?.runId === runId && team.taskId === taskId);
-    stopWaiting(threads.map(({ id }) => id));
-    const until = Date.now() + PUT_DOWN_MS;
-    for (;;) {
-      const now = persistence.requireTask(runId, taskId);
-      if (!IN_FLIGHT_TASK_STATUSES.has(now.status)) return now;
-      if (Date.now() > until) {
-        throw new ConflictError(
-          `Another agent still works on task "${now.planned.id}". Try again when it is done`,
-        );
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20));
+    const stillAtWork = new ConflictError(
+      `Another agent still works on task "${task.planned.id}". Try again when it is done`,
+    );
+    const driver = this.deps.driverOf(run.id);
+    const waiting = this.deps.store
+      .listThreads({ projectId: run.projectId, includeArchived: true })
+      .filter(({ team }) => team?.runId === run.id && team.taskId === taskId)
+      .map(({ id }) => id)
+      .filter((id) => outages.isWaiting(id));
+    if (waiting.length < (driver?.agentsOf(taskId) ?? 1)) throw stillAtWork;
+    try {
+      // Claimed, so that the scheduler does not take up what is left before the owner's wish is done.
+      return await claims.hold(run.id, taskId, async () => {
+        driver?.callOffAttempts(taskId);
+        outages.giveUp(waiting);
+        const until = Date.now() + PUT_DOWN_MS;
+        for (;;) {
+          this.deps.assertRunUnlocked(run.id);
+          const now = persistence.requireTask(run.id, taskId);
+          if (!IN_FLIGHT_TASK_STATUSES.has(now.status)) return now;
+          if (Date.now() > until) throw stillAtWork;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      });
+    } finally {
+      // The caller goes on first. If it refuses, the scheduler still has to look at the task again.
+      setImmediate(() => this.deps.driverOf(run.id)?.kickScheduler());
     }
   }
 

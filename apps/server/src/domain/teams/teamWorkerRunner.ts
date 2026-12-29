@@ -121,6 +121,14 @@ export class TeamWorkerRunner {
     this.variants.delete(taskId);
   }
 
+  attemptsOf(taskId: string): number {
+    return this.group.underWay(taskId);
+  }
+
+  callOffAttempts(taskId: string): void {
+    this.group.callOff(taskId);
+  }
+
   dispatchWorkerGroup(
     run: TeamRun,
     project: Project,

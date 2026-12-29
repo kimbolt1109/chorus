@@ -45,6 +45,10 @@ export interface VariantTracker {
   errors: string[];
   /** Whether a usage limit ended one of the attempts. */
   isCutOff?: boolean;
+  /** Set while one attempt begins only when the one before it is over. */
+  isInTurn?: true;
+  /** The owner wants something else done with the task, so no other attempt begins. */
+  isCalledOff?: true;
 }
 
 export interface ImplementerRequest {

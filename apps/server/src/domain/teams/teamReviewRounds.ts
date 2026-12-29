@@ -162,6 +162,11 @@ export class TeamReviewRounds {
     if (round.isOver) round.onSettled();
   }
 
+  /** How many reviewers of a task are at work, or wait for a provider that does not answer. */
+  reviewersOf(taskId: string): number {
+    return this.rounds.get(taskId)?.reviewing ?? 0;
+  }
+
   /** Whether nobody is at work in the round of a task. */
   canLeave(taskId: string): boolean {
     const round = this.rounds.get(taskId);

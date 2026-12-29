@@ -159,6 +159,16 @@ export class TeamRunDriver {
     this.workers.clearVariant(taskId);
   }
 
+  /** How many agents of a task in flight are at work, or wait for a provider that does not answer. */
+  agentsOf(taskId: string): number {
+    return this.reviews.reviewersOf(taskId) || this.workers.attemptsOf(taskId) || 1;
+  }
+
+  /** Has no more attempts at a task begin. Those under way go on. */
+  callOffAttempts(taskId: string): void {
+    this.workers.callOffAttempts(taskId);
+  }
+
   /** Whether the review of a task only waits for reviewers, and none of them is at work. */
   canLeaveReview(taskId: string): boolean {
     return this.reviews.canLeave(taskId);
