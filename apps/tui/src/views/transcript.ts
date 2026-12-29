@@ -1,5 +1,6 @@
 import {
   newestText,
+  type Failure,
   type Run,
   type ThreadItem,
   type ThreadSnapshot,
@@ -394,14 +395,17 @@ function errorLines(
   const meta = [failure.retryable ? "retryable" : "not retryable", failure.code]
     .filter((part) => part !== undefined && part !== "")
     .join(" · ");
-  const lines = [head + (meta === "" ? "" : " " + styler.dim(meta))];
-  lines.push(
-    ...wrapText(cleanText(failure.message), Math.max(8, options.width - 4)).map(
-      (line) => GUTTER + styler.fgHex(palette.danger, line),
-    ),
+  return [head + (meta === "" ? "" : " " + styler.dim(meta)), ...failureLines(failure, options)];
+}
+
+/** What went wrong, and when the limit resets if that is known. */
+function failureLines(failure: Failure, options: TranscriptOptions): string[] {
+  const { styler, palette } = options.theme;
+  const lines = wrapText(cleanText(failure.message), Math.max(8, options.width - 4)).map(
+    (line) => GUTTER + styler.fgHex(palette.danger, line),
   );
   if (failure.resetsAt !== undefined) {
-    lines.push(GUTTER + styler.dim(`resets ${failure.resetsAt}`));
+    lines.push(GUTTER + styler.dim(`resets ${new Date(failure.resetsAt).toLocaleString()}`));
   }
   return lines;
 }
@@ -756,7 +760,12 @@ export function layoutTranscript(
     const items = withOwnMessage(run, byRun.get(run.id) ?? []);
     if (items.length === 0 && run.status === "queued") continue;
     drawItems(items);
-    lines.push("", renderRunSummary(run, options), "", "");
+    const { failure } = run;
+    const isShown = items.some(
+      ({ item }) => item.type === "error" && item.failure.message === failure?.message,
+    );
+    const reason = failure && !isShown ? failureLines(failure, options) : [];
+    lines.push("", renderRunSummary(run, options), ...reason, "", "");
   }
   while (lines[lines.length - 1] === "") lines.pop();
   return { lines, itemRows, groupOf, folds };
