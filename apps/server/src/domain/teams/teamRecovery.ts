@@ -147,8 +147,10 @@ export class TeamRecovery {
       this.deps.persistence.postSystem(run.id, lostGitNotice(task, kept));
     try {
       const { git, folderSettings } = this.deps;
-      const isNew = await this.twice(run, () => restoreFolder(git, project.path, worktree, onKept));
-      if (isNew) await folderSettings.noteFresh(run, worktree);
+      const putBack = () => restoreFolder(git, project.path, worktree, onKept);
+      await folderSettings.noteFresh(run, async () =>
+        (await this.twice(run, putBack)) ? worktree : null,
+      );
     } catch (error) {
       const { path } = worktree;
       this.deps.logger.warn("could not put a task folder back", { runId: run.id, path, error });

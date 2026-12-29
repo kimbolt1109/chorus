@@ -276,6 +276,24 @@ describe("agent settings that were in the integration folder before the resolver
     expect(merged.outcome).toEqual({ ok: true, commit: merged.tip });
   });
 
+  it("fail the merge, and are put there again, when it deletes those of a hook", async () => {
+    const merged = await mergeWith(
+      (folder) => {
+        rmSync(join(folder.dir, ".env"));
+        resolveAndCommit(folder);
+      },
+      { prepare: copyEnvOnCheckout, envReader: "claude-main" },
+    );
+
+    expect(merged.outcome).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/changed agent settings \(\.env\)/),
+    });
+    expect(merged.tip).toBe(merged.before);
+    expect(await merged.mergeThree()).toMatchObject({ ok: true });
+    expect(existsSync(join(merged.folder.dir, ".env"))).toBe(true);
+  });
+
   it("fail the merge, with the reason, when a hook puts others there and its CLI loads them", async () => {
     const merged = await mergeWith(resolveAndCommit, {
       prepare: newEnvOnCheckout,

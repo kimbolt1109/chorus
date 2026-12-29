@@ -156,7 +156,7 @@ export class IntegrationFolder {
   }
 
   private async make(run: TeamRun, projectPath: string): Promise<string> {
-    const { git, isTurnUnderWay } = this.deps;
+    const { git, folderSettings, isTurnUnderWay } = this.deps;
     const { baseRef, integrationBranch: branch } = run;
     if (baseRef === null || branch === null) {
       throw new ConflictError(`Team run "${run.id}" has no baseRef or integrationBranch`);
@@ -181,11 +181,13 @@ export class IntegrationFolder {
     const path = await this.freePath(run.id);
     // A resumed run has its branch, with all that was merged, but no folder any more.
     const made = await git.isAncestor(projectPath, baseRef, branch);
-    await git.createWorktree(
-      projectPath,
-      made ? { path, branch, baseRef: branch, existingBranch: true } : { path, branch, baseRef },
-    );
-    await this.deps.folderSettings.noteFresh(run, { path, baseRef: "HEAD" });
+    await folderSettings.noteFresh(run, async () => {
+      await git.createWorktree(
+        projectPath,
+        made ? { path, branch, baseRef: branch, existingBranch: true } : { path, branch, baseRef },
+      );
+      return { path, baseRef: "HEAD" };
+    });
     return path;
   }
 

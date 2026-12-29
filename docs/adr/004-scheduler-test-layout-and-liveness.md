@@ -105,9 +105,17 @@ slots stood empty, and a slot came free only when the last reviewer had answered
   writes a `.env` into every worktree stopped each task at its first turn, and a retry the same way.
   Now the settings are read as soon as git has made a folder, before any agent opens in it, and the
   looks above compare with that. Whoever changes, replaces or deletes such a file is still stopped.
-  - On the commit the run started from, all that is there counts as the project's. On any other
-    commit the hook can have made it from what an agent wrote, as `cp .env.example .env` does. There
-    a file counts only when a folder of the run already got the same one, by path and digest.
+  - On the commit the run started from, all that is there counts as the project's, while no agent of
+    the run has its CLI open. A program of one that has can write into a new folder before the look.
+    On any other commit the hook can have made the file from what an agent wrote, as
+    `cp .env.example .env` does. In both cases a file counts only when a folder of the run already got
+    the same one, by path and digest. The integration folder is made before any worker opens, so what
+    a hook writes alike everywhere is always known.
+  - The price: when a hook writes something else into each folder, such as a port of its own, a task
+    that starts while others are at work is refused. A retry after them starts.
+  - A file that git does not ignore never counts, new or tracked. The worker's commit would take it
+    up, and git merges no such work into the integration folder, which got the file as well. The task
+    is refused before its first turn; the project has to ignore the file.
   - The run keeps paths and digests (`givenSettings`), never contents. One stored without them goes
     by the old rule.
   - Uriel's own check leaves such a file as it was. Its contents are held in memory meanwhile, so

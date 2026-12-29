@@ -137,7 +137,7 @@ describe("the scheduler", () => {
     const restores = new FolderRestores(git);
     const checkRunner = { run: vi.fn() };
     const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
-    const folderSettings = new FolderSettings(git, persistence);
+    const folderSettings = new FolderSettings(git, persistence, () => false);
     const folders = { git, folderSettings, restores, worktreesDir };
     const shared = { ...folders, threads, providers, checkRunner };
     const driver = new TeamRunDriver({

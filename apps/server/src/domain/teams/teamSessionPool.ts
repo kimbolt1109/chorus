@@ -238,12 +238,11 @@ export class TeamSessionPool {
   }
 
   /** A folder of its own for a worker. What a hook of the project's put in it is noted. */
-  async createWorkerWorktree(
+  createWorkerWorktree(
     ...request: Parameters<TeamSessionPool["makeWorkerWorktree"]>
   ): ReturnType<TeamSessionPool["makeWorkerWorktree"]> {
-    const made = await this.makeWorkerWorktree(...request);
-    await this.deps.folderSettings.noteFresh(request[0], made);
-    return made;
+    const [run] = request;
+    return this.deps.folderSettings.noteFresh(run, () => this.makeWorkerWorktree(...request));
   }
 
   private async makeWorkerWorktree(

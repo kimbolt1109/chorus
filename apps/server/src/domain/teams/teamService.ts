@@ -20,7 +20,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { needsNewPlan } from "./failedRuns.js";
-import { guardTaskFolders } from "./folderGuard.js";
+import { guardTaskFolders, isWorkerOpen } from "./folderGuard.js";
 import { FolderSettings } from "./folderSettings.js";
 import { turnStartsOn } from "./helperTurns.js";
 import { mergeBlamesOn } from "./mergeBlames.js";
@@ -109,7 +109,9 @@ export class TeamService implements TeamServicePort {
     });
     // Every team turn goes through this, so a passing provider error needs no user action.
     // Each try reads the owner's messages again: what the one before was told may be lost.
-    const folderSettings = new FolderSettings(given.git, this.persistence);
+    const folderSettings = new FolderSettings(given.git, this.persistence, (runId) =>
+      isWorkerOpen(given, runId),
+    );
     const guarded = guardTaskFolders(given.threads, { ...given, folderSettings });
     const told = this.ownerMessages.tellBeforeTurns(guarded);
     const once = retryTransientTurns(told, {

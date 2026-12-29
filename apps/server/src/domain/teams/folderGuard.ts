@@ -65,6 +65,25 @@ export interface FolderGuardDeps {
   providers: Pick<ProviderRegistryPort, "getEntry">;
 }
 
+/**
+ * Whether an agent of the run has its CLI open, and with it the programs it started. The conductor
+ * does not count: it reads the owner's own folder, and is open before any folder of the run is made.
+ */
+export function isWorkerOpen(
+  {
+    threads,
+    store,
+  }: Pick<FolderGuardDeps, "store"> & {
+    threads: Pick<ThreadServicePort, "listActiveSessions">;
+  },
+  runId: string,
+): boolean {
+  return threads.listActiveSessions().some(({ id }) => {
+    const seat = store.getThread(id)?.team;
+    return seat?.runId === runId && seat.role !== "conductor";
+  });
+}
+
 /** Whether the CLI is started for every message, also in a session that is open. */
 function startsForEveryTurn(entry: ProviderEntry | null): boolean {
   return entry?.profile.kind === "tui" || entry?.capabilities.forgetsBetweenTurns === true;

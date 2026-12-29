@@ -23,19 +23,29 @@ const LOCAL = ".claude/settings.local.json";
 /** A run whose folders get what `given` says as soon as they are made. */
 function project() {
   const repo = createRepo();
-  repo.write(".gitignore", `.env\n${LOCAL}\n`);
+  repo.write(".gitignore", `.env\nopencode.json\n${LOCAL}\n`);
   repo.write(".mcp.json", "{}\n");
   const baseRef = repo.commit("settings");
   const git = createWorkspaceForTests();
   const parent = createTempDir("chorus wt ");
   let run: TeamRun = aTeamRun({ id: "run-1", baseRef });
   const updateRun = vi.fn((_id: string, mutate: (run: TeamRun) => TeamRun) => (run = mutate(run)));
-  const settings = () => new FolderSettings(git, { getRun: () => run, updateRun });
-  const make = async (name: string, given: Record<string, string>, from = baseRef) => {
+  const atWork = new Set<string>();
+  const settings = () =>
+    new FolderSettings(git, { getRun: () => run, updateRun }, (runId) => atWork.has(runId));
+  const make = async (
+    name: string,
+    given: Record<string, string>,
+    from = baseRef,
+    meanwhile?: () => void,
+  ) => {
     const path = join(parent, name);
-    await git.createWorktree(repo.dir, { path, branch: `task/${name}`, baseRef: from });
-    for (const [file, text] of Object.entries(given)) writeFileSync(join(path, file), text);
-    await settings().noteFresh(run, { path, baseRef: from });
+    await settings().noteFresh(run, async () => {
+      await git.createWorktree(repo.dir, { path, branch: `task/${name}`, baseRef: from });
+      for (const [file, text] of Object.entries(given)) writeFileSync(join(path, file), text);
+      meanwhile?.();
+      return { path, baseRef: from };
+    });
     const changed = (envFile = true) =>
       settings().changed("run-1", { path, baseRef: from }, envFile);
     return {
@@ -49,7 +59,7 @@ function project() {
     repo.write("work.txt", "by an agent\n");
     return repo.commit("work");
   };
-  return { repo, git, make, work, settings, updateRun, run: () => run };
+  return { repo, git, make, work, settings, updateRun, atWork, run: () => run };
 }
 
 describe("agent settings a folder of a run is given", () => {
@@ -83,19 +93,42 @@ describe("agent settings a folder of a run is given", () => {
     expect(await (await make("third", { ".env": "A=2\n" }, from)).changed()).toEqual([".env"]);
   });
 
-  it("include a tracked file that the project changes there, also once that is committed", async () => {
-    const { repo, git, make, run, settings } = project();
-    const one = await make("one", { ".mcp.json": '{"port":1}\n' });
-    expect(await one.changed()).toEqual([]);
-    await git.commitAll(one.path, "a worker's commit");
-    expect(await one.changed()).toEqual([]);
+  it("are not all the project's when an agent of the run was at work meanwhile", async () => {
+    const { make, atWork } = project();
+    await make("integration", { ".env": "A=1\n" });
+    const given = { ".env": "A=1\n", "opencode.json": "{}\n" };
 
-    const path = `${one.path}-again`;
-    repo.git("worktree", "add", "--quiet", "-b", "again", path, "task/one");
-    const place = { path, baseRef: run().baseRef! };
-    await settings().noteFresh(run(), place);
+    atWork.add("run-1");
+    expect(await (await make("same", { ".env": "A=1\n" })).changed()).toEqual([]);
+    expect(await (await make("during", given)).changed()).toEqual(["opencode.json"]);
+    const ended = await make("ended", given, undefined, () => atWork.clear());
+    expect(await ended.changed()).toEqual(["opencode.json"]);
+    const begun = await make("begun", given, undefined, () => atWork.add("run-1"));
+    expect(await begun.changed()).toEqual(["opencode.json"]);
 
-    expect(await settings().changed("run-1", place, true)).toEqual([]);
+    atWork.clear();
+    atWork.add("run-2");
+    expect(await (await make("after", given)).changed()).toEqual([]);
+  });
+
+  it("leave out what a commit takes up, since no such work can be merged", async () => {
+    const { make, run } = project();
+    const one = await make("one", {
+      ".env": "A=1\n",
+      ".mcp.json": '{"port":1}\n',
+      "opencode.jsonc": "{}\n",
+    });
+
+    expect(await one.changed()).toEqual([".mcp.json", "opencode.jsonc"]);
+    expect(run().givenSettings?.map(({ files }) => Object.keys(files))).toEqual([[".env"]]);
+  });
+
+  it("are not looked for in a folder that was there already", async () => {
+    const { settings, run, updateRun } = project();
+
+    expect(await settings().noteFresh(run(), async () => null)).toBeNull();
+
+    expect(updateRun).not.toHaveBeenCalled();
   });
 
   it("are read again when the folder is made again", async () => {
@@ -128,7 +161,8 @@ describe("agent settings a folder of a run is given", () => {
     const { make, settings, run, git } = project();
     const one = await make("one", { ".env": "A=1\n" });
     const stored = { ...run(), givenSettings: undefined };
-    const older = new FolderSettings(git, { getRun: () => stored, updateRun: () => null });
+    const runs = { getRun: () => stored, updateRun: () => null };
+    const older = new FolderSettings(git, runs, () => false);
 
     expect(
       await older.changed("run-1", { path: one.path, baseRef: stored.baseRef! }, true),

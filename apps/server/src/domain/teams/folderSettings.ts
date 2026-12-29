@@ -9,6 +9,11 @@ import type { TeamPersistence } from "./teamPersistence.js";
 
 const NONE: ReadonlyMap<string, string> = new Map();
 
+interface FreshFolder {
+  path: string;
+  baseRef: string;
+}
+
 /**
  * Tells the agent settings the project itself puts in a run's folders, as a git hook that writes a
  * .env does, from what somebody wrote there later. What each folder was given is kept on the run,
@@ -18,28 +23,43 @@ export class FolderSettings {
   constructor(
     private readonly git: WorkspaceGit,
     private readonly runs: Pick<TeamPersistence, "getRun" | "updateRun">,
+    /** Whether an agent of the run that can have programs at work has its CLI open. */
+    private readonly isAnyoneAtWork: (runId: string) => boolean,
   ) {}
 
   /**
-   * Notes the settings in a folder. Call it as soon as git has made the folder, before anything runs
-   * in it. On the commit the run started from, all of them are the project's. On any other commit a
-   * hook can have made them from what an agent wrote, so there a file counts only when a folder of
-   * the run already got the same one.
+   * Has `make` make a folder, or answer null when it is there already, and notes the settings in it
+   * before anything runs there. All of them are the project's on the commit the run started from,
+   * while no agent of the run is at work. One that is can have a program write there at any time, and
+   * on any other commit a hook can have made them from what an agent wrote. Then a file counts only
+   * when a folder of the run already got the same one; the first of them is made before any worker
+   * opens.
+   *
+   * What git does not ignore never counts: a worker's commit would take it up, and git merges no such
+   * work into a folder that got the file as well.
    */
-  async noteFresh(run: TeamRun, folder: { path: string; baseRef: string }): Promise<void> {
+  async noteFresh<T extends FreshFolder | null>(run: TeamRun, make: () => Promise<T>): Promise<T> {
+    const wasQuiet = !this.isAnyoneAtWork(run.id);
+    const folder = await make();
+    if (folder === null) return folder;
     const { path, baseRef } = folder;
     const found = await readAgentSettings(this.git, path, baseRef, { envFile: true });
-    const isAtStart = found.size > 0 && (await this.git.headCommit(path)) === run.baseRef;
+    const isQuiet = wasQuiet && !this.isAnyoneAtWork(run.id);
+    const hasSome = found.size > 0;
+    const areAllOwn = hasSome && isQuiet && (await this.git.headCommit(path)) === run.baseRef;
+    const taken = hasSome ? await this.git.uncommittedPaths(path) : [];
     const known = this.runs.getRun(run.id)?.givenSettings ?? [];
     const own = [...found].filter(
-      ([file, digest]) => isAtStart || known.some(({ files }) => files[file] === digest),
+      ([file, digest]) =>
+        !taken.includes(file) && (areAllOwn || known.some(({ files }) => files[file] === digest)),
     );
     const name = basename(path);
-    if (own.length === 0 && !known.some(({ folders }) => folders.includes(name))) return;
+    if (own.length === 0 && !known.some(({ folders }) => folders.includes(name))) return folder;
     this.runs.updateRun(run.id, (current) => ({
       ...current,
       givenSettings: withFolder(current.givenSettings ?? [], name, Object.fromEntries(own)),
     }));
+    return folder;
   }
 
   /** The settings the folder was given, each with a digest of what was in it. */

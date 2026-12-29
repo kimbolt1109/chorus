@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -231,6 +231,25 @@ describe("agent settings that were in the integration folder before the fixer", 
 
     expect(rig.prompts).toHaveLength(1);
     expect(rig.onBranch()).toContain("fix.txt");
+  });
+
+  it("are put there again when it deletes them, and its attempt does not count", async () => {
+    const rig = await fixerRig({
+      prepare: copyEnvOnCheckout,
+      envReader: "claude-main",
+      fixer: (folder) => {
+        rmSync(join(folder.dir, ".env"));
+        fix(folder);
+      },
+    });
+
+    expect(await rig.repair()).toMatchObject({ passed: false });
+
+    expect(rig.notices).toContainEqual(
+      expect.stringMatching(/^Integration fixer 1 changed agent settings \(\.env\)/),
+    );
+    expect(rig.onBranch()).not.toContain("fix.txt");
+    expect(existsSync(join(rig.folder.dir, ".env"))).toBe(true);
   });
 
   it("leave the check failing, and the run standing, when a hook puts others there and its CLI loads them", async () => {

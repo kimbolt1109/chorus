@@ -7,7 +7,7 @@ import type { TeamTurnOptions, ThreadServicePort } from "@/domain/threads/thread
 import { aProviderEntry, aThread } from "@tests/support/entities.js";
 import { folderSettingsFor } from "@tests/support/folderSettings.js";
 
-import { FolderRefusedError, guardTaskFolders, refusalOf } from "./folderGuard.js";
+import { FolderRefusedError, guardTaskFolders, isWorkerOpen, refusalOf } from "./folderGuard.js";
 
 const FOLDER = { path: "C:/wt/alpha", branch: "chorus/task/alpha", baseRef: "base" };
 
@@ -48,6 +48,28 @@ function guarded({ worktree = FOLDER, capabilities, kind = "claude", isLive }: A
     threads.runTeamTurn("worker-1", { text: "go", attachments: [] }, options);
   return { turn, runTeamTurn, changedOnDisk };
 }
+
+describe("isWorkerOpen", () => {
+  it("is so while an agent of that run has its CLI open, but for the conductor", () => {
+    const seats = {
+      conductor: { runId: "run-1", taskId: null, role: "conductor" },
+      worker: { runId: "run-1", taskId: "alpha", role: "worker" },
+      chat: null,
+    } as const;
+    const open: Array<keyof typeof seats> = ["conductor", "chat"];
+    const deps = {
+      threads: {
+        listActiveSessions: () => open.map((id) => ({ id, label: id, profileId: "claude-main" })),
+      },
+      store: { getThread: (id: string) => aThread({ team: seats[id as keyof typeof seats] }) },
+    };
+    expect(isWorkerOpen(deps, "run-1")).toBe(false);
+
+    open.push("worker");
+    expect(isWorkerOpen(deps, "run-1")).toBe(true);
+    expect(isWorkerOpen(deps, "run-2")).toBe(false);
+  });
+});
 
 describe("guardTaskFolders", () => {
   it("looks at the folder before every turn, so a try after a failure is stopped as well", async () => {
