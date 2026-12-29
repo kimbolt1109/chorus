@@ -280,6 +280,22 @@ describe("SettingsView", () => {
     }
   });
 
+  it("says on each account what a lean profile does with a hook that can stop a tool", async () => {
+    const { client } = await mountSettings({ providers: makeProviders() });
+    try {
+      const claude = within(screen.getByRole("article", { name: "Claude" }));
+      const codex = within(screen.getByRole("article", { name: "Codex" }));
+
+      expect(
+        claude.getByText(/no saved allow rule counts, so an approval lasts one session/),
+      ).toBeTruthy();
+      expect(codex.getByText(/If a hook can stop a tool, all hooks stay/)).toBeTruthy();
+      expect(codex.queryByText(/allow rule/)).toBeNull();
+    } finally {
+      client.close();
+    }
+  });
+
   it("shows how many OpenCode vendors are connected and starts sign-in for another", async () => {
     const [claude, codex] = makeProviders();
     const opencode: ProviderEntry = {

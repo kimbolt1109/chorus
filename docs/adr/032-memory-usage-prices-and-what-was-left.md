@@ -79,7 +79,8 @@ source is named each time.
   profile. Uriel starts Claude Code with `--managed-settings`, a policy with
   `allowManagedPermissionRulesOnly`. Claude Code then obeys no rule of any settings file, so the
   policy repeats the ask and deny rules of the owner and the project; a rule for a file below a
-  settings folder gets its full path. An "always" given in the session still counts.
+  settings folder gets its full path. An "always" given in the session still counts, for that session
+  only: a rule saved for the project would not count in the next one, so Uriel offers none.
 
   A lean team agent does not read the owner's file then. Uriel hands it a copy without allow rules,
   hooks and plugins in a file of the session's own, and the variables in the environment of the
