@@ -200,7 +200,8 @@ export function createClaudeAdapter(
       options.signal?.throwIfAborted();
       session = new ClaudeSession(
         profile.id,
-        options,
+        // Under the policy no saved allow rule counts, so one for the project would ask again.
+        policy === undefined ? options : { ...options, sessionGrantsOnly: true },
         deps,
         deps.spawn({
           command,

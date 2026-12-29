@@ -12,8 +12,8 @@ import {
 } from "@chorus/core";
 import type { z } from "zod";
 
-import type { AuthServicePort } from "@/domain/auth/authPort.js";
-import type { CouncilServicePort } from "@/domain/council/councilPorts.js";
+import type { AuthServicePort, RpcCallerContext } from "@/domain/auth/authPort.js";
+import type { CouncilRunOptions, CouncilServicePort } from "@/domain/council/councilPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import {
@@ -24,6 +24,7 @@ import {
   sendJson,
   tokenSource,
 } from "./httpCodec.js";
+import { councilOptions } from "./rpcAccess.js";
 import { toWireError } from "./rpcRouter.js";
 
 const DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -73,7 +74,8 @@ export async function handleOpenAiGatewayRequest(
   }
 
   const token = extractAuthToken(req, url);
-  if (token === null || !deps.auth.verifyToken(token, tokenSource(req))) {
+  const caller = token === null ? null : deps.auth.authenticateToken(token, tokenSource(req));
+  if (caller === null) {
     sendGatewayError(res, 401, "unauthorized", "authentication_error", "Unauthorized");
     return true;
   }
@@ -93,7 +95,7 @@ export async function handleOpenAiGatewayRequest(
     return true;
   }
 
-  await handleChatCompletions(req, res, {
+  await handleChatCompletions(req, res, caller, {
     ...deps,
     council: deps.council,
     logger: deps.logger ?? getLogger("api.openaiGateway"),
@@ -153,6 +155,7 @@ function handleListModels(
 async function handleChatCompletions(
   req: IncomingMessage,
   res: ServerResponse,
+  caller: RpcCallerContext,
   deps: {
     auth: AuthServicePort;
     council: CouncilServicePort;
@@ -199,6 +202,7 @@ async function handleChatCompletions(
   res.on("close", onClose);
 
   try {
+    const [access] = councilOptions(caller, deps);
     if (parsed.data.stream) {
       await handleStreamingCompletion(res, {
         council: deps.council,
@@ -210,6 +214,7 @@ async function handleChatCompletions(
         projectId: parsed.data.uriel_project_id ?? null,
         groupId,
         format: resolved.format,
+        access,
         signal: abortController.signal,
       });
       return;
@@ -223,7 +228,7 @@ async function handleChatCompletions(
         groupId,
         format: resolved.format,
       },
-      { signal: abortController.signal },
+      { ...access, signal: abortController.signal },
     );
 
     if (abortController.signal.aborted && res.destroyed) return;
@@ -276,6 +281,7 @@ async function handleStreamingCompletion(
     projectId: string | null;
     groupId: string | null;
     format: ReturnType<typeof resolveGatewayModel>["format"];
+    access: CouncilRunOptions | undefined;
     signal: AbortSignal;
   },
 ): Promise<void> {
@@ -313,6 +319,7 @@ async function handleStreamingCompletion(
         format: params.format,
       },
       {
+        ...params.access,
         signal: params.signal,
         onEvent: (event, state) => {
           if (params.signal.aborted || res.writableEnded || res.destroyed) return;

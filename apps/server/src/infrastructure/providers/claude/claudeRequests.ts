@@ -226,7 +226,10 @@ export function toolDecision(pending: ClaudeToolRequest, decision: RequestDecisi
   throw new ValidationError("Invalid Claude request decision");
 }
 
-/** In a folder that is thrown away, "always" means this session and writes no settings file. */
+/**
+ * Where a saved rule would be gone or not count in the next session, "always" means this session
+ * and writes no settings file.
+ */
 function forSession(request: WireObject): WireObject {
   const suggestions = wireObjects(request.permission_suggestions).map((suggestion) =>
     wireString(suggestion.destination) !== undefined
